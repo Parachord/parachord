@@ -12,7 +12,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { nativeIdOf, collectionPushPlan, pushCollection } = require('../../src/renderer/lib/collection-push');
+const { nativeIdOf, collectionPushPlan, pushCollection, syncedKinds } = require('../../src/renderer/lib/collection-push');
 
 const ROOT = path.join(__dirname, '../..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
@@ -131,10 +131,45 @@ describe('the providers say which id they match on', () => {
 describe('app.js pushes through it, in both places, naming no provider', () => {
   const app = read('src/renderer/app.js');
   test('both the background sync and the manual sync', () => {
-    const calls = app.match(/collectionChanged = await pushCollectionToProvider\(collection, providerId\);/g) || [];
+    const calls = app.match(/collectionChanged = await pushCollectionToProvider\(collection, providerId(, settings)?\);/g) || [];
     expect(calls.length).toBe(2);
-    expect(app).toContain('const pushCollectionToProvider = async (collection, providerId) => {');
     expect(app).not.toContain('// Push tracks that have manual source but not this provider');
     expect(app).not.toContain("if (providerId === 'spotify') return t.spotifyId");
+  });
+});
+
+describe('a kind switched off in the sync settings is not pushed', () => {
+  // It used to push every kind the provider syncs, whatever the person's
+  // switches said: an album saved here went to Spotify with "Albums" off.
+  test('syncedKinds reads the switches; unset means on, as the setup dialog defaults them', () => {
+    expect(syncedKinds({ syncTracks: true, syncAlbums: false, syncArtists: true })).toEqual({ tracks: true, albums: false, artists: true });
+    expect(syncedKinds({})).toEqual({ tracks: true, albums: true, artists: true });
+    expect(syncedKinds(undefined)).toEqual({ tracks: true, albums: true, artists: true });
+  });
+
+  test('the plan leaves out a switched-off kind', () => {
+    const plan = collectionPushPlan(collection(), SPOTIFY, { kinds: syncedKinds({ syncAlbums: false, syncArtists: false }) });
+    expect(plan.tracks.ids).toEqual(['sp1', 'sp2']);
+    expect(plan.albums.ids).toEqual([]);
+    expect(plan.artists.ids).toEqual([]);
+  });
+
+  test('and so does the push: no call, nothing marked', async () => {
+    const c = collection();
+    const deps = { saveTracks: jest.fn(async () => ({ success: true })), saveAlbums: jest.fn(async () => ({ success: true })), followArtists: jest.fn(async () => ({ success: true })), now: () => 1 };
+    await pushCollection(c, SPOTIFY, deps, { kinds: syncedKinds({ syncTracks: false }) });
+    expect(deps.saveTracks).not.toHaveBeenCalled();
+    expect(deps.saveAlbums).toHaveBeenCalledWith('spotify', ['spa1']);
+    const byId = Object.fromEntries(c.tracks.map(t => [t.id, t]));
+    expect(byId.t1.syncSources.spotify).toBeUndefined();
+    expect(byId.t2.syncSources.spotify).toBeUndefined();
+    expect(c.albums[0].syncSources.spotify).toEqual({ addedAt: 100, syncedAt: 1 });
+  });
+
+  test('app.js passes each provider\'s settings, in both places', () => {
+    const app = read('src/renderer/app.js');
+    expect((app.match(/const collectionChanged = await pushCollectionToProvider\(collection, providerId, settings\);/g) || []).length).toBe(2);
+    expect(app).toContain('const pushCollectionToProvider = async (collection, providerId, settings) => {');
+    expect(app).toContain('}, { kinds: syncedKinds(settings) });');
   });
 });
