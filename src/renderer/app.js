@@ -1290,7 +1290,7 @@ const { normalizeForId, generateTrackId, generateAlbumId, generateArtistId, isPl
 // tombstone/cursor logic per docs/plans/2026-11-06-import-loved-tracks.md;
 // the run (runLoveImport) lives in hooks/use-loves.js.
 const LoveImport = require('./lib/love-import');
-const { pushCollection } = require('./lib/collection-push');
+const { pushCollection, syncedKinds } = require('./lib/collection-push');
 const { registerBuiltInLoveProviders, loveSyncRows } = require('./lib/love-providers');
 const { saveServicePlaylist: saveServicePlaylistLink } = require('./lib/save-service-playlist');
 const { loveTombstoneEntries } = LoveImport;
@@ -4191,9 +4191,10 @@ const Parachord = () => {
     return (list || []).find(p => p.id === providerId) || null;
   };
   // Push the Collection's own additions to a provider (lib/collection-push.js):
-  // the kinds it syncs, by the id it matches on. True when anything was
-  // marked as pushed (the caller saves the collection).
-  const pushCollectionToProvider = async (collection, providerId) => {
+  // the kinds it syncs and its sync settings switch on, by the id it matches
+  // on. True when anything was marked as pushed (the caller saves the
+  // collection).
+  const pushCollectionToProvider = async (collection, providerId, settings) => {
     const provider = await syncProviderInfo(providerId);
     if (!provider) return false;
     return pushCollection(collection, provider, {
@@ -4201,7 +4202,7 @@ const Parachord = () => {
       saveAlbums: (id, ids) => window.electron.sync.saveAlbums(id, ids),
       followArtists: (id, ids) => window.electron.sync.followArtists(id, ids),
       log: (message) => console.log(message),
-    });
+    }, { kinds: syncedKinds(settings) });
   };
 
   useEffect(() => {
@@ -4663,7 +4664,7 @@ const Parachord = () => {
               // Push locally-added collection items to this provider
               try {
                 const collection = await window.electron.collection.load();
-                const collectionChanged = await pushCollectionToProvider(collection, providerId);
+                const collectionChanged = await pushCollectionToProvider(collection, providerId, settings);
 
                 if (collectionChanged) {
                   await window.electron.collection.save(collection);
@@ -10143,7 +10144,7 @@ const Parachord = () => {
         // Push locally-added collection items to this provider
         try {
           const collection = await window.electron.collection.load();
-          const collectionChanged = await pushCollectionToProvider(collection, providerId);
+          const collectionChanged = await pushCollectionToProvider(collection, providerId, settings);
 
           if (collectionChanged) {
             await window.electron.collection.save(collection);
