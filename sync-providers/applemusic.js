@@ -269,6 +269,9 @@ const AppleMusicSyncProvider = {
   // renderer reads it from sync:get-providers instead of naming the service
   // (src/renderer/lib/collection-push.js).
   nativeIdKey: 'appleMusicId',
+  // Its playlist push rules (#1518; sync-engine/playlist-push-candidate.js
+  // createBlockedByRules): none, so the defaults apply.
+  playlistRules: {},
   capabilities: {
     tracks: true,
     albums: true,

@@ -297,6 +297,14 @@ Consequences:
 - **There is no reliable public-API path for playlist rename or full deletion.** Both return 401 on MusicKit-issued user tokens. Surface this to users as "remove it manually in the Music app" rather than retrying with PATCH.
 - Android implementations: same PUT-replace pattern, same URL/headers. DELETE/PATCH playlist endpoints will behave the same (return 401), so Android should also treat playlist deletion as best-effort.
 
+**The push loops' create rules are declared by the providers (#1518).** Each sync provider declares `playlistRules` (`sync-providers/*.js`, passed to the renderer by `sync:get-providers`), and both push loops ask one gate, `createBlockedByRules` in `sync-engine/playlist-push-candidate.js`, plus `pushFailureBreaker`. ListenBrainz declares all four; Spotify and Apple Music declare none:
+- `mirrorsOnlyOnOptIn`: a playlist pulled from it (`listenbrainz-*`) isn't mirrored to another service without an opt-in (a channel override). Enabling Spotify sync must not push a whole pulled LB library (#911).
+- `hostedNeedsOptIn`: a hosted XSPF isn't created on it without an opt-in. Its tracks rarely carry the MBIDs LB needs, so the create lands empty.
+- `createNeedsOptIn`: your playlists are created on it only with the wizard's "push local playlists" on (`pushLocalPlaylists`), or an override naming it. No flood of private LB playlists.
+- `pushFailureBreaker: 3`: after 3 failed writes in a row, the loop stops until the next cycle (#868), with a toast naming the service.
+
+A per-playlist channel override stays authoritative. **It fails closed:** a provider `sync:get-providers` didn't describe (the IPC failed) gets no creates that cycle, so a missing description never drops ListenBrainz's opt-ins; edits to already-linked playlists go on. `tests/sync/playlist-push-rules.test.js` runs every combination of playlist kind, target, override and setting against the old inline rules. The name-based functions in the same module (`channelGateBlocksCreate`, `isPlaylistPushCandidate`) still serve the Sync menu and the mobile parity anchor.
+
 ### ListenBrainz Specifics
 
 - **Token source.** The token comes from the scrobbler-side config (`scrobbler-config-listenbrainz.userToken`), NOT a separate meta-service config. Single source of truth — see "ListenBrainz auth token auto-attach" earlier in this file for the same rule on the lb-radio path.

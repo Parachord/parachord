@@ -2,11 +2,11 @@
 // ListenBrainz-originated playlist to streaming services (parachord#911,
 // parity with mobile ec526bb). PURE — no electron, no fetch.
 //
-// Desktop's background + post-wizard push loops decide per-(playlist, provider)
-// eligibility with INLINE skip-guards rather than calling an accept-list, so
-// these functions are the SOURCE-OF-TRUTH parity anchor + test target; the
-// renderer applies the same rules inline (a SYNC marker sits at the call sites
-// in app.js). The opt-in gate (autoMirrorsByDefault / isReexportOptInRequired)
+// Desktop's background + post-wizard push loops ask createBlockedByRules and
+// pushFailureBreaker (below), which read each provider's declared
+// `playlistRules` (#1518) instead of naming services. The name-based functions
+// here stay the Sync menu's rules and the mobile parity anchor; the matrix in
+// tests/sync/playlist-push-rules.test.js holds the two to the same answers. The opt-in gate (autoMirrorsByDefault / isReexportOptInRequired)
 // is the LOAD-BEARING flood guard and MUST be applied at every renderer site
 // that can auto-create a remote mirror — otherwise enabling Spotify/AM sync
 // would push a user's entire pulled ListenBrainz library at once (the
@@ -222,7 +222,71 @@ function isPlaylistWritable(playlist) {
   return true;
 }
 
+
+// ── The push loops' create gate, from the providers' declared rules (#1518) ──
+// The renderer's two push loops (background sync and manual sync) used to
+// spell these rules out inline, naming ListenBrainz, Spotify and Apple Music.
+// Now each provider declares `playlistRules` (sync-providers/*.js, passed on by
+// sync:get-providers) and the loops ask this. Same answers as the inline rules
+// (tests/sync/playlist-push-rules.test.js runs every combination). The
+// name-based functions above stay: the Sync menu reads them.
+
+// The provider a playlist was pulled from: its id starts with `${id}-`.
+function sourceProviderOf(playlist, providers) {
+  const id = playlistId(playlist);
+  return (providers || []).find((p) => p && p.id && id.startsWith(`${p.id}-`)) || null;
+}
+
+/**
+ * Whether a push loop must NOT create `playlist` on `target` this cycle.
+ *   - A channel override is authoritative: only the providers it names.
+ *   - With none, a playlist pulled from a provider with `mirrorsOnlyOnOptIn`
+ *     isn't mirrored to another one, and a hosted XSPF isn't created on a
+ *     target with `hostedNeedsOptIn`.
+ *   - A target with `createNeedsOptIn` creates only with its
+ *     `settings.pushLocalPlaylists` on, or an override naming it.
+ * Already-linked mirrors are the caller's (this is the CREATE gate only).
+ * @param {{id?:string}} playlist
+ * @param {{id:string, playlistRules?:object}} target
+ * @param {{providers?:object[], channelOverride?:string[]|null, settings?:object}} ctx
+ */
+function createBlockedByRules(playlist, target, { providers = [], channelOverride, settings } = {}) {
+  if (!target || !target.id) return false;
+  const rules = target.playlistRules || {};
+  const override = Array.isArray(channelOverride) ? channelOverride : null;
+  if (override) {
+    if (!override.includes(target.id)) return true;
+  } else {
+    const source = sourceProviderOf(playlist, providers);
+    if (source && source.id !== target.id && source.playlistRules && source.playlistRules.mirrorsOnlyOnOptIn) return true;
+    if (rules.hostedNeedsOptIn && playlistId(playlist).startsWith('hosted-')) return true;
+  }
+  if (rules.createNeedsOptIn && !(settings && settings.pushLocalPlaylists === true) && !(override && override.includes(target.id))) return true;
+  return false;
+}
+
+/**
+ * A push loop's failure breaker for `target`: `note(ok)` after each write;
+ * true once `playlistRules.pushFailureBreaker` writes in a row have failed (stop
+ * this cycle, resume the next). A success resets it; no limit never trips.
+ */
+function pushFailureBreaker(target) {
+  const limit = target && target.playlistRules && target.playlistRules.pushFailureBreaker;
+  let failures = 0;
+  return {
+    note(ok) {
+      if (!limit) return false;
+      if (ok) { failures = 0; return false; }
+      failures += 1;
+      return failures >= limit;
+    },
+  };
+}
+
 module.exports = {
+  sourceProviderOf,
+  createBlockedByRules,
+  pushFailureBreaker,
   REEXPORT_PROVIDERS,
   SYNC_CHANNEL_PROVIDERS,
   isPlaylistPushCandidate,

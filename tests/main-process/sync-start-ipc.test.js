@@ -86,7 +86,7 @@ describe('registration + sync:get-providers', () => {
     // nativeIdKey (#1518): the id the provider matches on; null when it
     // declares none (this fake), so the renderer never pushes it a library.
     await expect(handlers.get('sync:get-providers')()).resolves.toEqual([
-      { id: 'fake', displayName: 'Fake', capabilities: { playlists: true, tracks: true, albums: true, artists: true }, nativeIdKey: null },
+      { id: 'fake', displayName: 'Fake', capabilities: { playlists: true, tracks: true, albums: true, artists: true }, nativeIdKey: null, playlistRules: {} },
     ]);
   });
 });

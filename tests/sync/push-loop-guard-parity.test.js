@@ -100,24 +100,17 @@ const PARITY_GUARDS = [
     markers: ['playlist.syncedTo?.[providerId]?.pendingAction) continue;'],
   },
   {
-    name: 'LB channel gate (per-playlist re-export opt-in; listenbrainz-*/hosted- defaults; SYNC: sync-engine/playlist-push-candidate.js channelGateBlocksCreate)',
+    name: 'channel gate (the create gate from the providers\' declared playlistRules, #1518: the override, the re-export and hosted opt-ins; sync-engine/playlist-push-candidate.js createBlockedByRules) + the edit branch\'s override check',
     markers: [
-      { text: 'const chOverride = channelOverrides[playlist.id];', count: 2 },
-      { text: 'Array.isArray(chOverride)', count: 2 },
-      "playlist.id?.startsWith('listenbrainz-')",
-      "playlist.id?.startsWith('hosted-') && providerId === 'listenbrainz'",
+      // The create gate: one call, the same arguments in both loops but the
+      // settings object (background: currentSettings[providerId], wizard:
+      // settings).
+      'createBlockedByRules(playlist, targetProvider, { providers: syncProviders, channelOverride: channelOverrides[playlist.id], settings: ',
       // The edit branch (already-linked playlists) re-checks the override —
-      // without this marker the gate holds via the create-branch occurrence
-      // alone and deleting the edit-branch check from one loop stays green.
+      // without this marker deleting the edit-branch check from one loop
+      // stays green.
+      { text: 'const chOverride = channelOverrides[playlist.id];', count: 1 },
       'if (Array.isArray(chOverride) && !chOverride.includes(providerId)) continue;',
-      // Arm-1 enforcement (the override array actually blocks a create) — the
-      // loops spell it differently (background inlines the continue, the
-      // wizard sets a channelBlocked var) but both contain this fragment twice:
-      // once in the create branch, once in the edit branch.
-      { text: '!chOverride.includes(providerId)', count: 2 },
-      // Gate outcome: whichever shape a loop uses, deleting the enforcement
-      // from one loop leaves neither marker in its region.
-      { anyOf: ['if (channelBlocked) {', 'if (!chOverride.includes(providerId)) continue;'] },
     ],
   },
   {
@@ -151,22 +144,20 @@ const PARITY_GUARDS = [
     markers: [{ text: 'playlistsChanged = true', count: 4 }, { text: 'modifiedPlaylistIds.add(', count: 6 }],
   },
   {
-    name: 'LB breaker trip is user-visible (toast text)',
-    markers: ['ListenBrainz rate-limited or unreachable; will resume next sync cycle'],
+    name: 'breaker trip is user-visible (toast text, the provider\'s name)',
+    markers: ['rate-limited or unreachable; will resume next sync cycle'],
   },
   {
-    name: 'LB auto-create opt-in (pushLocalPlaylists flood-guard, override bypass)',
+    name: 'auto-create opt-in (createNeedsOptIn: pushLocalPlaylists flood-guard, override bypass), through the create gate\'s settings argument',
     markers: [
-      { text: 'lbOptedInByOverride', count: 2 },
-      // The flood-guard setting itself: the loops read it from different
-      // objects (background: currentSettings, wizard: settings), but the
-      // comparison is spelled identically.
-      'pushLocalPlaylists !== true',
+      // The loops read the setting from different objects; each passes its
+      // own to the gate (createBlockedByRules reads pushLocalPlaylists).
+      { anyOf: ['settings: currentSettings[providerId] })', 'settings: settings })'] },
     ],
   },
   {
-    name: 'LB circuit breaker (3 consecutive write failures stop the run) — definition plus one call per write branch',
-    markers: [{ text: 'noteLbOutcome(', count: 2 }, 'const noteLbOutcome = (ok) =>', 'lbConsecutiveFailures >= 3'],
+    name: 'circuit breaker (the provider\'s pushFailureBreaker: consecutive write failures stop the run) — definition plus one call per write branch',
+    markers: [{ text: 'notePushOutcome(', count: 2 }, 'const notePushOutcome = (ok) =>', 'const pushBreaker = pushFailureBreaker(targetProvider);'],
   },
   {
     name: 'per-iteration idle yield (renderer stays responsive mid-loop, #798) — main loop + save loop',
