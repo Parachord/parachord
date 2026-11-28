@@ -2051,7 +2051,7 @@ const { useLoves } = require('./hooks/use-loves');
 // album list, every source on each entry.
 // When resolveTrack's local-file gate applies: everything not on screen (#1532).
 const { isOnScreenResolution, skipsLocalFill, needsPlayFill, mergeFoundSources } = require('./lib/enrichment-gate');
-const { albumIdentity, mergeCollectionSongs, deriveLocalAlbums, mergeCollectionAlbums, deriveLocalArtists, mergeCollectionArtists, hideLocalAlbum, unhideLocalAlbum, planAlbumRemoval, savedAlbumIdsFor, findSavedAlbumCopy } = require('./lib/local-albums');
+const { albumIdentity, mergeLibraryFeeds, mergeCollectionSongs, deriveLocalAlbums, mergeCollectionAlbums, deriveLocalArtists, mergeCollectionArtists, hideLocalAlbum, unhideLocalAlbum, planAlbumRemoval, savedAlbumIdsFor, findSavedAlbumCopy } = require('./lib/local-albums');
 const { HomePage } = require('./components/home-page');
 const { PlaylistViewPage, PlaylistViewLoading } = require('./components/playlist-view-page');
 const { ArtistPage } = require('./components/artist-page');
@@ -5559,9 +5559,16 @@ const Parachord = () => {
   // rules), so collectionSongs is the merged, unsorted list every Collection
   // consumer reads (the Songs tab, its resolution, Collection Radio, the
   // albums' tracklists).
+  // The libraries the Collection shows, never saves (#1515): Local Files is
+  // the first feed; a plug-in's library (Plex, Subsonic) joins as another.
+  // mergeLibraryFeeds makes them one list (a song in two feeds is one row
+  // with both sources); with one feed it is that feed's own list, the same
+  // objects. The Songs, Albums and Artists merges below read it.
+  const libraryFeeds = useMemo(() => [{ id: 'localfiles', tracks: library }], [library]);
+  const collectionLibrary = useMemo(() => mergeLibraryFeeds(libraryFeeds), [libraryFeeds]);
   const collectionSongs = useMemo(
-    () => mergeCollectionSongs(library, collectionData.tracks),
-    [library, collectionData.tracks]
+    () => mergeCollectionSongs(collectionLibrary, collectionData.tracks),
+    [collectionLibrary, collectionData.tracks]
   );
   const collectionSongsSorted = useMemo(() => {
     const trackMap = new Map();
@@ -5586,7 +5593,7 @@ const Parachord = () => {
   // collection_hidden_local_albums); the files and the library stay, and
   // adding the album to the Collection clears the hide.
   const [hiddenLocalAlbumKeys, setHiddenLocalAlbumKeys] = useState([]);
-  const collectionLocalAlbums = useMemo(() => deriveLocalAlbums(library), [library]);
+  const collectionLocalAlbums = useMemo(() => deriveLocalAlbums(collectionLibrary), [collectionLibrary]);
   // Read by removeAlbumFromCollection (a stable useCallback the context-menu
   // listener closes over), so it never re-registers on a library change.
   const collectionLocalAlbumKeysRef = useRef(new Set());
@@ -5606,7 +5613,7 @@ const Parachord = () => {
   // star, the menus and the follow push (all read collectionData.artists)
   // see them as not followed. Following one is the normal add; unfollowing
   // leaves them listed, unstarred.
-  const collectionLocalArtists = useMemo(() => deriveLocalArtists(library), [library]);
+  const collectionLocalArtists = useMemo(() => deriveLocalArtists(collectionLibrary), [collectionLibrary]);
   const collectionArtists = useMemo(
     () => mergeCollectionArtists(collectionData.artists, collectionLocalArtists),
     [collectionData.artists, collectionLocalArtists]

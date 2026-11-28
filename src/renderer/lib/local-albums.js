@@ -120,6 +120,75 @@ const byDiscAndTrack = (a, b) =>
   ((a.discNumber || 1) - (b.discNumber || 1)) || ((a.trackNumber || 0) - (b.trackNumber || 0));
 
 /**
+ * The libraries the Collection shows, as one library list (#1515). A feed is
+ * `{ id, tracks }`: Local Files today, a plug-in's library (Plex, Subsonic)
+ * later; every feed is shown, never saved (see the header). A song in two
+ * feeds is one row: the first feed's row, with the other's sources added and
+ * its cover and length filling any gap. Same song, same rules as the
+ * saved/local merge below: the same artist and title, and compatible albums
+ * (the same album without a store suffix, or a placeholder on either side;
+ * an exact album match is preferred). Each row matches at most once, and two
+ * rows within one feed stay as they are.
+ *
+ * Feed rows are never mutated. A row with no match in another feed is the
+ * same object (the MBID enrichment mutates library rows in place, and a copy
+ * would keep serving the old fields); with one feed the result is that feed's
+ * own list. The existing merges (mergeCollectionSongs, deriveLocalAlbums,
+ * deriveLocalArtists) run on the result unchanged.
+ */
+function mergeLibraryFeeds(feeds) {
+  const lists = (Array.isArray(feeds) ? feeds : [])
+    .map(f => (f && Array.isArray(f.tracks) ? f.tracks : []))
+    .filter(t => t.length > 0);
+  if (lists.length === 0) return [];
+  if (lists.length === 1) return lists[0];
+  const out = [];
+  const byName = new Map(); // song key -> indexes into out
+  const matched = new Set(); // indexes of rows already merged with another feed's
+  for (let f = 0; f < lists.length; f++) {
+    const fromThisFeed = [];
+    for (const t of lists[f]) {
+      const k = songKeyOf(t);
+      const candidates = (f > 0 && k ? (byName.get(k) || []) : []).filter(i => !matched.has(i));
+      let at = -1;
+      if (candidates.length > 0) {
+        // Exact album first, then a placeholder on either side (as in
+        // mergeCollectionSongs).
+        const ka = albumKey(t && t.album);
+        const exact = ka ? candidates.find(i => albumKey(out[i].album) === ka) : undefined;
+        const pick = exact !== undefined ? exact
+          : hasPlaceholderAlbum(t) ? candidates[0]
+          : candidates.find(i => hasPlaceholderAlbum(out[i]));
+        if (pick !== undefined) at = pick;
+      }
+      if (at >= 0) {
+        const base = out[at];
+        out[at] = {
+          ...base,
+          sources: { ...(t.sources || {}), ...(base.sources || {}) },
+          albumArt: base.albumArt || t.albumArt || null,
+          duration: base.duration || t.duration,
+        };
+        matched.add(at);
+        continue;
+      }
+      fromThisFeed.push(t);
+    }
+    // Rows that didn't merge join after this feed has been read, so a feed
+    // never merges two of its own rows.
+    for (const t of fromThisFeed) {
+      const k = songKeyOf(t);
+      out.push(t);
+      if (k) {
+        if (!byName.has(k)) byName.set(k, []);
+        byName.get(k).push(out.length - 1);
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * The Songs tab's rows before filter and sort: every saved track, and every
  * library track that isn't one of them. A saved track with a matching file
  * (same song, compatible albums: see the header) is one row, the saved record
@@ -420,6 +489,7 @@ function planAlbumRemoval(album, localKeys, savedAlbums) {
 }
 
 module.exports = {
+  mergeLibraryFeeds,
   findSavedAlbumCopy,
   savedAlbumIdsFor,
   pickCardCopy,

@@ -470,7 +470,8 @@ describe('app.js wiring', () => {
   });
 
   test('every Collection consumer reads the merged song list', () => {
-    expect(src).toMatch(/const collectionSongs = useMemo\(\s*\(\) => mergeCollectionSongs\(library, collectionData\.tracks\)/);
+    // The merged library of every feed (#1515: Local Files the first).
+    expect(src).toMatch(/const collectionSongs = useMemo\(\s*\(\) => mergeCollectionSongs\(collectionLibrary, collectionData\.tracks\)/);
     expect(src).toContain('for (const track of collectionSongs)');
     expect(src).toContain('collectionTracksRef.current = collectionSongs;');
     expect(src).not.toContain('[...library, ...collectionData.tracks]');
