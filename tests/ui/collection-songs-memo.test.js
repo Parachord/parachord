@@ -20,7 +20,9 @@ describe('Collection songs list is memoized', () => {
     expect(app).toMatch(/const collectionSongsSorted = useMemo\(\(\) => \{/);
     // #1532: the merge (local + saved, one row per song) is its own memo,
     // and the sorted list is built from it.
-    expect(app).toMatch(/const collectionSongs = useMemo\(\s*\(\) => mergeCollectionSongs\(library, collectionData\.tracks\),\s*\[library, collectionData\.tracks\]\s*\);/);
+    // The merged library of every feed (#1515), itself a memo on the feeds.
+    expect(app).toMatch(/const collectionSongs = useMemo\(\s*\(\) => mergeCollectionSongs\(collectionLibrary, collectionData\.tracks\),\s*\[collectionLibrary, collectionData\.tracks\]\s*\);/);
+    expect(app).toContain('const collectionLibrary = useMemo(() => mergeLibraryFeeds(libraryFeeds), [libraryFeeds]);');
     expect(app).toMatch(/\}, \[collectionSongs, filterCollectionItems, sortCollectionItems\]\);/);
   });
 
