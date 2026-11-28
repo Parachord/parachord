@@ -51,7 +51,9 @@ ipcMain.handle('sync:get-providers', async () => {
     displayName: p.displayName,
     capabilities: p.capabilities,
     // The id it matches on (#1518): the renderer asks instead of naming it.
-    nativeIdKey: p.nativeIdKey || null
+    nativeIdKey: p.nativeIdKey || null,
+    // Its playlist push rules (#1518): the push loops read them.
+    playlistRules: p.playlistRules || {}
   }));
 });
 

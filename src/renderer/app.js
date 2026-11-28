@@ -1291,6 +1291,7 @@ const { normalizeForId, generateTrackId, generateAlbumId, generateArtistId, isPl
 // the run (runLoveImport) lives in hooks/use-loves.js.
 const LoveImport = require('./lib/love-import');
 const { pushCollection, syncedKinds } = require('./lib/collection-push');
+const { createBlockedByRules, pushFailureBreaker } = require('../../sync-engine/playlist-push-candidate');
 const { registerBuiltInLoveProviders, loveSyncRows } = require('./lib/love-providers');
 const { saveServicePlaylist: saveServicePlaylistLink } = require('./lib/save-service-playlist');
 const { loveTombstoneEntries } = LoveImport;
@@ -4181,6 +4182,19 @@ const Parachord = () => {
   // capabilities, nativeIdKey), read once. The renderer asks a provider what
   // it can do instead of naming it (#1518).
   const syncProvidersRef = useRef(null);
+  const syncProviderList = async () => {
+    if (!syncProvidersRef.current) {
+      syncProvidersRef.current = (window.electron?.sync?.getProviders
+        ? window.electron.sync.getProviders()
+        : Promise.resolve([])).catch(() => { syncProvidersRef.current = null; return []; });
+    }
+    return (await syncProvidersRef.current) || [];
+  };
+  // The provider a push loop is writing to, with its declared playlist rules
+  // (#1518), or null when main hasn't described it (the IPC failed): the loops
+  // then create nothing on it (fail closed: a missing description must never
+  // drop ListenBrainz's opt-ins and flood it). Edits to linked playlists go on.
+  const syncTargetProvider = (list, providerId) => list.find(p => p.id === providerId) || null;
   const syncProviderInfo = async (providerId) => {
     if (!syncProvidersRef.current) {
       syncProvidersRef.current = (window.electron?.sync?.getProviders
@@ -4329,17 +4343,16 @@ const Parachord = () => {
                 // retried with backoff via lbRequest), so grinding through the
                 // rest only wastes calls. Resume next cycle. Counts LB only;
                 // resets on any LB success; other providers are unaffected.
-                let lbConsecutiveFailures = 0;
-                const noteLbOutcome = (ok) => {
-                  if (providerId !== 'listenbrainz') return false;
-                  if (ok) { lbConsecutiveFailures = 0; return false; }
-                  lbConsecutiveFailures += 1;
-                  if (lbConsecutiveFailures >= 3) {
-                    console.warn('[Sync] LB circuit breaker tripped (3 consecutive failures) — deferring to next cycle');
-                    showToast('ListenBrainz rate-limited or unreachable; will resume next sync cycle', 'warning');
-                    return true;
-                  }
-                  return false;
+                // The provider's declared rules (#1518): the create gate and the failure
+                // breaker read them (sync-engine/playlist-push-candidate.js).
+                const syncProviders = await syncProviderList();
+                const targetProvider = syncTargetProvider(syncProviders, providerId);
+                const pushBreaker = pushFailureBreaker(targetProvider);
+                const notePushOutcome = (ok) => {
+                  if (!pushBreaker.note(ok)) return false;
+                  console.warn(`[Sync] ${targetProvider?.displayName || providerId} circuit breaker tripped (consecutive write failures) — deferring to next cycle`);
+                  showToast(`${targetProvider?.displayName || providerId} rate-limited or unreachable; will resume next sync cycle`, 'warning');
+                  return true;
                 };
 
                 for (const playlist of allPlaylists) {
@@ -4419,55 +4432,23 @@ const Parachord = () => {
                   const syncInfo = playlist.syncedTo?.[providerId];
 
                   if (!syncInfo) {
-                    // CHANNEL gate (parachord#911). SYNC:
-                    // sync-engine/playlist-push-candidate.js channelGateBlocksCreate.
-                    // A per-playlist channel override is AUTHORITATIVE — sync only
-                    // to the providers the user chose in the Sync menu. With NO
-                    // override, only a `listenbrainz-*` playlist is gated from
-                    // auto-mirroring to streaming (the no-flood opt-in: enabling
-                    // Spotify/AM sync must not push the user's entire pulled LB
-                    // library). Already-linked playlists (syncedTo[provider]) are
-                    // NOT gated here — they push updates via the `else if
-                    // (locallyModified)` branch.
-                    {
-                      const chOverride = channelOverrides[playlist.id];
-                      if (Array.isArray(chOverride)) {
-                        if (!chOverride.includes(providerId)) continue;
-                      } else if (
-                        playlist.id?.startsWith('listenbrainz-')
-                        && (providerId === 'spotify' || providerId === 'applemusic')
-                      ) {
-                        continue;
-                      } else if (playlist.id?.startsWith('hosted-') && providerId === 'listenbrainz') {
-                        // Hosted XSPF → LB is opt-in (read-only mirror, no MBIDs →
-                        // empty create). SYNC: playlist-push-candidate.js channelGateBlocksCreate.
-                        continue;
-                      }
-                    }
-                    // LB-specific opt-in. Without this gate, enabling LB sync
-                    // would auto-create one LB playlist per non-localOnly local
-                    // playlist on first run — potentially 100+ private LB
-                    // playlists the user never asked for. Default off; the
-                    // wizard exposes a "Push my Parachord playlists to LB"
-                    // checkbox to opt in. Spotify/AM are unaffected (their
-                    // wizard doesn't render the checkbox and the setting
-                    // defaults to true for them, preserving existing behavior).
-                    // Already-linked playlists (those with syncedTo[lb]) are
-                    // NOT gated here — they still get update pushes via the
-                    // `else if (playlist.locallyModified)` branch below.
-                    // An explicit per-playlist channel override that INCLUDES
-                    // listenbrainz is an intentional opt-in (e.g. the user toggled
-                    // LB on for a hosted XSPF in the Sync menu) and bypasses the
-                    // global pushLocalPlaylists flood-guard.
-                    {
-                      const lbOptedInByOverride = Array.isArray(channelOverrides[playlist.id])
-                        && channelOverrides[playlist.id].includes('listenbrainz');
-                      if (providerId === 'listenbrainz'
-                        && currentSettings[providerId]?.pushLocalPlaylists !== true
-                        && !lbOptedInByOverride) {
-                        continue;
-                      }
-                    }
+                    // The CREATE gate (#911, #1518), from the providers' declared
+                    // playlistRules (each one in sync-providers/, read through
+                    // sync-engine/playlist-push-candidate.js createBlockedByRules,
+                    // in lockstep with the manual sync's loop):
+                    //   - a per-playlist channel override is authoritative;
+                    //   - a playlist pulled from ListenBrainz isn't mirrored to
+                    //     Spotify / Apple Music without an opt-in (no flood of a
+                    //     pulled LB library);
+                    //   - a hosted XSPF isn't created on ListenBrainz without one
+                    //     (no MBIDs: an empty create);
+                    //   - ListenBrainz creates your playlists only with "push local
+                    //     playlists" on, or an override naming it (no flood of
+                    //     private LB playlists).
+                    // Already-linked playlists (syncedTo[provider]) aren't gated
+                    // here: they push updates via the `else if (locallyModified)`
+                    // branch.
+                    if (!targetProvider || createBlockedByRules(playlist, targetProvider, { providers: syncProviders, channelOverride: channelOverrides[playlist.id], settings: currentSettings[providerId] })) continue;
                     // Playlist not yet created on this provider — create it
                     console.log(`[Sync] Creating playlist "${playlist.title}" on ${providerId}`);
                     let createOk = false;
@@ -4502,7 +4483,7 @@ const Parachord = () => {
                     } catch (err) {
                       console.warn(`[Sync] Failed to create playlist "${playlist.title}" on ${providerId}:`, err.message);
                     }
-                    if (noteLbOutcome(createOk)) break;
+                    if (notePushOutcome(createOk)) break;
                     await breathe();
                   } else if (playlist.locallyModified || shouldPushToSource(playlist, providerId)) {
                     // CHANNEL gate for the EDIT branch (parachord#911). SYNC:
@@ -4576,7 +4557,7 @@ const Parachord = () => {
                       }
                       console.warn(`[Sync] Failed to push playlist "${playlist.title}" to ${providerId}:`, err.message);
                     }
-                    if (noteLbOutcome(pushOk)) break;
+                    if (notePushOutcome(pushOk)) break;
                     await breathe();
                   }
                 }
@@ -9868,17 +9849,16 @@ const Parachord = () => {
             // manual sync is more user-visible, so this is the loop that most
             // benefits from not silently grinding through failing creates while
             // the wizard reports "complete."
-            let lbConsecutiveFailures = 0;
-            const noteLbOutcome = (ok) => {
-              if (providerId !== 'listenbrainz') return false;
-              if (ok) { lbConsecutiveFailures = 0; return false; }
-              lbConsecutiveFailures += 1;
-              if (lbConsecutiveFailures >= 3) {
-                console.warn('[Sync] LB circuit breaker tripped (3 consecutive failures) — deferring to next cycle');
-                showToast('ListenBrainz rate-limited or unreachable; will resume next sync cycle', 'warning');
-                return true;
-              }
-              return false;
+            // The provider's declared rules (#1518): the create gate and the failure
+            // breaker read them (sync-engine/playlist-push-candidate.js).
+            const syncProviders = await syncProviderList();
+            const targetProvider = syncTargetProvider(syncProviders, providerId);
+            const pushBreaker = pushFailureBreaker(targetProvider);
+            const notePushOutcome = (ok) => {
+              if (!pushBreaker.note(ok)) return false;
+              console.warn(`[Sync] ${targetProvider?.displayName || providerId} circuit breaker tripped (consecutive write failures) — deferring to next cycle`);
+              showToast(`${targetProvider?.displayName || providerId} rate-limited or unreachable; will resume next sync cycle`, 'warning');
+              return true;
             };
 
             for (const playlist of allPlaylists) {
@@ -9925,50 +9905,13 @@ const Parachord = () => {
               const syncInfo = playlist.syncedTo?.[providerId];
 
               if (!syncInfo) {
-                // CHANNEL gate (parachord#911) — in lockstep with the
-                // background-sync push loop's identical gate. SYNC:
-                // sync-engine/playlist-push-candidate.js channelGateBlocksCreate.
-                // A per-playlist channel override is authoritative; with none, a
-                // `listenbrainz-*` playlist is gated from auto-mirroring to
-                // streaming. Already-linked playlists push updates via the
-                // `else if (locallyModified)` branch.
-                let channelBlocked = false;
-                {
-                  const chOverride = channelOverrides[playlist.id];
-                  if (Array.isArray(chOverride)) {
-                    channelBlocked = !chOverride.includes(providerId);
-                  } else if (
-                    playlist.id?.startsWith('listenbrainz-')
-                    && (providerId === 'spotify' || providerId === 'applemusic')
-                  ) {
-                    channelBlocked = true;
-                  } else if (playlist.id?.startsWith('hosted-') && providerId === 'listenbrainz') {
-                    // Hosted XSPF → LB is opt-in (read-only mirror, no MBIDs →
-                    // empty create). SYNC: playlist-push-candidate.js channelGateBlocksCreate.
-                    channelBlocked = true;
-                  }
-                }
-                if (channelBlocked) {
+                // The CREATE gate (#911, #1518), in lockstep with the background
+                // loop: the providers' declared playlistRules through
+                // createBlockedByRules (the override, the opt-ins, and "push
+                // local playlists"). `settings` is syncSetupModal.settings, which
+                // the wizard's pushLocalPlaylists checkbox writes through to.
+                if (!targetProvider || createBlockedByRules(playlist, targetProvider, { providers: syncProviders, channelOverride: channelOverrides[playlist.id], settings: settings })) {
                   continue;
-                }
-                // LB-specific opt-in. Mirrors the background-sync push loop's
-                // gate (see comment at L~6357) — must stay in lockstep with it
-                // per docs/architecture/sync.md ("Push-loop syncedFrom guard must be
-                // provider-scoped" extends to any guard added to the loop).
-                // The wizard's pushLocalPlaylists checkbox writes through to
-                // syncSetupModal.settings, which is the `settings` destructured
-                // at L~10465 — that's what we read here.
-                // An explicit channel override including LB is an intentional
-                // opt-in and bypasses the global pushLocalPlaylists flood-guard
-                // (lockstep with the background loop above).
-                {
-                  const lbOptedInByOverride = Array.isArray(channelOverrides[playlist.id])
-                    && channelOverrides[playlist.id].includes('listenbrainz');
-                  if (providerId === 'listenbrainz'
-                    && settings?.pushLocalPlaylists !== true
-                    && !lbOptedInByOverride) {
-                    continue;
-                  }
                 }
                 // Playlist not yet created on this provider — create it
                 console.log(`[Sync] Creating playlist "${playlist.title}" on ${providerId}`);
@@ -10001,7 +9944,7 @@ const Parachord = () => {
                 } catch (err) {
                   console.warn(`[Sync] Failed to create playlist "${playlist.title}" on ${providerId}:`, err.message);
                 }
-                if (noteLbOutcome(createOk)) break;
+                if (notePushOutcome(createOk)) break;
                 await breathe();
               } else if (playlist.locallyModified || shouldPushToSource(playlist, providerId)) {
                 // CHANNEL gate for the EDIT branch (parachord#911) — lockstep with
@@ -10070,7 +10013,7 @@ const Parachord = () => {
                   }
                   console.warn(`[Sync] Failed to push playlist "${playlist.title}" to ${providerId}:`, err.message);
                 }
-                if (noteLbOutcome(pushOk)) break;
+                if (notePushOutcome(pushOk)) break;
                 await breathe();
               }
             }
