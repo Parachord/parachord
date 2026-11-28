@@ -302,6 +302,9 @@ Consequences:
 - `hostedNeedsOptIn`: a hosted XSPF isn't created on it without an opt-in. Its tracks rarely carry the MBIDs LB needs, so the create lands empty.
 - `createNeedsOptIn`: your playlists are created on it only with the wizard's "push local playlists" on (`pushLocalPlaylists`), or an override naming it. No flood of private LB playlists.
 - `pushFailureBreaker: 3`: after 3 failed writes in a row, the loop stops until the next cycle (#868), with a toast naming the service.
+- `importsAllPlaylists`: every playlist is imported unless excluded (#911), so the setup dialog's playlist step pre-ticks all but the excluded ones and unticking one excludes it (`suppressSync`).
+
+**The setup dialog's defaults come from the same rules (#1518 step 3, `src/renderer/lib/sync-setup-defaults.js`):** "Push my Parachord playlists to <service>" is offered, off by default, where `createNeedsOptIn`; the selection is an exclude list where `importsAllPlaylists`. The dialog reads the provider when it opens and doesn't open without it: a default guessed without the rules could save "push local playlists" on and flood the service once the rules load. Each service's own sign-in handling in `openSyncSetupModal` still names it; that moves with the plug-in sign-in work.
 
 A per-playlist channel override stays authoritative. **It fails closed:** a provider `sync:get-providers` didn't describe (the IPC failed) gets no creates that cycle, so a missing description never drops ListenBrainz's opt-ins; edits to already-linked playlists go on. `tests/sync/playlist-push-rules.test.js` runs every combination of playlist kind, target, override and setting against the old inline rules. The name-based functions in the same module (`channelGateBlocksCreate`, `isPlaylistPushCandidate`) still serve the Sync menu and the mobile parity anchor.
 

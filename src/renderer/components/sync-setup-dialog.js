@@ -9,6 +9,7 @@
 // The markup moved as it was; window is read only inside handlers.
 
 const Icons = require('./icons');
+const { offersPushLocalPlaylists, selectionExcludes, preselectAllBut } = require('../lib/sync-setup-defaults');
 const { countOf } = require('../lib/plural');
 const { FilterChips } = require('./filter-chips');
 const { Modal } = require('./modal');
@@ -37,6 +38,12 @@ const SyncSetupDialog = React.memo(function SyncSetupDialog(props) {
     syncProviderConfig,
     syncSetupModal,
   } = props;
+  // The service being set up: its declared playlist rules (set when the
+  // dialog opened, from sync:get-providers) and its name and colour, so
+  // nothing here names a service (#1518, lib/sync-setup-defaults.js).
+  const setupProvider = { playlistRules: syncSetupModal.playlistRules };
+  const serviceName = syncProviderConfig[syncSetupModal.providerId]?.name || syncSetupModal.providerId;
+  const serviceColor = syncProviderConfig[syncSetupModal.providerId]?.color;
   return React.createElement(Modal, { bare: true, label: "Set up sync", scrimClassName: 'z-50', onClose: () => !syncSetupModal.progress && setSyncSetupModal(prev => ({ ...prev, open: false })), panelProps: { className: 'relative w-full max-w-lg mx-4 overflow-hidden', style: {
           backgroundColor: 'var(--card-bg)',
           borderRadius: '16px',
@@ -295,26 +302,25 @@ React.createElement('div', {
                     style: { textAlign: 'center', padding: '24px 0', color: 'var(--text-tertiary)', fontSize: '13px' }
                   }, syncSetupModal.playlistFilter === 'owned' ? 'No playlists created by you' : 'No playlists you\'re following')
                 ),
-            // LB-only opt-in to also auto-create new LB playlists for every
-            // local Parachord playlist that doesn't yet have an LB mirror.
-            // Default OFF so a fresh LB connection doesn't dump 100+ private
-            // playlists onto the user's LB account. Already-linked playlists
-            // (with syncedTo.listenbrainz) keep getting update pushes
-            // regardless. Spotify/AM don't render this — their behavior is
-            // unchanged.
-            syncSetupModal.providerId === 'listenbrainz' && React.createElement('label', {
+            // The opt-in to also create new playlists on a service whose
+            // creates need it (createNeedsOptIn: ListenBrainz, #1518) for every
+            // local Parachord playlist without a mirror there. Default OFF so a
+            // fresh connection doesn't dump 100+ private playlists onto the
+            // account. Already-linked playlists keep getting update pushes
+            // regardless. Other services don't show it.
+            offersPushLocalPlaylists(setupProvider) && React.createElement('label', {
               className: 'flex items-start gap-3 cursor-pointer transition-colors',
               style: {
                 marginTop: '8px',
                 padding: '14px 16px',
-                backgroundColor: syncSetupModal.settings.pushLocalPlaylists ? `color-mix(in srgb, ${syncProviderConfig.listenbrainz?.color || 'var(--accent-fill)'} 6%, transparent)` : 'var(--hover-bg-default)',
+                backgroundColor: syncSetupModal.settings.pushLocalPlaylists ? `color-mix(in srgb, ${serviceColor || 'var(--accent-fill)'} 6%, transparent)` : 'var(--hover-bg-default)',
                 borderRadius: '12px',
-                border: syncSetupModal.settings.pushLocalPlaylists ? `1px solid color-mix(in srgb, ${syncProviderConfig.listenbrainz?.color || 'var(--accent-fill)'} 30%, transparent)` : '1px solid var(--border-subtle)'
+                border: syncSetupModal.settings.pushLocalPlaylists ? `1px solid color-mix(in srgb, ${serviceColor || 'var(--accent-fill)'} 30%, transparent)` : '1px solid var(--border-subtle)'
               }
             },
               React.createElement(Checkbox, {
                 size: 'md',
-                color: syncProviderConfig.listenbrainz?.color,
+                color: serviceColor,
                 checked: !!syncSetupModal.settings.pushLocalPlaylists,
                 onChange: (checked) => setSyncSetupModal(prev => ({
                   ...prev,
@@ -323,10 +329,10 @@ React.createElement('div', {
                 style: { marginTop: '2px' }
               }),
               React.createElement('div', null,
-                React.createElement('div', { style: { fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)' } }, 'Push my Parachord playlists to ListenBrainz'),
+                React.createElement('div', { style: { fontSize: '14px', fontWeight: '500', color: 'var(--text-primary)' } }, `Push my Parachord playlists to ${serviceName}`),
                 React.createElement('div', { style: { fontSize: '12px', color: 'var(--text-secondary)', marginTop: '2px', lineHeight: '1.4' } },
-                  'Creates new LB playlists for any Parachord playlist not already synced. ',
-                  'Default off — your existing LB playlists are unaffected, and already-linked playlists still receive updates.'
+                  `Creates a playlist on ${serviceName} for each Parachord playlist not already synced there. `,
+                  `Off by default: what’s already on ${serviceName} is unaffected, and already-linked playlists still receive updates.`
                 )
               )
             )
@@ -453,24 +459,22 @@ React.createElement('div', {
                   setSyncSetupModal(prev => ({ ...prev, step: 'playlists', error: null }));
                   const result = await window.electron.sync.fetchPlaylists(syncSetupModal.providerId);
                   if (result.success) {
-                    // ListenBrainz imports ALL playlists by default (#911), so
-                    // pre-check every fetched playlist EXCEPT already-suppressed
-                    // ones — unticking is what EXCLUDES (suppresses) a playlist,
-                    // ticking re-includes it. Spotify/AM keep their seeded
+                    // A service that imports ALL playlists by default
+                    // (importsAllPlaylists: ListenBrainz, #911): pre-check every
+                    // fetched playlist EXCEPT already-suppressed ones —
+                    // unticking is what EXCLUDES (suppresses) a playlist,
+                    // ticking re-includes it. Others keep their seeded
                     // (relationship-based) selection.
-                    let lbPreselect = null;
-                    if (syncSetupModal.providerId === 'listenbrainz') {
+                    let excludePreselect = null;
+                    if (selectionExcludes(setupProvider)) {
                       const suppMap = await window.electron.store.get('suppressed_sync_playlists').catch(() => null);
-                      const supp = (suppMap && suppMap.listenbrainz) || [];
-                      lbPreselect = (result.playlists || [])
-                        .map(p => p.externalId)
-                        .filter(id => !supp.includes(id));
+                      excludePreselect = preselectAllBut(result.playlists, suppMap && suppMap[syncSetupModal.providerId]);
                     }
                     setSyncSetupModal(prev => ({
                       ...prev,
                       playlists: result.playlists,
                       folders: result.folders,
-                      ...(lbPreselect ? { selectedPlaylists: lbPreselect } : {})
+                      ...(excludePreselect ? { selectedPlaylists: excludePreselect } : {})
                     }));
                   } else {
                     // Handle failed playlist fetch - show error and go back to options
