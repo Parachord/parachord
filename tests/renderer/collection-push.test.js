@@ -1,0 +1,140 @@
+/**
+ * #1518 step 1: pushing the Collection's own additions (a track, album or
+ * artist you saved in Parachord) to a sync provider, without naming one.
+ *
+ * It was two hand-written copies in app.js (the background sync and the
+ * manual sync), each branching on 'spotify' / 'applemusic'. Now one routine
+ * (lib/collection-push.js) asks the provider, as main's sync:get-providers
+ * describes it: its capabilities (which kinds it syncs) and its
+ * `nativeIdKey` (the id it matches on: spotifyId, appleMusicId).
+ * Behaviour is unchanged: the same items are sent, and the same items are
+ * marked as pushed.
+ */
+const fs = require('fs');
+const path = require('path');
+const { nativeIdOf, collectionPushPlan, pushCollection } = require('../../src/renderer/lib/collection-push');
+
+const ROOT = path.join(__dirname, '../..');
+const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+
+const SPOTIFY = { id: 'spotify', nativeIdKey: 'spotifyId', capabilities: { tracks: true, albums: true, artists: true } };
+const APPLE = { id: 'applemusic', nativeIdKey: 'appleMusicId', capabilities: { tracks: true, albums: true, artists: false } };
+const LB = { id: 'listenbrainz', nativeIdKey: null, capabilities: { tracks: false, albums: false, artists: false, playlists: true } };
+
+const manual = (extra) => ({ addedAt: 100, syncSources: { manual: { addedAt: 100 } }, ...extra });
+const collection = () => ({
+  tracks: [
+    manual({ id: 't1', spotifyId: 'sp1' }), // its own id
+    manual({ id: 't2', sources: { spotify: { spotifyId: 'sp2' }, applemusic: { appleMusicId: 'am2' } } }), // on its sources
+    manual({ id: 't3', appleMusicId: 'am3' }), // Apple only
+    manual({ id: 't4', spotifyId: 'sp4', syncSources: { manual: {}, spotify: { syncedAt: 1 } } }), // already pushed
+    { id: 't5', spotifyId: 'sp5', syncSources: { spotify: {} } }, // came from Spotify, not added here
+    manual({ id: 't6' }), // no id anywhere
+  ],
+  albums: [manual({ id: 'a1', spotifyId: 'spa1', appleMusicId: 'ama1' }), manual({ id: 'a2', sources: { applemusic: { appleMusicId: 'ama2' } } })],
+  artists: [manual({ id: 'r1', spotifyId: 'spr1' }), manual({ id: 'r2', appleMusicId: 'amr2' })],
+});
+
+describe('nativeIdOf', () => {
+  test('the item\'s own id first, then its source on that provider', () => {
+    expect(nativeIdOf({ spotifyId: 'a', sources: { spotify: { spotifyId: 'b' } } }, SPOTIFY)).toBe('a');
+    expect(nativeIdOf({ sources: { spotify: { spotifyId: 'b' } } }, SPOTIFY)).toBe('b');
+    expect(nativeIdOf({ spotifyId: 'a' }, APPLE)).toBe(null);
+    expect(nativeIdOf({ spotifyId: 'a' }, LB)).toBe(null); // no native id: nothing to send
+    expect(nativeIdOf(null, SPOTIFY)).toBe(null);
+  });
+});
+
+describe('collectionPushPlan', () => {
+  test('Spotify: your additions with a Spotify id, not yet pushed; artists too', () => {
+    const plan = collectionPushPlan(collection(), SPOTIFY);
+    expect(plan.tracks.ids).toEqual(['sp1', 'sp2']);
+    expect(plan.tracks.items.map(t => t.id)).toEqual(['t1', 't2']);
+    expect(plan.albums.ids).toEqual(['spa1']);
+    expect(plan.artists.ids).toEqual(['spr1']);
+  });
+
+  test('Apple Music: its ids; no artists, since it can\'t follow them', () => {
+    const plan = collectionPushPlan(collection(), APPLE);
+    expect(plan.tracks.ids).toEqual(['am2', 'am3']);
+    expect(plan.albums.ids).toEqual(['ama1', 'ama2']);
+    expect(plan.artists.ids).toEqual([]);
+  });
+
+  test('a provider that syncs none of these kinds (ListenBrainz) gets nothing', () => {
+    const plan = collectionPushPlan(collection(), LB);
+    expect([plan.tracks.ids, plan.albums.ids, plan.artists.ids]).toEqual([[], [], []]);
+  });
+
+  test('no collection, no provider: nothing', () => {
+    expect(collectionPushPlan(null, SPOTIFY).tracks.ids).toEqual([]);
+    expect(collectionPushPlan(collection(), null).tracks.ids).toEqual([]);
+  });
+});
+
+describe('pushCollection', () => {
+  const ipc = (ok = true) => ({
+    saveTracks: jest.fn(async () => ({ success: ok })),
+    saveAlbums: jest.fn(async () => ({ success: ok })),
+    followArtists: jest.fn(async () => ({ success: ok })),
+    now: () => 999,
+  });
+
+  test('sends each kind once, by provider id, and marks only what it sent', async () => {
+    const c = collection();
+    const deps = ipc();
+    await expect(pushCollection(c, SPOTIFY, deps)).resolves.toBe(true);
+    expect(deps.saveTracks).toHaveBeenCalledWith('spotify', ['sp1', 'sp2']);
+    expect(deps.saveAlbums).toHaveBeenCalledWith('spotify', ['spa1']);
+    expect(deps.followArtists).toHaveBeenCalledWith('spotify', ['spr1']);
+    const byId = Object.fromEntries(c.tracks.map(t => [t.id, t]));
+    expect(byId.t1.syncSources.spotify).toEqual({ addedAt: 100, syncedAt: 999 });
+    expect(byId.t1.syncSources.manual).toBeDefined(); // the rest kept
+    expect(byId.t3.syncSources.spotify).toBeUndefined();
+    expect(byId.t6.syncSources.spotify).toBeUndefined();
+    expect(c.artists[0].syncSources.spotify).toEqual({ addedAt: 100, syncedAt: 999 });
+  });
+
+  test('a refused call marks nothing, and nothing changed', async () => {
+    const c = collection();
+    const deps = ipc(false);
+    await expect(pushCollection(c, APPLE, deps)).resolves.toBe(false);
+    expect(c.tracks.some(t => t.syncSources && t.syncSources.applemusic)).toBe(false);
+    expect(deps.followArtists).not.toHaveBeenCalled();
+  });
+
+  test('nothing to send: no call at all', async () => {
+    const deps = ipc();
+    await expect(pushCollection({ tracks: [], albums: [], artists: [] }, SPOTIFY, deps)).resolves.toBe(false);
+    await expect(pushCollection(collection(), LB, deps)).resolves.toBe(false);
+    expect(deps.saveTracks).not.toHaveBeenCalled();
+    expect(deps.saveAlbums).not.toHaveBeenCalled();
+    expect(deps.followArtists).not.toHaveBeenCalled();
+  });
+});
+
+describe('the providers say which id they match on', () => {
+  test('spotifyId, appleMusicId, and none for ListenBrainz', () => {
+    expect(require('../../sync-providers/spotify').nativeIdKey).toBe('spotifyId');
+    expect(require('../../sync-providers/applemusic').nativeIdKey).toBe('appleMusicId');
+    expect(require('../../sync-providers/listenbrainz').nativeIdKey).toBe(null);
+  });
+
+  test('sync:get-providers hands it to the renderer with the capabilities', () => {
+    const src = read('main-process/ipc/sync-start.js');
+    const fn = src.slice(src.indexOf("ipcMain.handle('sync:get-providers'"), src.indexOf("ipcMain.handle('sync:check-auth'"));
+    expect(fn).toContain('capabilities: p.capabilities,');
+    expect(fn).toContain('nativeIdKey: p.nativeIdKey || null');
+  });
+});
+
+describe('app.js pushes through it, in both places, naming no provider', () => {
+  const app = read('src/renderer/app.js');
+  test('both the background sync and the manual sync', () => {
+    const calls = app.match(/collectionChanged = await pushCollectionToProvider\(collection, providerId\);/g) || [];
+    expect(calls.length).toBe(2);
+    expect(app).toContain('const pushCollectionToProvider = async (collection, providerId) => {');
+    expect(app).not.toContain('// Push tracks that have manual source but not this provider');
+    expect(app).not.toContain("if (providerId === 'spotify') return t.spotifyId");
+  });
+});

@@ -265,6 +265,10 @@ const AppleMusicSyncProvider = {
   id: 'applemusic',
   displayName: 'Apple Music',
 
+  // The id this provider matches a track, album or artist on (#1518): the
+  // renderer reads it from sync:get-providers instead of naming the service
+  // (src/renderer/lib/collection-push.js).
+  nativeIdKey: 'appleMusicId',
   capabilities: {
     tracks: true,
     albums: true,

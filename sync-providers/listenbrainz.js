@@ -644,6 +644,9 @@ module.exports = {
   // Match that contract.
   displayName: 'ListenBrainz',
   capabilities,
+  // No native id: ListenBrainz keeps no library of tracks, albums or artists
+  // here (#1518; src/renderer/lib/collection-push.js).
+  nativeIdKey: null,
   checkAuth,
   fetchPlaylists,
   fetchPlaylistTracks,
