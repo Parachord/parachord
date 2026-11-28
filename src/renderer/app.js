@@ -1291,6 +1291,7 @@ const { normalizeForId, generateTrackId, generateAlbumId, generateArtistId, isPl
 // the run (runLoveImport) lives in hooks/use-loves.js.
 const LoveImport = require('./lib/love-import');
 const { pushCollection, syncedKinds } = require('./lib/collection-push');
+const { pushLocalPlaylistsDefault, selectionExcludes, uncheckedIds } = require('./lib/sync-setup-defaults');
 const { createBlockedByRules, pushFailureBreaker } = require('../../sync-engine/playlist-push-candidate');
 const { registerBuiltInLoveProviders, loveSyncRows } = require('./lib/love-providers');
 const { saveServicePlaylist: saveServicePlaylistLink } = require('./lib/save-service-playlist');
@@ -9684,9 +9685,20 @@ const Parachord = () => {
       ...pushedExternalIds
     ])];
 
+    // The provider's declared rules set the dialog's defaults (#1518,
+    // lib/sync-setup-defaults.js). Without them it doesn't open: a default
+    // guessed without the rules could save "push local playlists" on for a
+    // service that needs the opt-in, and flood it once the rules load.
+    const providerInfo = await syncProviderInfo(providerId);
+    if (!providerInfo) {
+      showToast('Couldn’t load this service’s sync settings. Try again.', 'error');
+      return;
+    }
+
     setSyncSetupModal({
       open: true,
       providerId,
+      playlistRules: providerInfo.playlistRules || {},
       step: 'options',
       playlists: [],
       folders: [],
@@ -9697,12 +9709,11 @@ const Parachord = () => {
         syncAlbums: existingSettings?.syncAlbums ?? true,
         syncArtists: existingSettings?.syncArtists ?? true,
         syncPlaylists: existingSettings?.syncPlaylists ?? true,
-        // LB-specific opt-in: by default, do NOT auto-create LB playlists for
-        // every non-localOnly local playlist. Users enabling LB sync would
-        // otherwise get 100+ private LB playlists they never asked for.
-        // Spotify/AM keep their existing default-on behavior. Updates to
-        // already-linked playlists still propagate regardless of this flag.
-        pushLocalPlaylists: existingSettings?.pushLocalPlaylists ?? (providerId === 'listenbrainz' ? false : true)
+        // Off by default where creates need the opt-in (createNeedsOptIn:
+        // ListenBrainz), so enabling it doesn't create 100+ private playlists
+        // you never asked for; on elsewhere. Updates to already-linked
+        // playlists propagate regardless of this flag.
+        pushLocalPlaylists: pushLocalPlaylistsDefault(providerInfo, existingSettings)
       },
       progress: null,
       results: null,
@@ -9731,15 +9742,13 @@ const Parachord = () => {
       selectedPlaylistIds: selectedPlaylists
     });
 
-    // ListenBrainz imports ALL by default (#911), so the wizard's selection is an
-    // EXCLUDE list: any fetched LB playlist the user UN-ticked is suppressed (the
-    // import filter skips suppressed). Ticked ones were un-suppressed above.
-    if (providerId === 'listenbrainz' && settings.syncPlaylists && Array.isArray(playlists)) {
-      const checked = new Set(selectedPlaylists || []);
-      for (const p of playlists) {
-        if (p && p.externalId && !checked.has(p.externalId)) {
-          try { await window.electron.playlists.suppressSync('listenbrainz', p.externalId); } catch {}
-        }
+    // A service that imports ALL playlists by default (importsAllPlaylists:
+    // ListenBrainz, #911) makes the wizard's selection an EXCLUDE list: any
+    // fetched playlist the user UN-ticked is suppressed (the import filter
+    // skips suppressed). Ticked ones were un-suppressed above.
+    if (selectionExcludes({ playlistRules: syncSetupModal.playlistRules }) && settings.syncPlaylists && Array.isArray(playlists)) {
+      for (const externalId of uncheckedIds(playlists, selectedPlaylists)) {
+        try { await window.electron.playlists.suppressSync(providerId, externalId); } catch {}
       }
     }
 

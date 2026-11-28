@@ -32,7 +32,7 @@ const byId = Object.fromEntries(PROVIDERS.map(p => [p.id, p]));
 
 describe('the providers declare their playlist rules', () => {
   test('ListenBrainz: its playlists mirror elsewhere only on opt-in, hosted and local creates need opt-in, and a breaker of 3', () => {
-    expect(byId.listenbrainz.playlistRules).toEqual({ mirrorsOnlyOnOptIn: true, hostedNeedsOptIn: true, createNeedsOptIn: true, pushFailureBreaker: 3 });
+    expect(byId.listenbrainz.playlistRules).toEqual({ mirrorsOnlyOnOptIn: true, hostedNeedsOptIn: true, createNeedsOptIn: true, pushFailureBreaker: 3, importsAllPlaylists: true });
   });
   test('Spotify and Apple Music: none', () => {
     expect(byId.spotify.playlistRules).toEqual({});

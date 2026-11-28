@@ -659,8 +659,11 @@ module.exports = {
   //                       playlists" on (pushLocalPlaylists), or an override
   //                       naming LB (no flood of private LB playlists);
   //   pushFailureBreaker  stop after this many failed writes in a row this cycle
-  //                       (#868: rate-limited or unreachable; resume next cycle).
-  playlistRules: { mirrorsOnlyOnOptIn: true, hostedNeedsOptIn: true, createNeedsOptIn: true, pushFailureBreaker: 3 },
+  //                       (#868: rate-limited or unreachable; resume next cycle);
+  //   importsAllPlaylists every playlist is imported unless excluded (#911): the
+  //                       setup dialog's selection is an exclude list
+  //                       (src/renderer/lib/sync-setup-defaults.js).
+  playlistRules: { mirrorsOnlyOnOptIn: true, hostedNeedsOptIn: true, createNeedsOptIn: true, pushFailureBreaker: 3, importsAllPlaylists: true },
   checkAuth,
   fetchPlaylists,
   fetchPlaylistTracks,

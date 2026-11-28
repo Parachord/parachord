@@ -111,7 +111,7 @@
  * @property {string} id - Resolver identifier (e.g., "spotify")
  * @property {string} displayName - Human-readable name for UI
  * @property {SyncProviderCapabilities} capabilities - What this provider can sync
- * @property {{mirrorsOnlyOnOptIn?:boolean, hostedNeedsOptIn?:boolean, createNeedsOptIn?:boolean, pushFailureBreaker?:number}} playlistRules - Its playlist push rules (#1518; sync-engine/playlist-push-candidate.js createBlockedByRules)
+ * @property {{mirrorsOnlyOnOptIn?:boolean, hostedNeedsOptIn?:boolean, createNeedsOptIn?:boolean, pushFailureBreaker?:number, importsAllPlaylists?:boolean}} playlistRules - Its playlist push rules (#1518; sync-engine/playlist-push-candidate.js createBlockedByRules)
  * @property {string|null} nativeIdKey - The id it matches a track, album or artist on ('spotifyId', 'appleMusicId'), or null (#1518)
  * @property {function(string): Promise<SyncTrack[]>} fetchTracks - Fetch all liked/saved tracks
  * @property {function(string): Promise<SyncAlbum[]>} fetchAlbums - Fetch all saved albums
