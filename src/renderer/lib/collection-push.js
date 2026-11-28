@@ -1,0 +1,78 @@
+// src/renderer/lib/collection-push.js: push the Collection's own additions (a
+// track, album or artist you saved in Parachord: `syncSources.manual`) to a
+// sync provider that doesn't have them yet (#1518 step 1).
+//
+// It asks the provider, never names one. `provider` is main's description
+// from sync:get-providers: { id, capabilities, nativeIdKey }.
+//   capabilities.tracks / .albums / .artists  which kinds it syncs
+//   nativeIdKey                               the id it matches on (Spotify's
+//                                             spotifyId, Apple Music's
+//                                             appleMusicId); none means there
+//                                             is nothing it can be sent.
+// An item is sent when it was added here, isn't marked for this provider
+// yet, and has the provider's id (its own, or on its source there); it's
+// marked (syncSources[provider.id]) only when the call succeeded.
+//
+// It replaced two hand-written copies in app.js (the background sync and the
+// manual sync) that branched on 'spotify' / 'applemusic'. Behaviour is the
+// same; only the routing moved. Pure: the IPC calls are passed in.
+
+const KINDS = [
+  { kind: 'tracks', call: 'saveTracks' },
+  { kind: 'albums', call: 'saveAlbums' },
+  { kind: 'artists', call: 'followArtists' },
+];
+
+// The provider's id for an item: its own (`item[nativeIdKey]`), else on its
+// source there (`item.sources[provider.id][nativeIdKey]`), else null.
+function nativeIdOf(item, provider) {
+  const key = provider && provider.nativeIdKey;
+  if (!item || !key) return null;
+  return item[key] || (item.sources && item.sources[provider.id] && item.sources[provider.id][key]) || null;
+}
+
+// What to send: { tracks, albums, artists }, each { items, ids } in the
+// Collection's order.
+function collectionPushPlan(collection, provider) {
+  const plan = {};
+  for (const { kind } of KINDS) {
+    const items = [];
+    const ids = [];
+    const syncs = !!(provider && provider.capabilities && provider.capabilities[kind] && provider.nativeIdKey);
+    for (const item of (syncs && collection && collection[kind]) || []) {
+      const sources = item && item.syncSources;
+      if (!sources || !sources.manual || sources[provider.id]) continue;
+      const id = nativeIdOf(item, provider);
+      if (!id) continue;
+      items.push(item);
+      ids.push(id);
+    }
+    plan[kind] = { items, ids };
+  }
+  return plan;
+}
+
+// Send it, kind by kind, and mark what each successful call sent. Mutates
+// the collection's items (the caller saves it). True when anything changed.
+//   deps: { saveTracks(providerId, ids), saveAlbums(providerId, ids),
+//           followArtists(providerId, ids), now?(), log?(message) }
+async function pushCollection(collection, provider, deps) {
+  const plan = collectionPushPlan(collection, provider);
+  const now = deps.now || Date.now;
+  let changed = false;
+  for (const { kind, call } of KINDS) {
+    const { items, ids } = plan[kind];
+    if (ids.length === 0) continue;
+    const result = await deps[call](provider.id, ids);
+    if (!result || !result.success) continue;
+    if (deps.log) deps.log(`[Sync] Pushed ${ids.length} local ${kind} to ${provider.id}`);
+    const at = now();
+    for (const item of items) {
+      item.syncSources = { ...item.syncSources, [provider.id]: { addedAt: item.addedAt, syncedAt: at } };
+    }
+    changed = true;
+  }
+  return changed;
+}
+
+module.exports = { nativeIdOf, collectionPushPlan, pushCollection };

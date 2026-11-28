@@ -1290,6 +1290,7 @@ const { normalizeForId, generateTrackId, generateAlbumId, generateArtistId, isPl
 // tombstone/cursor logic per docs/plans/2026-11-06-import-loved-tracks.md;
 // the run (runLoveImport) lives in hooks/use-loves.js.
 const LoveImport = require('./lib/love-import');
+const { pushCollection } = require('./lib/collection-push');
 const { registerBuiltInLoveProviders, loveSyncRows } = require('./lib/love-providers');
 const { saveServicePlaylist: saveServicePlaylistLink } = require('./lib/save-service-playlist');
 const { loveTombstoneEntries } = LoveImport;
@@ -4176,6 +4177,33 @@ const Parachord = () => {
   const backgroundSyncInFlightRef = useRef(new Set());
   const backgroundSyncCancelledRef = useRef(false);
 
+  // The sync providers as main describes them (sync:get-providers: id,
+  // capabilities, nativeIdKey), read once. The renderer asks a provider what
+  // it can do instead of naming it (#1518).
+  const syncProvidersRef = useRef(null);
+  const syncProviderInfo = async (providerId) => {
+    if (!syncProvidersRef.current) {
+      syncProvidersRef.current = (window.electron?.sync?.getProviders
+        ? window.electron.sync.getProviders()
+        : Promise.resolve([])).catch(() => { syncProvidersRef.current = null; return []; });
+    }
+    const list = await syncProvidersRef.current;
+    return (list || []).find(p => p.id === providerId) || null;
+  };
+  // Push the Collection's own additions to a provider (lib/collection-push.js):
+  // the kinds it syncs, by the id it matches on. True when anything was
+  // marked as pushed (the caller saves the collection).
+  const pushCollectionToProvider = async (collection, providerId) => {
+    const provider = await syncProviderInfo(providerId);
+    if (!provider) return false;
+    return pushCollection(collection, provider, {
+      saveTracks: (id, ids) => window.electron.sync.saveTracks(id, ids),
+      saveAlbums: (id, ids) => window.electron.sync.saveAlbums(id, ids),
+      followArtists: (id, ids) => window.electron.sync.followArtists(id, ids),
+      log: (message) => console.log(message),
+    });
+  };
+
   useEffect(() => {
     const SYNC_INTERVAL = 15 * 60 * 1000; // 15 minutes — timer cadence + default staleness gate
     const BACKGROUND_MIN_STALENESS = 5 * 60 * 1000; // tighter staleness for background-triggered runs
@@ -4635,112 +4663,7 @@ const Parachord = () => {
               // Push locally-added collection items to this provider
               try {
                 const collection = await window.electron.collection.load();
-                let collectionChanged = false;
-
-                // Push tracks that have manual source but not this provider
-                const unpushedTracks = (collection.tracks || []).filter(t =>
-                  t.syncSources?.manual && !t.syncSources?.[providerId] &&
-                  (t.spotifyId || t.appleMusicId || t.sources?.spotify?.spotifyId || t.sources?.applemusic?.appleMusicId)
-                );
-
-                if (unpushedTracks.length > 0) {
-                  // Get provider-specific IDs
-                  if (providerId === 'spotify') {
-                    const spotifyIds = unpushedTracks
-                      .map(t => t.spotifyId || t.sources?.spotify?.spotifyId)
-                      .filter(Boolean);
-                    if (spotifyIds.length > 0) {
-                      const saveResult = await window.electron.sync.saveTracks('spotify', spotifyIds);
-                      if (saveResult.success) {
-                        console.log(`[Sync] Pushed ${spotifyIds.length} local tracks to Spotify`);
-                        // Update syncSources on pushed tracks
-                        for (const track of unpushedTracks) {
-                          if (track.spotifyId || track.sources?.spotify?.spotifyId) {
-                            track.syncSources = { ...track.syncSources, [providerId]: { addedAt: track.addedAt, syncedAt: Date.now() } };
-                            collectionChanged = true;
-                          }
-                        }
-                      }
-                    }
-                  } else if (providerId === 'applemusic') {
-                    const amIds = unpushedTracks
-                      .map(t => t.appleMusicId || t.sources?.applemusic?.appleMusicId)
-                      .filter(Boolean);
-                    if (amIds.length > 0) {
-                      const saveResult = await window.electron.sync.saveTracks('applemusic', amIds);
-                      if (saveResult.success) {
-                        console.log(`[Sync] Pushed ${amIds.length} local tracks to Apple Music`);
-                        for (const track of unpushedTracks) {
-                          if (track.appleMusicId || track.sources?.applemusic?.appleMusicId) {
-                            track.syncSources = { ...track.syncSources, [providerId]: { addedAt: track.addedAt, syncedAt: Date.now() } };
-                            collectionChanged = true;
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-
-                // Push albums
-                const unpushedAlbums = (collection.albums || []).filter(a =>
-                  a.syncSources?.manual && !a.syncSources?.[providerId] &&
-                  (a.spotifyId || a.appleMusicId || a.sources?.spotify?.spotifyId || a.sources?.applemusic?.appleMusicId)
-                );
-
-                if (unpushedAlbums.length > 0) {
-                  if (providerId === 'spotify') {
-                    const spotifyIds = unpushedAlbums.map(a => a.spotifyId || a.sources?.spotify?.spotifyId).filter(Boolean);
-                    if (spotifyIds.length > 0) {
-                      const saveResult = await window.electron.sync.saveAlbums('spotify', spotifyIds);
-                      if (saveResult.success) {
-                        console.log(`[Sync] Pushed ${spotifyIds.length} local albums to Spotify`);
-                        for (const album of unpushedAlbums) {
-                          if (album.spotifyId || album.sources?.spotify?.spotifyId) {
-                            album.syncSources = { ...album.syncSources, [providerId]: { addedAt: album.addedAt, syncedAt: Date.now() } };
-                            collectionChanged = true;
-                          }
-                        }
-                      }
-                    }
-                  } else if (providerId === 'applemusic') {
-                    const amIds = unpushedAlbums.map(a => a.appleMusicId || a.sources?.applemusic?.appleMusicId).filter(Boolean);
-                    if (amIds.length > 0) {
-                      const saveResult = await window.electron.sync.saveAlbums('applemusic', amIds);
-                      if (saveResult.success) {
-                        console.log(`[Sync] Pushed ${amIds.length} local albums to Apple Music`);
-                        for (const album of unpushedAlbums) {
-                          if (album.appleMusicId || album.sources?.applemusic?.appleMusicId) {
-                            album.syncSources = { ...album.syncSources, [providerId]: { addedAt: album.addedAt, syncedAt: Date.now() } };
-                            collectionChanged = true;
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-
-                // Push artists (Spotify only — Apple Music doesn't support following)
-                if (providerId === 'spotify') {
-                  const unpushedArtists = (collection.artists || []).filter(a =>
-                    a.syncSources?.manual && !a.syncSources?.spotify &&
-                    (a.spotifyId || a.sources?.spotify?.spotifyId)
-                  );
-                  if (unpushedArtists.length > 0) {
-                    const spotifyIds = unpushedArtists.map(a => a.spotifyId || a.sources?.spotify?.spotifyId).filter(Boolean);
-                    if (spotifyIds.length > 0) {
-                      const followResult = await window.electron.sync.followArtists('spotify', spotifyIds);
-                      if (followResult.success) {
-                        console.log(`[Sync] Followed ${spotifyIds.length} local artists on Spotify`);
-                        for (const artist of unpushedArtists) {
-                          if (artist.spotifyId || artist.sources?.spotify?.spotifyId) {
-                            artist.syncSources = { ...artist.syncSources, spotify: { addedAt: artist.addedAt, syncedAt: Date.now() } };
-                            collectionChanged = true;
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
+                const collectionChanged = await pushCollectionToProvider(collection, providerId);
 
                 if (collectionChanged) {
                   await window.electron.collection.save(collection);
@@ -10220,95 +10143,7 @@ const Parachord = () => {
         // Push locally-added collection items to this provider
         try {
           const collection = await window.electron.collection.load();
-          let collectionChanged = false;
-
-          // Push tracks with manual source that haven't been pushed to this provider
-          const allTracks = collection.tracks || [];
-          const manualTracks = allTracks.filter(t => t.syncSources?.manual);
-          const unpushedTracks = manualTracks.filter(t => !t.syncSources?.[providerId]);
-          console.log(`[Sync] Collection push: ${allTracks.length} total tracks, ${manualTracks.length} manual, ${unpushedTracks.length} unpushed for ${providerId}`);
-
-          if (unpushedTracks.length > 0) {
-            const trackIds = unpushedTracks
-              .map(t => {
-                if (providerId === 'spotify') return t.spotifyId || t.sources?.spotify?.spotifyId;
-                if (providerId === 'applemusic') return t.appleMusicId || t.sources?.applemusic?.appleMusicId;
-                return null;
-              })
-              .filter(Boolean);
-            console.log(`[Sync] Found ${trackIds.length} tracks with ${providerId} IDs to push`);
-
-            if (trackIds.length > 0) {
-              const saveResult = await window.electron.sync.saveTracks(providerId, trackIds);
-              console.log(`[Sync] saveTracks result:`, JSON.stringify(saveResult));
-              if (saveResult.success) {
-                console.log(`[Sync] Pushed ${trackIds.length} local tracks to ${providerId}`);
-                for (const track of unpushedTracks) {
-                  const hasId = providerId === 'spotify'
-                    ? (track.spotifyId || track.sources?.spotify?.spotifyId)
-                    : (track.appleMusicId || track.sources?.applemusic?.appleMusicId);
-                  if (hasId) {
-                    track.syncSources = { ...track.syncSources, [providerId]: { addedAt: track.addedAt, syncedAt: Date.now() } };
-                    collectionChanged = true;
-                  }
-                }
-              }
-            }
-          }
-
-          // Push albums
-          const unpushedAlbums = (collection.albums || []).filter(a =>
-            a.syncSources?.manual && !a.syncSources?.[providerId]
-          );
-
-          if (unpushedAlbums.length > 0) {
-            const albumIds = unpushedAlbums
-              .map(a => {
-                if (providerId === 'spotify') return a.spotifyId || a.sources?.spotify?.spotifyId;
-                if (providerId === 'applemusic') return a.appleMusicId || a.sources?.applemusic?.appleMusicId;
-                return null;
-              })
-              .filter(Boolean);
-
-            if (albumIds.length > 0) {
-              const saveResult = await window.electron.sync.saveAlbums(providerId, albumIds);
-              if (saveResult.success) {
-                console.log(`[Sync] Pushed ${albumIds.length} local albums to ${providerId}`);
-                for (const album of unpushedAlbums) {
-                  const hasId = providerId === 'spotify'
-                    ? (album.spotifyId || album.sources?.spotify?.spotifyId)
-                    : (album.appleMusicId || album.sources?.applemusic?.appleMusicId);
-                  if (hasId) {
-                    album.syncSources = { ...album.syncSources, [providerId]: { addedAt: album.addedAt, syncedAt: Date.now() } };
-                    collectionChanged = true;
-                  }
-                }
-              }
-            }
-          }
-
-          // Push artists (Spotify only)
-          if (providerId === 'spotify') {
-            const unpushedArtists = (collection.artists || []).filter(a =>
-              a.syncSources?.manual && !a.syncSources?.spotify &&
-              (a.spotifyId || a.sources?.spotify?.spotifyId)
-            );
-            if (unpushedArtists.length > 0) {
-              const artistIds = unpushedArtists.map(a => a.spotifyId || a.sources?.spotify?.spotifyId).filter(Boolean);
-              if (artistIds.length > 0) {
-                const followResult = await window.electron.sync.followArtists('spotify', artistIds);
-                if (followResult.success) {
-                  console.log(`[Sync] Followed ${artistIds.length} local artists on Spotify`);
-                  for (const artist of unpushedArtists) {
-                    if (artist.spotifyId || artist.sources?.spotify?.spotifyId) {
-                      artist.syncSources = { ...artist.syncSources, spotify: { addedAt: artist.addedAt, syncedAt: Date.now() } };
-                      collectionChanged = true;
-                    }
-                  }
-                }
-              }
-            }
-          }
+          const collectionChanged = await pushCollectionToProvider(collection, providerId);
 
           if (collectionChanged) {
             await window.electron.collection.save(collection);

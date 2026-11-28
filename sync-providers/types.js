@@ -111,6 +111,7 @@
  * @property {string} id - Resolver identifier (e.g., "spotify")
  * @property {string} displayName - Human-readable name for UI
  * @property {SyncProviderCapabilities} capabilities - What this provider can sync
+ * @property {string|null} nativeIdKey - The id it matches a track, album or artist on ('spotifyId', 'appleMusicId'), or null (#1518)
  * @property {function(string): Promise<SyncTrack[]>} fetchTracks - Fetch all liked/saved tracks
  * @property {function(string): Promise<SyncAlbum[]>} fetchAlbums - Fetch all saved albums
  * @property {function(string): Promise<SyncArtist[]>} fetchArtists - Fetch all followed artists

@@ -81,10 +81,12 @@ describe('registration + sync:get-providers', () => {
     expect([...handlers.keys()].sort()).toEqual(['sync:cancel', 'sync:check-auth', 'sync:get-providers', 'sync:start']);
   });
 
-  test('sync:get-providers maps id/displayName/capabilities', async () => {
+  test('sync:get-providers maps id/displayName/capabilities/nativeIdKey', async () => {
     const { handlers } = makeHarness();
+    // nativeIdKey (#1518): the id the provider matches on; null when it
+    // declares none (this fake), so the renderer never pushes it a library.
     await expect(handlers.get('sync:get-providers')()).resolves.toEqual([
-      { id: 'fake', displayName: 'Fake', capabilities: { playlists: true, tracks: true, albums: true, artists: true } },
+      { id: 'fake', displayName: 'Fake', capabilities: { playlists: true, tracks: true, albums: true, artists: true }, nativeIdKey: null },
     ]);
   });
 });

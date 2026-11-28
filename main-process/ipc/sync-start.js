@@ -49,7 +49,9 @@ ipcMain.handle('sync:get-providers', async () => {
   return providers.map(p => ({
     id: p.id,
     displayName: p.displayName,
-    capabilities: p.capabilities
+    capabilities: p.capabilities,
+    // The id it matches on (#1518): the renderer asks instead of naming it.
+    nativeIdKey: p.nativeIdKey || null
   }));
 });
 
