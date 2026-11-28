@@ -1333,10 +1333,15 @@ module.exports = {
     // them all and its cursor never advances, so every run re-reads the list
     // and the dedupe absorbs it. `source` is the row's own catalog record on
     // this service (the search mapper's shape, no credential): an imported
-    // love arrives playable from Amazon at once. The envelope needs the
-    // connection's own edges array (the sibling parsers' rule): a connection
-    // with no edges is a renamed shape, never "no likes at all".
-    function lovedItemsFromLikedSongsGql(data) {
+    // love arrives playable from Amazon at once. `playableAsins` decides
+    // which rows carry one: null — every row plays (Music Unlimited); a Set
+    // of ASINs — only those (every other plan: the bought ones; a source is a
+    // promise this plug-in plays it, the same rule its searches follow, and a
+    // row without one still lands, to resolve elsewhere like any other
+    // track). The envelope needs the connection's own edges array (the
+    // sibling parsers' rule): a connection with no edges is a renamed shape,
+    // never "no likes at all".
+    function lovedItemsFromLikedSongsGql(data, playableAsins) {
       const connection = data && data.user && data.user.tracks;
       const edges = connection && Array.isArray(connection.edges) ? connection.edges : null;
       const items = [];
@@ -1346,12 +1351,14 @@ module.exports = {
         if (state !== 'LIKE') { skipped++; continue; }
         const track = trackFromGqlEdge(edge);
         if (!track) { skipped++; continue; }
-        items.push({
+        const item = {
           artist: track.artist,
           title: track.title,
           album: track.album || '',
-          lovedAt: null,
-          source: {
+          lovedAt: null
+        };
+        if (playableAsins == null || playableAsins.has(track.asin)) {
+          item.source = {
             title: track.title,
             artist: track.artist,
             album: track.album || '',
@@ -1360,8 +1367,9 @@ module.exports = {
             amazonAsin: track.asin,
             albumAsin: track.albumAsin || null,
             explicit: !!track.explicit
-          }
-        });
+          };
+        }
+        items.push(item);
       }
       return { items, skipped, envelope: !!(connection && edges) };
     }
@@ -3462,9 +3470,12 @@ module.exports = {
     this._ownedTracks = null;
     this._ownedPromise = null;
     // The loves caches (#1559): the mutation's gql entry and the kept likes
-    // list request — both minted under the session that signed out.
+    // list request — both minted under the session that signed out — and the
+    // minute the purchases read last failed (the next account's read starts
+    // clean).
     this._lovesEntry = null;
     this._lovesList = null;
+    this._lovesOwnedFailedAt = null;
     this._csrfHarvest = null;
     this._configRead = null;
     return finalPost;
@@ -3915,6 +3926,15 @@ module.exports = {
   // continuation replays the kept request with afterCursor. Amazon carries
   // no like dates, so `total` stays 0 (unknown) and every item's lovedAt is
   // null — the walk reads the whole list each run and the dedupe absorbs it.
+  //
+  // THE LOVES ARE NEVER PLAN-GATED: every like lands whatever the account's
+  // plan (a lapsed listener with a Prime or free account still imports the
+  // whole library of likes — they arrive like Last.fm's, with no playable
+  // source from the origin). Only the SOURCE is plan-honest: a source on a
+  // row is a promise this plug-in plays it, and off Music Unlimited only the
+  // bought tracks pass (#1494), so only those carry one — the same rule its
+  // searches follow. A purchases read that fails attaches no source at all
+  // (every love still lands); the next run retries it.
   getLovedPage: async function (args, config) {
     const lib = this.requireLib();
     const cursor = args && typeof args.cursor !== 'undefined' && args.cursor !== null ? args.cursor : null;
@@ -3941,14 +3961,39 @@ module.exports = {
       }
       data = outcome.data;
     }
-    const page = lib.lovedItemsFromLikedSongsGql(data);
-    if (!page.envelope) {
+    // The envelope is judged BEFORE the plan/purchases work (the parse's own
+    // check is the belt): a structurally-bad response throws without paying a
+    // purchases page flow for a page it wasn't going to use.
+    const connection = data && data.user && data.user.tracks;
+    if (!(connection && Array.isArray(connection.edges))) {
       throw lib.notReady('not-ready', 'Amazon likes response was not the expected shape');
     }
-    const connection = data && data.user && data.user.tracks;
+    // Which rows this account's plan plays: every one on Music Unlimited, the
+    // bought ones on every other plan (the same reading the play gates use —
+    // cached, warm off Unlimited: getStatus starts the purchases read). A
+    // purchases read that fails is remembered for a minute (the plan's own
+    // refused-reading window), so a persistent failure costs one page flow per
+    // minute, not one per imported page.
+    let playableAsins = null;
+    if ((await this.getPlan()) !== 'unlimited') {
+      const failedAt = this._lovesOwnedFailedAt;
+      if (failedAt != null && Date.now() - failedAt < lib.PLAN_UNKNOWN_TTL_MS) {
+        playableAsins = new Set();
+      } else {
+        try {
+          playableAsins = (await this.getOwnedTracks()).byAsin;
+          this._lovesOwnedFailedAt = null;
+        } catch (error) {
+          this._lovesOwnedFailedAt = Date.now();
+          console.warn('[Amazon] likes: the purchases could not be read, so no row carries an Amazon source: ' + ((error && error.message) || error));
+          playableAsins = new Set();
+        }
+      }
+    }
+    const page = lib.lovedItemsFromLikedSongsGql(data, playableAsins);
     const info = connection && connection.pageInfo;
     const next = info && info.token && info.hasNextPage !== false ? info.token : null;
-    return { items: page.items, skipped: page.skipped, total: 0, returned: (connection && Array.isArray(connection.edges) ? connection.edges.length : 0), next };
+    return { items: page.items, skipped: page.skipped, total: 0, returned: connection.edges.length, next };
   },
 
   // ── The session surfaces (#1356 M10): the status reply, sign-in, sign-out ──

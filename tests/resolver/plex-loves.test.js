@@ -63,7 +63,7 @@ afterEach(() => { delete global.window; });
 describe('the manifest', () => {
   test('declares likes, by the track on the server, with import', () => {
     expect(manifest.capabilities.lovedTracks).toBe(true);
-    expect(LP.loveDescriptor(manifest.loves)).toEqual({ contract: 1, verb: 'Like', needs: 'serviceId', canImport: true });
+    expect(LP.loveDescriptor(manifest.loves)).toEqual({ contract: 1, verb: 'Like', needs: 'serviceId', canImport: true, pageSize: null });
     expect(LP.loveWords('Like')).toMatchObject({ plural: 'likes', past: 'liked', tracksNoun: 'liked tracks' });
   });
 });

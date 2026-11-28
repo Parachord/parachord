@@ -35,6 +35,8 @@ const {
   amazonLikedSong,
   amazonLikedSongsPage,
   amazonLikeTrackReply,
+  amazonLibraryPage,
+  serveAmazonLibrary,
   serveAmazonLikes
 } = require('../helpers/amazon-plugin-bridge');
 
@@ -297,5 +299,78 @@ describe('getLovedPage', () => {
     await expect(plugin.getLovedPage({ cursor: first.next }, {})).resolves.toMatchObject({ next: 'tok-3' });
     expect(served.loads).toHaveLength(1);
     expect(served.replays.filter((r) => r.operationName === 'LikedSongsPage' && r.variables.afterCursor)).toHaveLength(1);
+  });
+});
+
+// ── The plan and the sources (the review's blocker) ───────────────────────────
+// Every love lands whatever the account's plan (a lapsed listener with a
+// Prime or free account still imports the whole library of likes). Only the
+// SOURCE is plan-honest: off Music Unlimited just the bought tracks play
+// (#1494), so only those carry one — the same rule the searches follow — and
+// the rest arrive sourceless, like a Last.fm love, to resolve elsewhere.
+describe('the plan and the imported rows\' sources', () => {
+  const primeLikes = {
+    first: amazonLikedSongsPage([amazonLikedSong(LIKED_A), amazonLikedSong(LIKED_B)], { token: 'tok-2' })
+  };
+
+  function pluginOnPrime({ libraryPages } = {}) {
+    const ws = amazonWebSessionMock({ tier: 'PRIME' });
+    serveAmazonLibrary(ws, libraryPages || {
+      first: amazonLibraryPage([{ asin: LIKED_A.asin, title: LIKED_A.title, artist: LIKED_A.artist, bought: true }])
+    });
+    const served = serveAmazonLikes(ws, primeLikes);
+    const plugin = instantiateAmazonPlugin(axe);
+    return { plugin, served };
+  }
+
+  test('off Music Unlimited every love lands; only a bought one carries its source', async () => {
+    const { plugin } = pluginOnPrime();
+    const page = await plugin.getLovedPage({ cursor: null }, {});
+    expect(page.items.map((i) => i.title)).toEqual([LIKED_A.title, LIKED_B.title]);
+    expect(page.items[0].source).toMatchObject({ amazonAsin: LIKED_A.asin });
+    expect(page.items[1].source).toBeUndefined();
+  });
+
+  test('on Music Unlimited every love carries its source (the unlimited walk)', async () => {
+    const { plugin } = pluginWith(primeLikes, { ws: { tier: 'UNLIMITED_AUDIO' } });
+    const page = await plugin.getLovedPage({ cursor: null }, {});
+    expect(page.items.map((i) => i.source.amazonAsin)).toEqual([LIKED_A.asin, LIKED_B.asin]);
+  });
+
+  test('a persistently failing purchases read costs one page flow per minute, not one per imported page', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const likes = {
+        first: amazonLikedSongsPage([amazonLikedSong(LIKED_A)], { token: 'tok-2' }),
+        'tok-2': amazonLikedSongsPage([amazonLikedSong(LIKED_B)], { hasNextPage: false, token: null })
+      };
+      const ws = amazonWebSessionMock({ tier: 'PRIME' });
+      serveAmazonLibrary(ws, {});
+      serveAmazonLikes(ws, likes);
+      const plugin = instantiateAmazonPlugin(axe);
+      const first = await plugin.getLovedPage({ cursor: null }, {});
+      const second = await plugin.getLovedPage({ cursor: first.next }, {});
+      expect(first.items.map((i) => i.title)).toEqual([LIKED_A.title]);
+      expect(second.items.map((i) => i.title)).toEqual([LIKED_B.title]);
+      // Every love still lands, sourceless — and the walk paid ONE purchases
+      // page flow for it (the failure is remembered, not re-read per page).
+      expect(second.items.every((i) => i.source === undefined)).toBe(true);
+      expect(ws.load.mock.calls.filter((c) => String(c[1]).endsWith('/my/purchases'))).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('a purchases read that fails attaches no source at all; every love still lands', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { plugin } = pluginOnPrime({ libraryPages: {} });
+      const page = await plugin.getLovedPage({ cursor: null }, {});
+      expect(page.items.map((i) => i.title)).toEqual([LIKED_A.title, LIKED_B.title]);
+      expect(page.items.every((i) => i.source === undefined)).toBe(true);
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
