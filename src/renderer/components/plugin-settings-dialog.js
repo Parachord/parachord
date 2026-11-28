@@ -25,7 +25,7 @@ const { Modal } = require('./modal');
 const { Badge } = require('./badge');
 const { Button } = require('./button');
 const { NestedSettings, SecretField, Select, SettingRow, StackedField, Switch, TextField } = require('./fields');
-const { pluginSwitchState, metadataSwitchState, playbackSwitchState, recommendationsSwitchState, keyLabel } = require('../lib/plugin-switch');
+const { pluginSwitchState, metadataSwitchState, playbackSwitchState, recommendationsSwitchState, librarySwitchState, keyLabel } = require('../lib/plugin-switch');
 const { ProgressBar } = require('./progress-bar');
 const { AccountRow } = require('./account-row');
 const { Disclosure } = require('./disclosure');
@@ -55,6 +55,7 @@ const PLUGIN_SETTINGS_DIALOG_HANDLERS = [
   'setResolverMetadataOn',
   'setResolverPlaybackOn',
   'setResolverRecommendationsOn',
+  'setResolverLibraryOn',
   'showConfirmDialog',
   'toggleResolver',
 ];
@@ -105,9 +106,11 @@ const PluginSettingsDialog = React.memo(function PluginSettingsDialog(props) {
     setResolverMetadataOn,
     setResolverPlaybackOn,
     setResolverRecommendationsOn,
+    setResolverLibraryOn,
     playbackLimits,
     playbackOffResolvers,
     recommendationsOffResolvers,
+    libraryOffResolvers,
     metadataOffResolvers,
     resolverConfigCache,
     resolverLoaderRef,
@@ -235,6 +238,7 @@ const PluginSettingsDialog = React.memo(function PluginSettingsDialog(props) {
             const state = switchState;
             const meta = metadataSwitchState({ plugin: selectedResolver, active: state.checked, metadataOff: (metadataOffResolvers || []).includes(id), signedIn });
             const recs = recommendationsSwitchState({ plugin: selectedResolver, active: state.checked, recommendationsOff: (recommendationsOffResolvers || []).includes(id), signedIn });
+            const lib = librarySwitchState({ plugin: selectedResolver, active: state.checked, libraryOff: (libraryOffResolvers || []).includes(id), signedIn });
             const play = playbackSwitchState({ plugin: selectedResolver, active: state.checked, playbackOff: (playbackOffResolvers || []).includes(id), limit: playbackLimits && playbackLimits[id], signedIn });
             const setOn = async (next) => {
               if (next) {
@@ -287,7 +291,15 @@ const PluginSettingsDialog = React.memo(function PluginSettingsDialog(props) {
                 hint: recs.hint,
                 nested: true,
                 style: { padding: '6px 0', marginTop: (play.shown || meta.shown) ? '0' : '12px' },
-              }, React.createElement(Switch, { size: 'sm', checked: recs.checked, disabled: recs.disabled, onToggle: () => setResolverRecommendationsOn(id, !recs.checked) })));
+              }, React.createElement(Switch, { size: 'sm', checked: recs.checked, disabled: recs.disabled, onToggle: () => setResolverRecommendationsOn(id, !recs.checked) })),
+              // "Show my library in the Collection", for a plug-in that can
+              // list your library (#1515): shown, never saved.
+              lib.shown && React.createElement(SettingRow, {
+                label: 'Show my library in the Collection',
+                hint: lib.hint,
+                nested: true,
+                style: { padding: '6px 0', marginTop: (play.shown || meta.shown || recs.shown) ? '0' : '12px' },
+              }, React.createElement(Switch, { size: 'sm', checked: lib.checked, disabled: lib.disabled, onToggle: () => setResolverLibraryOn(id, !lib.checked) })));
           })();
 
   return React.createElement(Modal, { bare: true, label: "Plugin settings", scrimClassName: 'z-50', onClose: () => { setSelectedResolver(null); }, panelProps: { style: {
