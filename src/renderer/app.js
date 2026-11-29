@@ -8028,6 +8028,27 @@ const Parachord = () => {
   // once per session, with a way to the Last.fm plug-in.
   const [lastfmOwnKeyRefused, setLastfmOwnKeyRefused] = useState(false);
   const openPluginSettingsRef = useRef(null);
+  // A scrobbler the service signed out (scrobbler-loader.js clears the
+  // session, turns it off and dispatches scrobbler-auth-error): say so
+  // wherever the person is, until they dismiss it. The scrobbler's card in
+  // Settings was the only listener, so with Settings closed it was silent and
+  // plays stopped reaching the service unnoticed. Nothing is queued while it's
+  // off, so the sooner they sign in the less is missed.
+  useEffect(() => {
+    const onSignedOut = (event) => {
+      const id = event?.detail?.scrobblerId;
+      if (!id) return;
+      const name = pluginName(id, id);
+      showToastRef.current?.(
+        event.detail.userMessage || `${name} signed you out, so it isn’t getting your plays. Sign in again to keep scrobbling.`,
+        'warning',
+        { label: `Open ${name}`, onClick: () => openPluginSettingsRef.current?.(id) },
+        { persistent: true }
+      );
+    };
+    window.addEventListener('scrobbler-auth-error', onSignedOut);
+    return () => window.removeEventListener('scrobbler-auth-error', onSignedOut);
+  }, []);
   useEffect(() => {
     if (!lastfmKeys) return undefined;
     setLastfmOwnKeyRefused(lastfmKeys.ownKeyRefused());

@@ -174,11 +174,13 @@ class ScrobbleManager {
 
     const enabledPlugins = await this.getEnabledPlugins();
     let anySuccess = false;
+    const tookIt = [];
     for (const plugin of enabledPlugins) {
       try {
         await plugin.scrobble(track, timestamp);
         console.log(`[ScrobbleManager] Scrobble submitted to ${plugin.id}`);
         anySuccess = true;
+        tookIt.push(plugin.id);
       } catch (error) {
         console.error(`[ScrobbleManager] Scrobble failed for ${plugin.id}:`, error);
         // Every failure is queued, auth errors too: a scrobble isn't lost
@@ -186,6 +188,17 @@ class ScrobbleManager {
         // scrobbler's items until the person signs in again (or 14 days).
         await this.queueFailedScrobble(plugin.id, track, timestamp, error.message);
       }
+    }
+
+    // A service that just took a scrobble is reachable and signed in, so send
+    // what's queued for it now rather than at the next launch: a play that
+    // failed on a network blip, or while its session had ended, goes as soon
+    // as the service works again. That service's items only; a pass with
+    // nothing queued for it reads the queue and stops.
+    for (const pluginId of tookIt) {
+      this.retryFailedScrobbles(pluginId).catch((err) => {
+        console.error(`[ScrobbleManager] Retry for ${pluginId} failed:`, err);
+      });
     }
 
     // Notify callback if any scrobble succeeded
