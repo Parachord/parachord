@@ -48,7 +48,8 @@ const SIZES = {
   sm: 'px-3 py-1.5 text-xs',
   md: 'px-4 py-2 text-sm',
 };
-const ICON_SIZES = { sm: 'w-8 h-8', md: 'w-9 h-9' };
+// xs (24px): an icon button inside a tight row, the playlist sync line's chevron.
+const ICON_SIZES = { xs: 'w-6 h-6', sm: 'w-8 h-8', md: 'w-9 h-9' };
 
 function buttonClassName({ variant = 'primary', size = 'md', tone, className } = {}) {
   const look = (tone === 'dark' ? DARK : VARIANTS)[variant] || VARIANTS.primary;

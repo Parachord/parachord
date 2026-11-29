@@ -11,10 +11,11 @@ function countOf(n, singular, pluralForm) {
 }
 
 // Names in a sentence: "Last.fm", "Last.fm and ListenBrainz", "A, B and C".
-function andList(names) {
+// "A, B and C"; `word` joins the last two ("or" for "A or B").
+function andList(names, word = 'and') {
   const list = (Array.isArray(names) ? names : []).filter((n) => typeof n === 'string' && n);
   if (list.length <= 1) return list[0] || '';
-  return `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
+  return `${list.slice(0, -1).join(', ')} ${word} ${list[list.length - 1]}`;
 }
 
 module.exports = { countOf, andList };

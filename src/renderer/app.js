@@ -5764,6 +5764,11 @@ const Parachord = () => {
   // "Stop syncing to <service>?" prompt when a user disables a live Sync channel
   // (parachord#911). { show, playlistId, playlistName, providerId, providerLabel }
   const [syncChannelDisableDialog, setSyncChannelDisableDialog] = useState({ show: false });
+  // The open playlist's sync channels, for its sync line
+  // (components/playlist-sync-line.js; main's sync:get-playlist-channels).
+  const [playlistSyncInfo, setPlaylistSyncInfo] = useState(null);
+  const [playlistSyncInfoNonce, setPlaylistSyncInfoNonce] = useState(0);
+  const toggleSyncChannelRef = useRef(null);
 
   // N-way migration preview (parachord#911). The "Use new sync" dev toggle opens
   // this: run a compute-only reconcile, render the named diff, and only on Accept
@@ -14512,33 +14517,8 @@ ${trackListXml}
           showToast(data.mirrorOnly ? 'Playlist set to mirror only (one-way)' : 'Playlist mirror-only disabled');
         } else if (data.action === 'sync-channel-toggle' && data.playlistId) {
           // The "Sync ▸" submenu toggled where this playlist syncs (parachord#911).
-          const label = data.providerLabel || data.providerId;
-          if (data.enabling) {
-            // Enable: write the channel override; the next sync creates the
-            // mirror. Nothing on the playlist object changes yet, so no reload.
-            await window.electron.sync.setChannel(data.playlistId, data.providerId, true);
-            showToast(`Will sync this playlist to ${label} on next sync`);
-          } else if (data.currentlyMirrored) {
-            // Disabling a LIVE mirror → ask whether to also delete the remote.
-            setSyncChannelDisableDialog({
-              show: true,
-              playlistId: data.playlistId,
-              playlistName: data.name,
-              providerId: data.providerId,
-              providerLabel: label,
-            });
-          } else {
-            // Disabling a channel with no remote yet → just drop it. Reload in
-            // case a mirror landed since the menu opened (detach mutates the row
-            // main-side; reloading prevents a stale renderer save resurrecting it).
-            await window.electron.sync.setChannel(data.playlistId, data.providerId, false);
-            try {
-              const fresh = await window.electron.playlists.load();
-              setPlaylists(fresh);
-              if (selectedPlaylist?.id === data.playlistId) { const u = fresh.find(p => p.id === data.playlistId); if (u) setSelectedPlaylist(u); }
-            } catch {}
-            showToast(`Stopped syncing this playlist to ${label}`);
-          }
+          // The playlist page's sync line runs the same function.
+          await toggleSyncChannelRef.current?.(data);
         } else if (data.action === 'remove-from-playlist' && data.playlistId !== undefined) {
           // Remove track from playlist
           const trackIndex = data.trackIndex;
@@ -34727,12 +34707,81 @@ useEffect(() => {
 
   // Stable function props for the memo'd PlaylistViewPage (keys must match
   // PLAYLIST_VIEW_PAGE_HANDLERS in playlist-view-page.js).
+  // The open playlist's channels, read again when its links, source or
+  // local-only flag change, or after a channel is switched on (no link yet).
+  const playlistSyncInfoKey = selectedPlaylist
+    ? `${selectedPlaylist.id}|${Object.keys(selectedPlaylist.syncedTo || {}).sort().join(',')}|${selectedPlaylist.syncedFrom?.resolver || ''}|${selectedPlaylist.localOnly ? 1 : 0}`
+    : '';
+  useEffect(() => {
+    const id = selectedPlaylist?.id;
+    if (!id || !window.electron?.sync?.getPlaylistChannels) return undefined;
+    let cancelled = false;
+    window.electron.sync.getPlaylistChannels(id)
+      .then((info) => { if (!cancelled && info) setPlaylistSyncInfo({ playlistId: id, ...info }); })
+      .catch((err) => console.warn('[Sync] Could not read the playlist’s channels:', err && err.message));
+    return () => { cancelled = true; };
+  }, [playlistSyncInfoKey, playlistSyncInfoNonce]);
+
+  // Switch one service on or off for a playlist: the native "Sync ▸" menu and
+  // the playlist page's sync line both run this. Turning off a service that
+  // has a copy asks whether to keep or delete it there (SyncChannelDisableDialog).
+  const toggleSyncChannel = async (data) => {
+    const label = data.providerLabel || pluginName(data.providerId);
+    if (data.enabling) {
+      // Enable: write the channel override; the next sync creates the
+      // mirror. Nothing on the playlist object changes yet, so no reload.
+      await window.electron.sync.setChannel(data.playlistId, data.providerId, true);
+      showToast(`Will sync this playlist to ${label} on next sync`);
+    } else if (data.currentlyMirrored) {
+      // Disabling a LIVE mirror → ask whether to also delete the remote.
+      setSyncChannelDisableDialog({
+        show: true,
+        playlistId: data.playlistId,
+        playlistName: data.name,
+        providerId: data.providerId,
+        providerLabel: label,
+      });
+    } else {
+      // Disabling a channel with no remote yet → just drop it. Reload in
+      // case a mirror landed since the menu opened (detach mutates the row
+      // main-side; reloading prevents a stale renderer save resurrecting it).
+      await window.electron.sync.setChannel(data.playlistId, data.providerId, false);
+      try {
+        const fresh = await window.electron.playlists.load();
+        setPlaylists(fresh);
+        if (selectedPlaylistRef.current?.id === data.playlistId) { const u = fresh.find(p => p.id === data.playlistId); if (u) setSelectedPlaylist(u); }
+      } catch {}
+      showToast(`Stopped syncing this playlist to ${label}`);
+    }
+    setPlaylistSyncInfoNonce((n) => n + 1);
+  };
+  useEffect(() => { toggleSyncChannelRef.current = toggleSyncChannel; });
+
+  // The playlist page's sync line (components/playlist-sync-line.js).
+  const stopPlaylistSync = (playlist, providerId) => toggleSyncChannel({
+    playlistId: playlist.id, name: playlist.title, providerId, providerLabel: pluginName(providerId),
+    enabling: false, currentlyMirrored: !!playlist.syncedTo?.[providerId]?.externalId,
+  });
+  const startPlaylistSync = (playlist, providerId) => toggleSyncChannel({
+    playlistId: playlist.id, name: playlist.title, providerId, providerLabel: pluginName(providerId),
+    enabling: true, currentlyMirrored: false,
+  });
+  // Keep local only, or resume: the links stay, nothing is sent while it's on
+  // (the page's old Keep local only button, moved).
+  const setPlaylistLocalOnly = async (playlist, on) => {
+    const updatedPlaylist = { ...playlist, localOnly: !!on };
+    setSelectedPlaylist(updatedPlaylist);
+    setPlaylists(prev => prev.map(p => p.id === playlist.id ? updatedPlaylist : p));
+    await window.electron.playlists.save(updatedPlaylist);
+    showToast(updatedPlaylist.localOnly ? 'Playlist set to local only' : 'Playlist will sync to services');
+  };
+
   const playlistViewPageHandlers = useStableHandlers({
     addToQueue, copyParachordLink, deletePlaylistLocally, fetchArtistData,
     getPlaylistMirrorTargets, handleExportPlaylist, handlePlay, handlePlaylistDragEnd,
     linkUpdateMode, markPlaylistAsLocallyModified, moveInEditedPlaylist, navigateTo,
     refreshHostedPlaylist, savePlaylistToStore, saveServicePlaylist, setPlaylistUpdateMode, setQueueWithContext,
-    showConfirmDialog,
+    showConfirmDialog, openPluginSettings, setPlaylistLocalOnly, startPlaylistSync, stopPlaylistSync,
   });
 
   // A recommended (or Home's service-mix) playlist card's art: the
@@ -35707,7 +35756,7 @@ useEffect(() => {
 
       // Main content area - Playlist Page (new design matching album page layout)
       : activeView === 'playlist-view' && selectedPlaylist ? React.createElement(PlaylistViewPage, {
-          activeResolvers: playbackResolvers, allPlaylistCovers, allResolvers, currentTrack, draggedPlaylistTrack, editedPlaylistData, emptyPlaylistId, handlePlaylistTracksScrollRef, isPlaying, playbackContext, playlistCoverArt, playlistDropTarget, playlistEditMode, playlistObserverRef, playlistScrollContainerReady, playlistScrollContainerRef, playlistTrackRowRefs, playlistTracks, playlistTracksScrollRef, publishCollectionSmartLink, refreshingPlaylist, resolverOrder, selectedPlaylist, setAddToPlaylistPanel, setDraggedPlaylistTrack, setDraggingTrackForPlaylist, setEditedPlaylistData, setPlaylistCoverArt, setPlaylistDropTarget, setPlaylistEditMode, setPlaylistScrollContainerReady, setPlaylistTracks, setPlaylists, setRefreshingPlaylist, setSelectedPlaylist, setSelectedPlaylistsForAdd, setSyncDeleteDialog, setTrackLoading, showToast, trackSources,
+          activeResolvers: playbackResolvers, allPlaylistCovers, allResolvers, currentTrack, draggedPlaylistTrack, editedPlaylistData, emptyPlaylistId, handlePlaylistTracksScrollRef, isPlaying, nwayEngineMode, playbackContext, playlistSyncInfo, playlistCoverArt, playlistDropTarget, playlistEditMode, playlistObserverRef, playlistScrollContainerReady, playlistScrollContainerRef, playlistTrackRowRefs, playlistTracks, playlistTracksScrollRef, publishCollectionSmartLink, refreshingPlaylist, resolverOrder, selectedPlaylist, setAddToPlaylistPanel, setDraggedPlaylistTrack, setDraggingTrackForPlaylist, setEditedPlaylistData, setPlaylistCoverArt, setPlaylistDropTarget, setPlaylistEditMode, setPlaylistScrollContainerReady, setPlaylistTracks, setPlaylists, setRefreshingPlaylist, setSelectedPlaylist, setSelectedPlaylistsForAdd, setSyncDeleteDialog, setTrackLoading, showToast, trackSources,
           ...playlistViewPageHandlers
         })
 

@@ -21,8 +21,8 @@ const Icons = require('./icons');
 const { weeklySavedName } = require('../lib/weekly-saved-name');
 const { StickyBar } = require('./filter-box');
 const { useReveal, ArtOverlay } = require('./card-art');
-const { Badge } = require('./badge');
-const { pushMirrors } = require('../lib/playlist-mirrors');
+const { PlaylistSyncLine } = require('./playlist-sync-line');
+const { syncLineModel, syncLineSummary } = require('../lib/playlist-sync-line');
 const { lbMbidOf } = require('../lib/playlist-share');
 const { HeaderControl } = require('./header-control');
 const { Button } = require('./button');
@@ -66,12 +66,16 @@ const PLAYLIST_VIEW_PAGE_HANDLERS = [
   'markPlaylistAsLocallyModified',
   'moveInEditedPlaylist',
   'navigateTo',
+  'openPluginSettings',
   'refreshHostedPlaylist',
   'savePlaylistToStore',
   'saveServicePlaylist',
+  'setPlaylistLocalOnly',
   'setPlaylistUpdateMode',
   'setQueueWithContext',
   'showConfirmDialog',
+  'startPlaylistSync',
+  'stopPlaylistSync',
 ];
 
 const PlaylistViewPage = React.memo(function PlaylistViewPage(props) {
@@ -94,6 +98,12 @@ const PlaylistViewPage = React.memo(function PlaylistViewPage(props) {
     handlePlaylistTracksScrollRef,
     isPlaying,
     linkUpdateMode,
+    nwayEngineMode,
+    openPluginSettings,
+    playlistSyncInfo,
+    setPlaylistLocalOnly,
+    startPlaylistSync,
+    stopPlaylistSync,
     markPlaylistAsLocallyModified,
     moveInEditedPlaylist,
     navigateTo,
@@ -914,8 +924,10 @@ const tracksWithIds = (playlistTracks || []).map(track => ({
                       className: 'text-sm',
                       style: { color: 'var(--text-tertiary)' }
                     }, `Created by ${selectedPlaylist.creator || 'Unknown'}`),
-                // Source info display
+                // Source info display. A playlist pulled from a service shows
+                // that service as the sync line's source instead (below).
                 (() => {
+                  if (selectedPlaylist.syncedFrom?.resolver) return null;
                   const source = selectedPlaylist.source || selectedPlaylist.syncedFrom?.resolver;
                   const sourceUrl = selectedPlaylist.sourceUrl;
 
@@ -966,40 +978,32 @@ const tracksWithIds = (playlistTracks || []).map(track => ({
                     style: { color: 'var(--text-tertiary)' }
                   }, `Source: ${sourceLabel}`);
                 })(),
-                // Where it syncs: one Badge per push mirror (lib/playlist-mirrors.js
-                // pushMirrors: a pulled playlist's too, its source left out since
-                // "Source: X" says it; #1640), named and coloured from its plugin
-                // (an id other than Spotify read "Apple Music"), then the
-                // local-only switch as a real button that says what it does.
+                // Where it syncs (components/playlist-sync-line.js): the source,
+                // then its mirrors, joined by arrows; a menu per service and one
+                // for the row (stop syncing, sync to another, keep local only).
+                // It replaced the "Syncs to X" badges and the Keep local only
+                // button. The channels come from main (sync:get-playlist-channels),
+                // loaded with the playlist; the row draws from the playlist alone
+                // until they arrive, so it doesn't wait or move.
                 (() => {
-                const mirrors = pushMirrors(selectedPlaylist);
-                return mirrors.length > 0 && React.createElement('div', {
-                  className: 'flex items-center flex-wrap mt-1',
-                  style: { gap: '6px' }
-                },
-                  ...mirrors.map(pid => {
-                    // Name and colour from the plug-in registry (meta services
-                    // like ListenBrainz included), never the raw id.
-                    const name = pluginName(pid);
-                    return React.createElement(Badge, {
-                      key: pid,
-                      color: selectedPlaylist.localOnly ? undefined : pluginColor(pid),
-                      tooltip: selectedPlaylist.localOnly ? `Linked to ${name}, but kept local only` : `Syncs to ${name}`
-                    }, name);
-                  }),
-                  React.createElement(Button, {
-                    variant: 'secondary',
-                    size: 'sm',
-                    'data-tooltip': selectedPlaylist.localOnly ? 'Send this playlist\'s changes to its services again' : 'Stop sending this playlist\'s changes to its services',
-                    onClick: async () => {
-                      const updatedPlaylist = { ...selectedPlaylist, localOnly: !selectedPlaylist.localOnly };
-                      setSelectedPlaylist(updatedPlaylist);
-                      setPlaylists(prev => prev.map(p => p.id === selectedPlaylist.id ? updatedPlaylist : p));
-                      await window.electron.playlists.save(updatedPlaylist);
-                      showToast(updatedPlaylist.localOnly ? 'Playlist set to local only' : 'Playlist will sync to services');
-                    }
-                  }, selectedPlaylist.localOnly ? 'Resume syncing' : 'Keep local only')
-                );
+                  const info = playlistSyncInfo && playlistSyncInfo.playlistId === selectedPlaylist.id ? playlistSyncInfo : null;
+                  const model = syncLineModel(selectedPlaylist, {
+                    channels: info ? info.channels : [],
+                    mirrorOnly: !!(info && info.mirrorOnly),
+                    mirrorForced: !!(info && info.mirrorForced),
+                    nway: nwayEngineMode === 'new',
+                  });
+                  if (!model) return null;
+                  return React.createElement(PlaylistSyncLine, {
+                    model,
+                    summary: syncLineSummary(model, { nameOf: (id) => pluginName(id) }),
+                    nameOf: (id) => pluginName(id),
+                    colorOf: (id) => pluginColor(id),
+                    onStop: (id) => stopPlaylistSync(selectedPlaylist, id),
+                    onStart: (id) => startPlaylistSync(selectedPlaylist, id),
+                    onSetLocalOnly: (on) => setPlaylistLocalOnly(selectedPlaylist, on),
+                    onOpenPlugin: (id) => openPluginSettings(id),
+                  });
                 })(),
                 // Edit mode: Title input
                 // The shared TextField (its focus ring and dark-mode colours).

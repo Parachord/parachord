@@ -94,11 +94,9 @@ test('pluginColor reads the plug-in\'s manifest colour, and nothing for an unkno
   expect(N.pluginColor(null)).toBeUndefined();
 });
 
-test('the playlist page\'s sync badges are named and coloured through the registry', () => {
+test('the playlist page\'s sync line is named and coloured through the registry', () => {
   const page = read('src/renderer/components/playlist-view-page.js');
-  const start = page.indexOf('...mirrors.map(pid => {');
-  const body = page.slice(start, start + 600);
-  expect(body).toMatch(/const name = pluginName\(pid\);/);
-  expect(body).toMatch(/pluginColor\(pid\)/);
-  expect(body).not.toMatch(/allResolvers/);
+  expect(page).toContain('nameOf: (id) => pluginName(id),');
+  expect(page).toContain('colorOf: (id) => pluginColor(id),');
+  expect(read('src/renderer/components/playlist-sync-line.js')).not.toMatch(/allResolvers/);
 });
