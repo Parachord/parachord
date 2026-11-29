@@ -905,18 +905,7 @@ module.exports = {
       var s = songs[i];
       if (!s || !s.id || !s.title) continue;
       var starredAt = s.starred ? Date.parse(s.starred) : NaN;
-      var source = {
-        id: 'subsonic-' + s.id,
-        title: s.title,
-        artist: s.artist || 'Unknown Artist',
-        album: s.album || '',
-        duration: s.duration || 0,
-        subsonicId: s.id,
-        subsonicServer: server,
-        genre: s.genre || null,
-        year: s.year || null,
-        trackNumber: s.track || null,
-      };
+      var source = this._songSource(s, server);
       items.push({
         artist: s.artist || '',
         title: s.title,
@@ -929,6 +918,137 @@ module.exports = {
       return (b.lovedAt || 0) - (a.lovedAt || 0);
     });
     return { items: items, total: items.length, returned: items.length, next: null };
+  },
+  // A song's source on this server, built like a search result: no stream
+  // URL and no cover URL, both of which carry the token (u=/t=/s=). Loves
+  // and the library build theirs here.
+  _songSource: function (s, server, album) {
+    return {
+      id: 'subsonic-' + s.id,
+      title: s.title,
+      artist: s.artist || 'Unknown Artist',
+      album: s.album || (album && album.name) || '',
+      duration: s.duration || 0,
+      subsonicId: s.id,
+      subsonicServer: server,
+      genre: s.genre || null,
+      year: s.year || null,
+      trackNumber: s.track || null,
+    };
+  },
+  // One API call: the subsonic-response on success. It throws on anything
+  // else, with the HTTP status or the server's error code in the message;
+  // a Subsonic error also sets `error.subsonicError` (its code), so a caller
+  // can tell a refused request from an unreachable server.
+  _call: async function (config, endpoint, extra, what) {
+    var h = await this.serverHelpers(config);
+    var url = h ? h.apiUrl(config, endpoint, 'f=json' + (extra ? '&' + extra : '')) : null;
+    if (!url) throw new Error('Subsonic ' + what + ' failed: no server address');
+    var resp = await fetch(url);
+    if (!resp || !resp.ok) throw new Error('Subsonic ' + what + ' failed: HTTP ' + (resp ? resp.status : 0));
+    var data = await resp.json();
+    var sub = data && data['subsonic-response'];
+    if (!sub || sub.status !== 'ok') {
+      var err = new Error('Subsonic ' + what + ' failed: ' + (sub && sub.error ? sub.error.code + ' ' + sub.error.message : 'not a Subsonic response'));
+      if (sub && sub.error) err.subsonicError = sub.error.code;
+      throw err;
+    }
+    return sub;
+  },
+  // Your library in the Collection (Parachord/parachord#1515 step 3): shown,
+  // never saved. `cursor` says how far a read got:
+  //   "s:<offset>"  every song, 500 a page, from search3 with an empty query
+  //                 (query="", the way sync clients read Navidrome and gonic);
+  //   "a:<offset>"  every album, 50 a page (getAlbumList2 alphabeticalByName),
+  //                 each one's songs from getAlbum: for a server that refuses
+  //                 an empty query, or answers it with nothing;
+  //   "n:<offset>"  what's new: the newest albums (getAlbumList2 newest) until
+  //                 one was added before `since` (seconds).
+  // A tag edit inside an old album isn't "new" to the server, so the host's
+  // daily full read catches it, and the deletions. Each item's source is
+  // built like a search result (_songSource). Every failure throws.
+  getLibrary: async function (config, args) {
+    if (!this.isConfigured(config)) throw new Error('Not connected to Subsonic');
+    var opts = args || {};
+    var h = await this.serverHelpers(config);
+    var server = h ? h.normalizeBase(config.serverUrl) : null;
+    var self = this;
+    var hasSince = Number.isFinite(opts.since) && opts.since > 0;
+    var parts = String(opts.cursor || (hasSince ? 'n:0' : 's:0')).split(':');
+    var mode = parts[0];
+    var offset = Math.max(0, parseInt(parts[1], 10) || 0);
+    var SONG_PAGE = 500;
+    var ALBUM_PAGE = 50;
+    var item = function (s, album) {
+      var source = self._songSource(s, server, album);
+      var created = s.created ? Date.parse(s.created) : NaN;
+      return {
+        title: s.title,
+        artist: s.artist || '',
+        album: source.album,
+        albumArtist: s.displayAlbumArtist ||
+          (s.albumArtists && s.albumArtists[0] && s.albumArtists[0].name) ||
+          (album && album.artist) || s.artist || '',
+        trackNumber: s.track || 0,
+        discNumber: s.discNumber || 1,
+        duration: s.duration || 0,
+        year: s.year || null,
+        addedAt: isNaN(created) ? null : Math.floor(created / 1000),
+        source: source,
+      };
+    };
+    var songsOf = function (list, album) {
+      var out = [];
+      for (var i = 0; i < (list || []).length; i++) {
+        var s = list[i];
+        if (s && s.id && s.title) out.push(item(s, album));
+      }
+      return out;
+    };
+    // A page of albums, each one's songs; `stopBefore` (ms) ends the walk at
+    // the first album added before it.
+    var albumPage = async function (type, at, stopBefore) {
+      var sub = await self._call(config, 'getAlbumList2', 'type=' + type + '&size=' + ALBUM_PAGE + '&offset=' + at, 'library');
+      var albums = (sub.albumList2 && sub.albumList2.album) || [];
+      var items = [];
+      var stopped = false;
+      for (var i = 0; i < albums.length; i++) {
+        var a = albums[i];
+        if (!a || !a.id) continue;
+        if (stopBefore) {
+          var created = a.created ? Date.parse(a.created) : NaN;
+          if (!isNaN(created) && created < stopBefore) { stopped = true; break; }
+        }
+        var one = await self._call(config, 'getAlbum', 'id=' + encodeURIComponent(a.id), 'library');
+        var album = one.album || {};
+        items = items.concat(songsOf(album.song, { name: album.name || a.name, artist: album.artist || a.artist }));
+      }
+      var more = !stopped && albums.length >= ALBUM_PAGE;
+      return { items: items, next: more ? (type === 'newest' ? 'n:' : 'a:') + (at + albums.length) : null };
+    };
+
+    if (mode === 'a') return albumPage('alphabeticalByName', offset, 0);
+    if (mode === 'n') return albumPage('newest', offset, hasSince ? opts.since * 1000 : 0);
+
+    var sub;
+    try {
+      sub = await this._call(config, 'search3',
+        'query=' + encodeURIComponent('""') + '&songCount=' + SONG_PAGE + '&songOffset=' + offset + '&artistCount=0&albumCount=0',
+        'library');
+    } catch (e) {
+      // Only the first ask falls back, and never on a sign-in refusal (40,
+      // 41, 50): a server that refuses an empty query.
+      if (offset === 0 && e && e.subsonicError != null && [40, 41, 50].indexOf(e.subsonicError) === -1) {
+        console.log('Subsonic: the server refused an empty search, reading the library album by album');
+        return albumPage('alphabeticalByName', 0, 0);
+      }
+      throw e;
+    }
+    var songs = (sub.searchResult3 && sub.searchResult3.song) || [];
+    // Nothing for an empty query may mean the server doesn't list everything
+    // that way: the album walk tells an empty library from that.
+    if (offset === 0 && songs.length === 0) return albumPage('alphabeticalByName', 0, 0);
+    return { items: songsOf(songs), next: songs.length >= SONG_PAGE ? 's:' + (offset + songs.length) : null };
   },
   // The host asks this before flagging the resolver as "needs configuration".
   isConfigured: function (config) {

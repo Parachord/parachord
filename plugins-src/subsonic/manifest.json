@@ -2,7 +2,7 @@
   "manifest": {
     "id": "subsonic",
     "name": "Subsonic",
-    "version": "0.3.9",
+    "version": "0.4.0",
     "author": "Parachord Team",
     "description": "Stream from your own music server: Navidrome, Airsonic, Gonic or anything Subsonic-compatible.",
     "requirement": "Needs your own Subsonic-compatible server, such as Navidrome.",
@@ -26,7 +26,8 @@
     "html5Stream": true,
     "artistImage": true,
     "playbackTelemetry": true,
-    "lovedTracks": true
+    "lovedTracks": true,
+    "library": true
   },
   "loves": { "contract": 1, "verb": "Love", "needs": "serviceId", "canImport": true },
   "urlPatterns": [],
