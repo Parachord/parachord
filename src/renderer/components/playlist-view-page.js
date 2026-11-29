@@ -939,8 +939,10 @@ const tracksWithIds = (playlistTracks || []).map(track => ({
 
                   if (!sourceLabel) return null;
 
-                  // For sources with URLs, make them clickable
-                  if (sourceUrl) {
+                  // For sources with web links, make them clickable. A
+                  // plug-in's own link (subsonic:playlist:…, #1515 step 4)
+                  // opens nothing in a browser, so it's the plain label.
+                  if (sourceUrl && /^https?:\/\//i.test(sourceUrl)) {
                     return React.createElement('p', {
                       className: 'text-xs',
                       style: { color: 'var(--text-tertiary)' }

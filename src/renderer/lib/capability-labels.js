@@ -36,6 +36,8 @@ const LABELS = {
   artistTopTracks: 'Artists’ top tracks',
   artistReleases: 'Discographies',
   charts: 'Charts',
+  // A server's playlists, to import (#1515 step 4).
+  playlists: 'Playlists',
   friends: 'Friends',
   listeningHistory: 'Listening history',
   lovedTracks: 'Loved tracks',

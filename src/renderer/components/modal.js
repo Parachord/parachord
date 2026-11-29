@@ -48,6 +48,12 @@ function focusables(root) {
 // the shell yet. escapeInside: Escape is left to the panel's own keydown
 // (SidePanel), so a field inside that handles Escape (a filter box empties
 // and closes) gets it first; otherwise it's taken at the document.
+//
+// One dialog can open over another (the "kept updated or snapshot?" question
+// over a plug-in's settings, a confirm over a dialog). Every open one listens
+// on the document, so only the one on top (the last opened, `openDialogs`)
+// takes Escape and Tab: the one under it closed on the same Escape.
+const openDialogs = [];
 function useDialogFocus(open, panelRef, { onClose, dismissible = true, initialFocus, escapeInside = false } = {}) {
   const closeRef = React.useRef(onClose);
   closeRef.current = onClose;
@@ -59,7 +65,10 @@ function useDialogFocus(open, panelRef, { onClose, dismissible = true, initialFo
     const panel = panelRef.current;
     const first = (initialFocus && initialFocus.current) || focusables(panel)[0] || panel;
     if (first && first.focus) first.focus();
+    const self = {};
+    openDialogs.push(self);
     const onKey = (ev) => {
+      if (openDialogs[openDialogs.length - 1] !== self) return;
       if (ev.key === 'Escape' && dismissible && !escapeInside) {
         ev.stopPropagation();
         if (closeRef.current) closeRef.current();
@@ -79,6 +88,8 @@ function useDialogFocus(open, panelRef, { onClose, dismissible = true, initialFo
     doc.addEventListener('keydown', onKey, true);
     return () => {
       doc.removeEventListener('keydown', onKey, true);
+      const at = openDialogs.indexOf(self);
+      if (at !== -1) openDialogs.splice(at, 1);
       if (opener && opener.focus && doc.contains(opener)) opener.focus();
     };
   }, [open, dismissible]);

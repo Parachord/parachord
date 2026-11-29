@@ -30,7 +30,7 @@ const { ProgressBar } = require('./progress-bar');
 const { AccountRow } = require('./account-row');
 const { Disclosure } = require('./disclosure');
 const { EmptyState, ErrorState } = require('./states');
-const { ServiceAccount, ClientKeys, AdvancedKeys, UsernameAccount, LibrarySync, StartupRow, InstallCallout, WatchFolders, PluginSwitches, PlaybackQualityRow, LovedTracks, settingsOf, configurableOf, authTypeOf } = require('./plugin-extras');
+const { PluginPlaylists, ServiceAccount, ClientKeys, AdvancedKeys, UsernameAccount, LibrarySync, StartupRow, InstallCallout, WatchFolders, PluginSwitches, PlaybackQualityRow, LovedTracks, settingsOf, configurableOf, authTypeOf } = require('./plugin-extras');
 const { lovesOf, loveWords, loveRowState } = require('../lib/love-providers');
 const { playbackQualityLine } = require('../lib/playback-quality-line');
 const { canPromptPlugin } = require('../lib/plugin-sign-in-flow');
@@ -45,6 +45,8 @@ const PLUGIN_SETTINGS_DIALOG_HANDLERS = [
   'handleRescanAll',
   'handleRescanFolder',
   'handleUninstallResolver',
+  'importPlaylistLink',
+  'listPluginPlaylists',
   'promptPluginSignIn',
   'openPlaybackQualitySettings',
   'openSyncSetupModal',
@@ -80,6 +82,9 @@ const PluginSettingsDialog = React.memo(function PluginSettingsDialog(props) {
     handleRescanFolder,
     handleUninstallResolver,
     hostAccounts,
+    importedPlaylistUrls,
+    importPlaylistLink,
+    listPluginPlaylists,
     hostPlayback,
     pluginAccounts,
     playbackAbr,
@@ -600,6 +605,22 @@ React.createElement('div', {
           // Loves, for every other plug-in (a server's stars): after its
           // account, its keys and its switches.
           accountType !== 'username' && lovedTracksSection,
+
+          // Its own playlists to import (capabilities.playlists; a server's,
+          // #1515 step 4), while it's on and set up: what needs the sign-in.
+          // Each Import is the link import, with its "kept updated or a
+          // snapshot?" question.
+          switchState.checked && selectedResolver.capabilities?.playlists && typeof selectedResolver.getPlaylists === 'function'
+            && signedIn !== false
+            && (typeof selectedResolver.isConfigured !== 'function' || selectedResolver.isConfigured(metaServiceConfigs[selectedResolver.id] || {}))
+            && React.createElement(PluginPlaylists, {
+              key: `${selectedResolver.id}-playlists`,
+              name: selectedResolver.name || selectedResolver.id,
+              pluginId: selectedResolver.id,
+              listPlaylists: listPluginPlaylists,
+              onImport: importPlaylistLink,
+              importedUrls: importedPlaylistUrls,
+            }),
 
 
           // How its playback quality is set (#1608), while it's on: it follows

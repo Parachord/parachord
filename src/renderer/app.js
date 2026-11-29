@@ -32717,25 +32717,45 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
 
     // Accept playlist URLs from resolvers, or any URL that could be a hosted XSPF
     if ((resolverId && urlType === 'playlist') || (!resolverId && isValidUrl(url))) {
-      // A new link: keep it updated, or a snapshot? (lib/playlist-update-mode.js)
-      let autoUpdate;
-      if (!isPlaylistLinkImported(url)) {
-        const mode = await askPlaylistUpdateMode(url);
-        if (!mode) return;
-        autoUpdate = mode === 'auto';
-      }
-      try {
-        const result = await handleImportPlaylistFromUrl(url, false, null, null, { autoUpdate });
-        if (result?.updated) {
-          showToast(`Updated playlist: ${result.playlist?.title || 'Untitled'}`);
-        } else if (result?.playlist) {
-          showToast(`Imported playlist: ${result.playlist?.title || 'Untitled'}`);
-          navigateTo('playlists');
-        }
-      } catch (err) {
-        console.error('Import failed:', err); showToast(errorText(err, 'Couldn’t import the playlist. Check the link and try again.'), 'error');
-      }
+      await importPlaylistLink(url, { openPlaylists: true });
     }
+  };
+
+  // Import a playlist from a link: a dropped link, or Import beside one of a
+  // plug-in's own playlists in its settings (#1515 step 4). A new link asks
+  // whether to keep it updated or save a snapshot (lib/playlist-update-mode.js);
+  // one already imported is brought up to date. `openPlaylists` shows the
+  // Playlists page after a new import (the drop does; the settings dialog
+  // stays where it is).
+  const importPlaylistLink = async (url, { openPlaylists = false } = {}) => {
+    let autoUpdate;
+    if (!isPlaylistLinkImported(url)) {
+      const mode = await askPlaylistUpdateMode(url);
+      if (!mode) return;
+      autoUpdate = mode === 'auto';
+    }
+    try {
+      const result = await handleImportPlaylistFromUrl(url, false, null, null, { autoUpdate });
+      if (result?.updated) {
+        showToast(`Updated playlist: ${result.playlist?.title || 'Untitled'}`);
+      } else if (result?.playlist) {
+        showToast(`Imported playlist: ${result.playlist?.title || 'Untitled'}`);
+        if (openPlaylists) navigateTo('playlists');
+      }
+    } catch (err) {
+      console.error('Import failed:', err); showToast(errorText(err, 'Couldn’t import the playlist. Check the link and try again.'), 'error');
+    }
+  };
+
+  // A plug-in's own playlists (capabilities.playlists, getPlaylists; a
+  // server's, #1515 step 4), for its settings to list. Throws when the
+  // plug-in can't read them; the list says so.
+  const listPluginPlaylists = async (pluginId) => {
+    const plugin = resolverLoaderRef.current?.getResolver(pluginId);
+    if (!plugin?.capabilities?.playlists || typeof plugin.getPlaylists !== 'function') return [];
+    const config = await getResolverConfig(pluginId);
+    const list = await plugin.getPlaylists(config);
+    return Array.isArray(list) ? list : [];
   };
 
   // Refresh a hosted XSPF or a provider-imported snapshot. Provider imports
@@ -35217,8 +35237,11 @@ useEffect(() => {
   const hostPlayback = useMemo(() => ({
     applemusic: { nativeApp: appleMusicNativeAvailable },
   }), [appleMusicNativeAvailable]);
+  // Every saved playlist's link, so a plug-in's playlist list reads Imported
+  // for one already imported (#1515 step 4).
+  const importedPlaylistUrls = useMemo(() => (playlists || []).map(p => p.sourceUrl).filter(Boolean), [playlists]);
   const pluginSettingsDialogHandlers = useStableHandlers({
-    clearMetaServiceConfig, fetchDynamicModels, getServiceColor, handleAddWatchFolder, handleInstallFromMarketplace, handleRemoveMissingFiles, handleRemoveWatchFolder, handleRescanAll, handleRescanFolder, handleUninstallResolver, openPlaybackQualitySettings, promptPluginSignIn, openSyncSetupModal, refreshPluginStatus, saveMetaServiceConfig, setProviderSyncEnabled, setResolverLibraryOn, setResolverMetadataOn, setResolverPlaybackOn, setResolverRecommendationsOn, showConfirmDialog, toggleResolver,
+    clearMetaServiceConfig, fetchDynamicModels, getServiceColor, handleAddWatchFolder, handleInstallFromMarketplace, handleRemoveMissingFiles, handleRemoveWatchFolder, handleRescanAll, handleRescanFolder, handleUninstallResolver, importPlaylistLink, listPluginPlaylists, openPlaybackQualitySettings, promptPluginSignIn, openSyncSetupModal, refreshPluginStatus, saveMetaServiceConfig, setProviderSyncEnabled, setResolverLibraryOn, setResolverMetadataOn, setResolverPlaybackOn, setResolverRecommendationsOn, showConfirmDialog, toggleResolver,
   });
 
   // The accounts the app itself signs in to, for the plug-in settings
@@ -36243,6 +36266,7 @@ useEffect(() => {
       playbackOffResolvers,
       recommendationsOffResolvers,
       libraryOffResolvers,
+      importedPlaylistUrls,
       metadataOffResolvers,
       resolverConfigCache,
       resolverLoaderRef,
