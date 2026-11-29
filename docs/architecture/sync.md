@@ -385,6 +385,28 @@ Any mirror the push loop skips has to be left out here as well, or the flag is s
 
 End-to-end flow that all four enable: Android edit → Spotify remote → desktop pull (the `sync:start` auto-pull, the refill, or the conflict banner's "Use <service>") sets `locallyModified: true` → next AM sync's push loop passes the provider-scoped `syncedFrom` guard → issues PUT to AM → on success, `syncedTo.applemusic.syncedAt` advances past `lastModified` → `canClearLocallyModified` (the Spotify source left out) sees every pushed mirror caught up and resets the flag.
 
+### Which copy is the source (#1707)
+
+Links never leave the device, so two clients that meet one playlist on two services have to work out the same source from what the services show. If they don't, each reads the other's pushes as remote edits. In #1705, desktop held a playlist as Spotify's and pushed it to Apple Music, while mobile held the Apple Music copy as the source. `sync-engine/playlist-source-rule.js` is that answer, a pure function mobile ports, and both run the same cases (`tests/fixtures/playlist-source-rule-cases.json`; add a case there, and change both clients together).
+
+`pickPlaylistSource(candidates)` takes the playlists that are one playlist on different services (`{ providerId, externalId, isOwnedByUser, rank, markedFrom }`) and returns `{ source, copies, others, reason }`:
+
+1. **A marked copy is a copy** (`reason: 'marker'`). A playlist you own whose Parachord marker names another candidate drops out. If every candidate is marked (copies of copies, or markers pointing at each other), the markers decide nothing.
+2. **A playlist you don't own is the source** (`'not-owned'`). No Parachord client can have created it. A playlist someone else owns is never a copy: if two are present, the order picks one, and the other goes in `others`.
+3. **You own them all: the service order decides** (`'order'`). Each provider declares `playlistRules.sourceRank` (Spotify 1, Apple Music 2, ListenBrainz 3; lower wins); a provider with none comes after, then by id. The order is arbitrary but the same on every client. Its cost: for a playlist made in Apple Music and copied to Spotify, Spotify counts as the source, so edits in the Music app stop flowing back. The marker removes this for every copy made after it ships.
+
+`isOwnedByUser` counts as owned unless it's `false`. The answer doesn't depend on the order candidates are given in.
+
+**The marker** is one line at the end of a copy's description: `Synced by Parachord from <Service> · <link>`. `<Service>` is the source plug-in's name; `<link>` is the source's public link, left out when it has none (an Apple Music library playlist). The helpers:
+- `markerLine` writes it;
+- `withMarker(description, marker, maxLength)` puts it after the copy's own text, replacing an old marker and shortening the text with "…" so the marker fits (Spotify allows 300 characters);
+- `parseMarker` reads the last one, after undoing the HTML escaping Spotify applies to descriptions;
+- `withoutMarker` gives the text without it, for display.
+
+The caller resolves a parsed marker to `markedFrom` through the plug-in registry, never by service name. Apple refuses description changes after creation (`amPatchUnsupportedRef`), so only new Apple Music copies can carry one. `playlistNameKey` (trimmed, lowercased, mobile's `name.trim().lowercase()`) is the name two copies share when no marker links them.
+
+**Status:** the rule and the ranks exist, but nothing calls them yet. The next steps of #1707 write the marker on create, ask the rule before `sync:start` imports an unlinked remote (linking a copy as its playlist's mirror instead), and repair a playlist whose `syncedFrom` is its own copy. Mobile's half is Parachord/parachord-mobile#884.
+
 ### Sync IPC Surface
 
 | Handler | Purpose |

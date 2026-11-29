@@ -1,0 +1,145 @@
+{
+  "about": "Shared cases for the playlist source rule (parachord#1707). Desktop runs them in tests/sync/playlist-source-rule.test.js against sync-engine/playlist-source-rule.js; mobile runs the same file against its port. Change both clients together. A candidate is written providerId:externalId in expectations.",
+  "markerLine": [
+    { "name": "with a link", "source": { "serviceName": "Spotify", "link": "https://open.spotify.com/playlist/abc" }, "expect": "Synced by Parachord from Spotify · https://open.spotify.com/playlist/abc" },
+    { "name": "without a link", "source": { "serviceName": "Apple Music", "link": null }, "expect": "Synced by Parachord from Apple Music" }
+  ],
+  "parseMarker": [
+    { "name": "the marker alone", "description": "Synced by Parachord from Spotify · https://open.spotify.com/playlist/abc", "expect": { "serviceName": "Spotify", "link": "https://open.spotify.com/playlist/abc" } },
+    { "name": "after the playlist's own text", "description": "Songs for the drive. Synced by Parachord from ListenBrainz · https://listenbrainz.org/playlist/1b2c", "expect": { "serviceName": "ListenBrainz", "link": "https://listenbrainz.org/playlist/1b2c" } },
+    { "name": "no link (a source with no public link)", "description": "Synced by Parachord from Apple Music", "expect": { "serviceName": "Apple Music", "link": null } },
+    { "name": "HTML-escaped by the service (Spotify)", "description": "Synced by Parachord from Spotify &middot; https:&#x2F;&#x2F;open.spotify.com&#x2F;playlist&#x2F;abc", "expect": { "serviceName": "Spotify", "link": "https://open.spotify.com/playlist/abc" } },
+    { "name": "the last marker wins", "description": "Synced by Parachord from Apple Music Synced by Parachord from Spotify · https://open.spotify.com/playlist/abc", "expect": { "serviceName": "Spotify", "link": "https://open.spotify.com/playlist/abc" } },
+    { "name": "something after the separator that isn't a link", "description": "Synced by Parachord from Spotify · later", "expect": { "serviceName": "Spotify", "link": null } },
+    { "name": "no marker", "description": "Songs for the drive.", "expect": null },
+    { "name": "the prefix with nothing after it", "description": "Synced by Parachord from ", "expect": null },
+    { "name": "empty", "description": "", "expect": null }
+  ],
+  "withMarker": [
+    { "name": "no description", "description": "", "marker": "Synced by Parachord from Spotify", "expect": "Synced by Parachord from Spotify" },
+    { "name": "appended after the playlist's text", "description": "Songs for the drive.", "marker": "Synced by Parachord from Spotify", "expect": "Songs for the drive. Synced by Parachord from Spotify" },
+    { "name": "an old marker is replaced", "description": "Songs. Synced by Parachord from Apple Music", "marker": "Synced by Parachord from Spotify", "expect": "Songs. Synced by Parachord from Spotify" },
+    { "name": "shortened so the marker fits", "description": "abcdefghijklmnopqrstuvwxyz", "marker": "Synced by Parachord from Spotify", "maxLength": 45, "expect": "abcdefghijk… Synced by Parachord from Spotify" },
+    { "name": "no room for any text", "description": "abc", "marker": "Synced by Parachord from Spotify", "maxLength": 33, "expect": "Synced by Parachord from Spotify" }
+  ],
+  "withoutMarker": [
+    { "name": "text and marker", "description": "Songs for the drive. Synced by Parachord from Spotify · https://open.spotify.com/playlist/abc", "expect": "Songs for the drive." },
+    { "name": "marker only", "description": "Synced by Parachord from Spotify", "expect": "" },
+    { "name": "no marker", "description": "Songs for the drive.", "expect": "Songs for the drive." }
+  ],
+  "playlistNameKey": [
+    { "name": "trimmed and lowercased", "input": "  Road Trip 2024 ", "expect": "road trip 2024" },
+    { "name": "non-Latin kept", "input": "夏の歌", "expect": "夏の歌" }
+  ],
+  "pickPlaylistSource": [
+    {
+      "name": "one playlist is its own source",
+      "candidates": [{ "providerId": "spotify", "externalId": "abc", "isOwnedByUser": true, "rank": 1 }],
+      "expect": { "source": "spotify:abc", "copies": [], "others": [], "reason": "only" }
+    },
+    {
+      "name": "a followed playlist is the source of your copy (parachord#1705's first playlist)",
+      "candidates": [
+        { "providerId": "applemusic", "externalId": "p.copy", "isOwnedByUser": true, "rank": 2 },
+        { "providerId": "spotify", "externalId": "followed", "isOwnedByUser": false, "rank": 1 }
+      ],
+      "expect": { "source": "spotify:followed", "copies": ["applemusic:p.copy"], "others": [], "reason": "not-owned" }
+    },
+    {
+      "name": "not owned wins over the service order",
+      "candidates": [
+        { "providerId": "spotify", "externalId": "mine", "isOwnedByUser": true, "rank": 1 },
+        { "providerId": "listenbrainz", "externalId": "theirs", "isOwnedByUser": false, "rank": 3 }
+      ],
+      "expect": { "source": "listenbrainz:theirs", "copies": ["spotify:mine"], "others": [], "reason": "not-owned" }
+    },
+    {
+      "name": "you own both: the service order decides",
+      "candidates": [
+        { "providerId": "applemusic", "externalId": "p.1", "isOwnedByUser": true, "rank": 2 },
+        { "providerId": "spotify", "externalId": "s1", "isOwnedByUser": true, "rank": 1 }
+      ],
+      "expect": { "source": "spotify:s1", "copies": ["applemusic:p.1"], "others": [], "reason": "order" }
+    },
+    {
+      "name": "unknown ownership counts as yours",
+      "candidates": [
+        { "providerId": "listenbrainz", "externalId": "lb", "rank": 3 },
+        { "providerId": "applemusic", "externalId": "p.1", "isOwnedByUser": true, "rank": 2 }
+      ],
+      "expect": { "source": "applemusic:p.1", "copies": ["listenbrainz:lb"], "others": [], "reason": "order" }
+    },
+    {
+      "name": "the marker beats the service order",
+      "candidates": [
+        { "providerId": "spotify", "externalId": "s-copy", "isOwnedByUser": true, "rank": 1, "markedFrom": { "providerId": "applemusic", "externalId": null } },
+        { "providerId": "applemusic", "externalId": "p.orig", "isOwnedByUser": true, "rank": 2 }
+      ],
+      "expect": { "source": "applemusic:p.orig", "copies": ["spotify:s-copy"], "others": [], "reason": "marker" }
+    },
+    {
+      "name": "a marker with a link names exactly that playlist",
+      "candidates": [
+        { "providerId": "spotify", "externalId": "s-copy", "isOwnedByUser": true, "rank": 1, "markedFrom": { "providerId": "listenbrainz", "externalId": "lb-orig" } },
+        { "providerId": "listenbrainz", "externalId": "lb-orig", "isOwnedByUser": true, "rank": 3 }
+      ],
+      "expect": { "source": "listenbrainz:lb-orig", "copies": ["spotify:s-copy"], "others": [], "reason": "marker" }
+    },
+    {
+      "name": "a marker naming a playlist that isn't here decides nothing",
+      "candidates": [
+        { "providerId": "applemusic", "externalId": "p.1", "isOwnedByUser": true, "rank": 2, "markedFrom": { "providerId": "listenbrainz", "externalId": "elsewhere" } },
+        { "providerId": "spotify", "externalId": "s1", "isOwnedByUser": true, "rank": 1 }
+      ],
+      "expect": { "source": "spotify:s1", "copies": ["applemusic:p.1"], "others": [], "reason": "order" }
+    },
+    {
+      "name": "a marker on a playlist you don't own is ignored (Parachord can't have made it)",
+      "candidates": [
+        { "providerId": "spotify", "externalId": "theirs", "isOwnedByUser": false, "rank": 1, "markedFrom": { "providerId": "applemusic", "externalId": null } },
+        { "providerId": "applemusic", "externalId": "p.mine", "isOwnedByUser": true, "rank": 2 }
+      ],
+      "expect": { "source": "spotify:theirs", "copies": ["applemusic:p.mine"], "others": [], "reason": "not-owned" }
+    },
+    {
+      "name": "markers that point at each other decide nothing",
+      "candidates": [
+        { "providerId": "spotify", "externalId": "s1", "isOwnedByUser": true, "rank": 1, "markedFrom": { "providerId": "applemusic", "externalId": null } },
+        { "providerId": "applemusic", "externalId": "p.1", "isOwnedByUser": true, "rank": 2, "markedFrom": { "providerId": "spotify", "externalId": "s1" } }
+      ],
+      "expect": { "source": "spotify:s1", "copies": ["applemusic:p.1"], "others": [], "reason": "order" }
+    },
+    {
+      "name": "three services: the marked copy drops out, then the order decides",
+      "candidates": [
+        { "providerId": "listenbrainz", "externalId": "lb", "isOwnedByUser": true, "rank": 3, "markedFrom": { "providerId": "spotify", "externalId": "s1" } },
+        { "providerId": "applemusic", "externalId": "p.1", "isOwnedByUser": true, "rank": 2 },
+        { "providerId": "spotify", "externalId": "s1", "isOwnedByUser": true, "rank": 1 }
+      ],
+      "expect": { "source": "spotify:s1", "copies": ["applemusic:p.1", "listenbrainz:lb"], "others": [], "reason": "order" }
+    },
+    {
+      "name": "two playlists someone else owns: the order picks one, the other is never a copy",
+      "candidates": [
+        { "providerId": "applemusic", "externalId": "pl.curated", "isOwnedByUser": false, "rank": 2 },
+        { "providerId": "spotify", "externalId": "followed", "isOwnedByUser": false, "rank": 1 },
+        { "providerId": "listenbrainz", "externalId": "mine", "isOwnedByUser": true, "rank": 3 }
+      ],
+      "expect": { "source": "spotify:followed", "copies": ["listenbrainz:mine"], "others": ["applemusic:pl.curated"], "reason": "not-owned" }
+    },
+    {
+      "name": "a provider with no rank comes after the ranked ones, then by id",
+      "candidates": [
+        { "providerId": "zeta", "externalId": "z", "isOwnedByUser": true },
+        { "providerId": "alpha", "externalId": "a", "isOwnedByUser": true },
+        { "providerId": "listenbrainz", "externalId": "lb", "isOwnedByUser": true, "rank": 3 }
+      ],
+      "expect": { "source": "listenbrainz:lb", "copies": ["alpha:a", "zeta:z"], "others": [], "reason": "order" }
+    },
+    {
+      "name": "no candidates",
+      "candidates": [],
+      "expect": null
+    }
+  ]
+}

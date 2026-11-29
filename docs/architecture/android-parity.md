@@ -390,6 +390,19 @@ Not at parity (Parachord/parachord-mobile#693):
 - Covers: Android keeps its generated mosaic over the service's cover and takes Spotify's generated mosaic as a cover; desktop does the reverse (Parachord/parachord-mobile#676).
 
 
+### Android Parity Requirements (playlist source rule)
+
+Agreed in parachord#1707, with the mobile half in Parachord/parachord-mobile#884. Desktop's `sync-engine/playlist-source-rule.js` decides which copy of a playlist is the source, from what every client sees on the services: a Parachord marker, then ownership, then the providers' `sourceRank`. The rule and the marker format are in "Which copy is the source" in [sync.md](sync.md).
+
+Mobile must mirror:
+
+- **The function**, in `commonMain`, run against desktop's `tests/fixtures/playlist-source-rule-cases.json`. Copy the file; don't paraphrase it.
+- **The ranks:** Spotify 1, Apple Music 2, ListenBrainz 3; a provider with none comes after, then by id.
+- **The marker's exact text**, written and parsed alike, HTML-unescaped on the way in.
+- **The name key:** `name.trim().lowercase()`.
+
+What breaks if a client drifts: the two clients keep different sources for one playlist. Each reads the other's push as a remote change, edits flow from the copy back over the original, and an add-only Apple Music copy collects whatever the wrong direction sends.
+
 ### Android Parity Requirements (plugin host bridges)
 
 Desktop implemented #1355's per-platform loading rule: a plugin manifest may declare `"requires": { "hostBridges": ["webSession"] }` (a top-level `.axe` field), each host advertises what it supplies — desktop's `preload.js` sets `window.__parachordHostBridges` (today `['webSession']`) — and the plugin loader **hides** a plugin whose required bridges are not all supplied. From #1355's text: "This fits the existing plugin-compat check (`main-process/plugin-compat.js`, ported to mobile as `PluginCompat.kt`). Mobile would implement the same rule in `shared/.../plugin/PluginCompat.kt` and the same bootstrap globals in both apps' JS runtimes."
