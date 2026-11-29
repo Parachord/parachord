@@ -54,8 +54,8 @@ test('one-way: the source, one arrow, then its mirrors; the summary under it', (
 test('two-way under N-way: an arrow between every pair', () => {
   mount(pulled, { nway: true });
   expect(tiles()).toEqual(['spotify', 'applemusic', 'listenbrainz']);
-  // Two ⇄ between three tiles, plus the chevron's own icon.
-  expect(host.querySelectorAll('[data-section="playlist-sync"] > div > svg').length).toBe(2);
+  // Two ⇄ between three tiles (the chevron's icon is outside the chain).
+  expect(host.querySelectorAll('[data-sync-chain] > svg').length).toBe(2);
 });
 
 test('a mirror\'s menu stops syncing to it through onStop; the source\'s opens its settings', () => {

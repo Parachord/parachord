@@ -31,10 +31,13 @@ const { ParachordAppIcon } = require('./brand-logos');
 const { timeAgo } = require('../lib/time-ago');
 
 const e = (...args) => React.createElement(...args);
-const TILE = 24;
+// The playlist page's left column is about 143px at the 1000px minimum
+// window: three services and their arrows (two ⇄ under N-way) fit in the
+// bordered row beside the 24px chevron (Button size xs) at 20px.
+const TILE = 20;
 
 const arrow = (key, twoWay) => e(twoWay ? Icons.ArrowLeftRight : Icons.ArrowRight, {
-  key, size: 16, className: 'text-ink-tertiary flex-shrink-0', 'aria-hidden': 'true',
+  key, size: 14, className: 'text-ink-tertiary flex-shrink-0', 'aria-hidden': 'true',
 });
 
 function PlaylistSyncLine({ model, summary, nameOf, colorOf, onStop, onStart, onSetLocalOnly, onOpenPlugin, now }) {
@@ -107,17 +110,19 @@ function PlaylistSyncLine({ model, summary, nameOf, colorOf, onStop, onStart, on
   if (rowItems.length) rowItems.push({ key: 'sep', separator: true });
   rowItems.push({ key: 'local', label: model.paused ? 'Resume syncing' : 'Keep local only', onSelect: () => onSetLocalOnly(!model.paused) });
 
+  // The tiles wrap among themselves (four or more services in a narrow
+  // column); the chevron keeps its place at the end of the first line.
   return e('div', { className: 'mt-2', 'data-section': 'playlist-sync' },
-    e('div', { className: 'flex items-center gap-1.5 flex-wrap rounded-md border border-line px-2 py-1.5' },
-      ...chain,
-      e('span', { className: 'ml-auto' },
+    e('div', { className: 'flex items-start gap-1 rounded-md border border-line p-1' },
+      e('div', { className: 'flex items-center gap-1 flex-wrap min-w-0 flex-1', style: { minHeight: '24px' }, 'data-sync-chain': '' }, ...chain),
+      e('span', { className: 'flex-shrink-0' },
         e(Menu, {
           label: 'Sync options',
           heading: 'Sync',
           align: 'right',
           items: rowItems,
           renderTrigger: (t) => e(Button, Object.assign({}, t, {
-            variant: 'icon', size: 'sm', 'aria-label': 'Sync options', 'data-tooltip': 'Sync options',
+            variant: 'icon', size: 'xs', 'aria-label': 'Sync options', 'data-tooltip': 'Sync options',
           }), e(Icons.ChevronDown, { size: 16 })),
         }))),
     summary && e('p', { className: 'text-xs text-ink-secondary mt-1', 'data-sync-summary': '' }, summary));
