@@ -1294,6 +1294,8 @@ const { pushCollection, syncedKinds } = require('./lib/collection-push');
 const { usePluginLibraries } = require('./hooks/use-plugin-libraries');
 const { pushLocalPlaylistsDefault, selectionExcludes, uncheckedIds } = require('./lib/sync-setup-defaults');
 const { createBlockedByRules, pushFailureBreaker, canClearLocallyModified } = require('../../sync-engine/playlist-push-candidate');
+// What a copy of a link-imported playlist names as its source (#1710).
+const { copySourceFor } = require('./lib/copy-source');
 const { registerBuiltInLoveProviders, loveSyncRows } = require('./lib/love-providers');
 const { saveServicePlaylist: saveServicePlaylistLink } = require('./lib/save-service-playlist');
 const { loveTombstoneEntries } = LoveImport;
@@ -4500,7 +4502,8 @@ const Parachord = () => {
                         playlist.title,
                         playlist.description || '',
                         playlist.tracks || [],
-                        playlist.id
+                        playlist.id,
+                        copySourceFor(playlist)
                       );
                       if (result.success) {
                         playlist.syncedTo = {
@@ -4567,7 +4570,7 @@ const Parachord = () => {
                         providerId,
                         syncInfo.externalId,
                         tracksForPush,
-                        { name: playlist.title, description: playlist.description || '', localPlaylistId: playlist.id }
+                        { name: playlist.title, description: playlist.description || '', localPlaylistId: playlist.id, copySource: copySourceFor(playlist) }
                       );
                       if (pushResult?.success) {
                         playlist.syncedTo[providerId] = {
@@ -10014,7 +10017,8 @@ const Parachord = () => {
                     playlist.title,
                     playlist.description || '',
                     playlist.tracks || [],
-                    playlist.id
+                    playlist.id,
+                    copySourceFor(playlist)
                   );
                   if (createResult.success) {
                     playlist.syncedTo = {
@@ -10074,7 +10078,7 @@ const Parachord = () => {
                     providerId,
                     syncInfo.externalId,
                     tracksForPush,
-                    { name: playlist.title, description: playlist.description || '', localPlaylistId: playlist.id }
+                    { name: playlist.title, description: playlist.description || '', localPlaylistId: playlist.id, copySource: copySourceFor(playlist) }
                   );
                   if (pushResult?.success) {
                     playlist.syncedTo[providerId] = {

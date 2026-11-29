@@ -252,8 +252,8 @@ ipcMain.handle('sync:push-playlist', async (event, providerId, playlistExternalI
         const details = { name: metadata.name, description: metadata.description };
         const localId = metadata.localPlaylistId || linkedLocalPlaylistId(providerId, playlistExternalId);
         const local = localId && store.getPlaylist ? store.getPlaylist(localId) : null;
-        if (local && details.description !== undefined) {
-          details.description = copyDescription({ ...local, description: details.description }, providerId, (SyncEngine.getAllProviders?.() || []));
+        if ((local || metadata.copySource) && details.description !== undefined) {
+          details.description = copyDescription({ ...(local || {}), description: details.description }, providerId, (SyncEngine.getAllProviders?.() || []), metadata.copySource || null);
         }
         await provider.updatePlaylistDetails(playlistExternalId, details, token);
       } catch (detailsErr) {

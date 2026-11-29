@@ -39,7 +39,7 @@ function registerSyncCreateIpc({
   const { getSyncLinks, setSyncLink, removeSyncLink } = syncLinks;
 
 // Create a new playlist on a remote service from a local playlist
-ipcMain.handle('sync:create-playlist', async (event, providerId, name, description, tracks, localPlaylistId = null) => {
+ipcMain.handle('sync:create-playlist', async (event, providerId, name, description, tracks, localPlaylistId = null, copySource = null) => {
   // N-way mutual exclusion (parachord#911). In 'new' mode N-way owns remote
   // playlist creation; the legacy create gateway stands down so the two
   // engines don't both create remotes for the same local playlist.
@@ -291,9 +291,11 @@ ipcMain.handle('sync:create-playlist', async (event, providerId, name, descripti
     // A copy of a playlist from another service carries the marker naming
     // it, so another client can tell it's a copy (sync-engine/playlist-copies.js,
     // #1707).
+    // A link import from a plug-in has no sync-provider source; the app names
+    // it in copySource (src/renderer/lib/copy-source.js, #1710).
     const local = localPlaylistId ? getLocalPlaylist(localPlaylistId) : null;
-    const createDescription = local
-      ? copyDescription({ ...local, description }, providerId, (SyncEngine.getAllProviders?.() || []))
+    const createDescription = (local || copySource)
+      ? copyDescription({ ...(local || {}), description }, providerId, (SyncEngine.getAllProviders?.() || []), copySource)
       : description;
     const { externalId, snapshotId } = await provider.createPlaylist(name, createDescription, auth.token);
     console.log(`[Sync] Created playlist "${name}" on ${providerId}: ${externalId}`);

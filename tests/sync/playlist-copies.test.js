@@ -183,3 +183,27 @@ describe('copiesToMark (#1707 step 3)', () => {
     expect(copiesToMark([lbSourced], [marked], 'applemusic', providers)).toEqual({ mark: [], disagree: [] });
   });
 });
+
+describe('copyDescription with a plug-in source (#1710)', () => {
+  const linkImport = { id: 'plex-1', title: 'Road Trip', description: 'Songs.', source: 'plex-import', sourceUrl: 'https://app.plex.tv/x', syncedFrom: null };
+
+  test('a copy of a link import names the plug-in the app gave', () => {
+    expect(copyDescription(linkImport, 'spotify', providers, { serviceName: 'Plex', link: 'https://app.plex.tv/x' }))
+      .toBe('Songs. Synced by Parachord from Plex · https://app.plex.tv/x');
+  });
+
+  test('a link that is not a web link is left out', () => {
+    expect(copyDescription(linkImport, 'spotify', providers, { serviceName: 'Subsonic', link: 'subsonic:playlist:42' }))
+      .toBe('Songs. Synced by Parachord from Subsonic');
+  });
+
+  test('a sync-provider source wins over it', () => {
+    expect(copyDescription(local(), 'applemusic', providers, { serviceName: 'Plex', link: null }))
+      .toBe('Songs for the drive. Synced by Parachord from Spotify · https://open.spotify.com/playlist/abc');
+  });
+
+  test('a blank or missing name gives no marker', () => {
+    expect(copyDescription(linkImport, 'spotify', providers, { serviceName: '  ' })).toBe('Songs.');
+    expect(copyDescription(linkImport, 'spotify', providers, null)).toBe('Songs.');
+  });
+});

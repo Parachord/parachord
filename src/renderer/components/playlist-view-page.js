@@ -19,6 +19,7 @@
 
 const Icons = require('./icons');
 const { weeklySavedName } = require('../lib/weekly-saved-name');
+const { copySourceFor } = require('../lib/copy-source');
 const { StickyBar } = require('./filter-box');
 const { useReveal, ArtOverlay } = require('./card-art');
 const { PlaylistSyncLine } = require('./playlist-sync-line');
@@ -572,7 +573,8 @@ const PlaylistViewPage = React.memo(function PlaylistViewPage(props) {
                 const metadata = {
                   name: playlist.title,
                   description: playlist.description,
-                  localPlaylistId: playlist.id
+                  localPlaylistId: playlist.id,
+                  copySource: copySourceFor(playlist)
                 };
                 // Matched on the service first, like the sync's own push: the
                 // push replaces the playlist there with what matched, so it

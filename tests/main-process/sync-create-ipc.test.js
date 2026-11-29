@@ -260,6 +260,12 @@ describe('a copy is created with the marker naming its source (#1707)', () => {
     expect(calls.createPlaylist[0].description).toBe('Songs. Synced by Parachord from Spotify \u00b7 https://open.spotify.com/playlist/abc');
   });
 
+  test('a link import from a plug-in is created naming the plug-in the app gave (#1710)', async () => {
+    const { handlers, calls } = makeHarness({ localPlaylists: [{ id: 'plex-1', title: 'Mix', description: 'Mix.', source: 'plex-import' }], allProviders: real });
+    await handlers.get('sync:create-playlist')(null, 'spotify', 'Mix', 'Mix.', TRACKS, 'plex-1', { serviceName: 'Plex', link: 'https://app.plex.tv/x' });
+    expect(calls.createPlaylist[0].description).toBe('Mix. Synced by Parachord from Plex \u00b7 https://app.plex.tv/x');
+  });
+
   test('a playlist made here is created with its own text', async () => {
     const { handlers, calls } = makeHarness({ localPlaylists: [{ id: 'local-1', title: 'Mine', description: 'Mine.' }], allProviders: real });
     await handlers.get('sync:create-playlist')(null, 'applemusic', 'Mine', 'Mine.', TRACKS, 'local-1');

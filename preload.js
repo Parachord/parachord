@@ -480,7 +480,7 @@ contextBridge.exposeInMainWorld('electron', {
     playlistStatus: (providerId, playlistExternalId) => ipcRenderer.invoke('sync:playlist-status', providerId, playlistExternalId),
     setPlaylistPublic: (providerId, playlistExternalId, isPublic) => ipcRenderer.invoke('sync:set-playlist-public', providerId, playlistExternalId, isPublic),
     pushPlaylist: (providerId, playlistExternalId, tracks, metadata) => ipcRenderer.invoke('sync:push-playlist', providerId, playlistExternalId, tracks, metadata),
-    createPlaylist: (providerId, name, description, tracks, localPlaylistId = null) => ipcRenderer.invoke('sync:create-playlist', providerId, name, description, tracks, localPlaylistId),
+    createPlaylist: (providerId, name, description, tracks, localPlaylistId = null, copySource = null) => ipcRenderer.invoke('sync:create-playlist', providerId, name, description, tracks, localPlaylistId, copySource),
     // Per-playlist Sync channel toggle (parachord#911). enabled=false + { deleteRemote }
     // optionally deletes the remote, then detaches the local mirror.
     setChannel: (localPlaylistId, providerId, enabled, opts = {}) => ipcRenderer.invoke('sync:set-channel', localPlaylistId, providerId, enabled, opts),
