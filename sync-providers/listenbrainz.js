@@ -664,6 +664,15 @@ module.exports = {
   //                       setup dialog's selection is an exclude list
   //                       (src/renderer/lib/sync-setup-defaults.js).
   playlistRules: { sourceRank: 3, mirrorsOnlyOnOptIn: true, hostedNeedsOptIn: true, createNeedsOptIn: true, pushFailureBreaker: 3, importsAllPlaylists: true },
+  // A playlist's public link, and back (the marker on a copy names its
+  // source by this link; sync-engine/playlist-copies.js, #1707).
+  playlistUrl(mbid) {
+    return mbid ? `https://listenbrainz.org/playlist/${mbid}` : null;
+  },
+  playlistIdFromUrl(url) {
+    const m = /^https?:\/\/(?:www\.)?listenbrainz\.org\/playlist\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(String(url || ''));
+    return m ? m[1].toLowerCase() : null;
+  },
   checkAuth,
   fetchPlaylists,
   fetchPlaylistTracks,

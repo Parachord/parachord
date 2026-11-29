@@ -405,7 +405,19 @@ Links never leave the device, so two clients that meet one playlist on two servi
 
 The caller resolves a parsed marker to `markedFrom` through the plug-in registry, never by service name. Apple refuses description changes after creation (`amPatchUnsupportedRef`), so only new Apple Music copies can carry one. `playlistNameKey` (trimmed, lowercased, mobile's `name.trim().lowercase()`) is the name two copies share when no marker links them.
 
-**Status:** the rule and the ranks exist, but nothing calls them yet. The next steps of #1707 write the marker on create, ask the rule before `sync:start` imports an unlinked remote (linking a copy as its playlist's mirror instead), and repair a playlist whose `syncedFrom` is its own copy. Mobile's half is Parachord/parachord-mobile#884.
+**Where it's used** (`sync-engine/playlist-copies.js`, step 2 of #1707):
+
+- **A copy is created and pushed with the marker.** `sync:create-playlist` and `sync:push-playlist`'s description update send `copyDescription(playlist, targetProviderId, providers)`: the playlist's own text, then the marker, when its source is a playlist on another sync provider. A playlist made here, or a push back to its own source, keeps its text as is. The push loops and the playlist page's Send pass `localPlaylistId` in the push's metadata, so main can find the record; otherwise main looks it up in the durable link map. Without this, every push to Spotify or ListenBrainz would replace the marker with the plain text.
+- **A pulled copy is linked, not imported.** Before `sync:start` imports a remote it has no link for, `findCopyOwner` asks the rule whether the remote is a copy of a local playlist. If it is, the remote becomes that playlist's `syncedTo` mirror, in the durable link map too, and its tracks aren't fetched. Two cases decide nothing, and the remote is imported as before: more than one same-name candidate, or a remote the rule calls the source.
+  - A candidate's source is a playlist on another sync provider with no link to this provider yet. Its name matches the remote's, or, when the remote's marker has a link, it is exactly the playlist that link names.
+  - A local source counts as yours unless its `source` is `<provider>-import`.
+- **What the sync providers supply** (the registry, never a provider id):
+  - `displayName`, which names the source in the marker and matches a marker without a link;
+  - `playlistUrl(externalId)` / `playlistIdFromUrl(url)` for a provider with public playlist links (Spotify, ListenBrainz; Apple Music has none);
+  - `playlistRules.sourceRank`;
+  - `playlistRules.descriptionMaxLength` (Spotify's 300).
+
+Still to come: the repair of a playlist whose `syncedFrom` is its own copy (step 3). Mobile's half is Parachord/parachord-mobile#884.
 
 ### Sync IPC Surface
 

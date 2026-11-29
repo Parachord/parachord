@@ -567,9 +567,12 @@ const PlaylistViewPage = React.memo(function PlaylistViewPage(props) {
 
               try {
                 // Push both tracks and metadata (name, description)
+                // localPlaylistId: main adds the copy's marker to the
+                // description (sync-engine/playlist-copies.js, #1707).
                 const metadata = {
                   name: playlist.title,
-                  description: playlist.description
+                  description: playlist.description,
+                  localPlaylistId: playlist.id
                 };
                 // Matched on the service first, like the sync's own push: the
                 // push replaces the playlist there with what matched, so it

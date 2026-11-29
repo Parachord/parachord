@@ -15,7 +15,7 @@ function makeStore(initial = {}) {
   return { data, get(k) { return this.data[k]; }, set(k, v) { this.data[k] = v; } };
 }
 
-function makeHarness({ provider = {}, storeData = {}, generatedToken = 'AM-DEV', relinkResult = null } = {}) {
+function makeHarness({ provider = {}, storeData = {}, generatedToken = 'AM-DEV', relinkResult = null, allProviders = [] } = {}) {
   const store = makeStore(storeData);
   const syncLinks = createSyncLinks({ store });
   const handlers = new Map();
@@ -32,7 +32,7 @@ function makeHarness({ provider = {}, storeData = {}, generatedToken = 'AM-DEV',
     deletePlaylist: async (...a) => { calls.provider.push({ method: 'deletePlaylist', args: a }); return { success: true }; },
     ...(provider || {}),
   };
-  const SyncEngine = { getProvider: () => providerObj };
+  const SyncEngine = { getProvider: () => providerObj, getAllProviders: () => allProviders };
 
   registerSyncPlaylistsIpc({
     ipcMain: { handle: (c, fn) => handlers.set(c, fn) },
@@ -222,5 +222,35 @@ describe('sync-playlists IPC surface', () => {
     await expect(noCap.handlers.get('sync:unfollow-artists')(null, 'listenbrainz', ['a1'])).resolves.toEqual({
       success: false, error: 'Provider does not support artist syncing',
     });
+  });
+});
+
+describe('a push keeps a copy\'s marker in its description (#1707)', () => {
+  const real = [require('../../sync-providers/spotify'), require('../../sync-providers/applemusic'), require('../../sync-providers/listenbrainz')];
+  const local = { id: 'spotify-abc', title: 'Road Trip', description: 'Songs.', syncedFrom: { resolver: 'spotify', externalId: 'abc' } };
+
+  test('the description sent with the push carries the marker', async () => {
+    const details = [];
+    const { handlers, store } = makeHarness({
+      allProviders: real,
+      storeData: LB_STORE,
+      provider: { updatePlaylistDetails: async (id, d) => { details.push(d); } },
+    });
+    store.getPlaylist = (id) => (id === local.id ? local : null);
+    const result = await handlers.get('sync:push-playlist')(null, 'listenbrainz', 'lb-1', [{ artist: 'A', title: 'T', mbid: 'm' }], { name: 'Road Trip', description: 'Songs.', localPlaylistId: 'spotify-abc' });
+    expect(result.success).toBe(true);
+    expect(details).toEqual([{ name: 'Road Trip', description: 'Songs. Synced by Parachord from Spotify \u00b7 https://open.spotify.com/playlist/abc' }]);
+  });
+
+  test('a push back to the source sends its text as is', async () => {
+    const details = [];
+    const { handlers, store } = makeHarness({
+      allProviders: real,
+      storeData: { spotify_token_scopes: ['playlist-modify-private'] },
+      provider: { updatePlaylistDetails: async (id, d) => { details.push(d); } },
+    });
+    store.getPlaylist = (id) => (id === local.id ? local : null);
+    await handlers.get('sync:push-playlist')(null, 'spotify', 'abc', [{ artist: 'A', title: 'T' }], { name: 'Road Trip', description: 'Songs.', localPlaylistId: 'spotify-abc' });
+    expect(details).toEqual([{ name: 'Road Trip', description: 'Songs.' }]);
   });
 });

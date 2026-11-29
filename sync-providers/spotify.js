@@ -341,7 +341,18 @@ const SpotifySyncProvider = {
   nativeIdKey: 'spotifyId',
   // Its playlist push rules (#1518; sync-engine/playlist-push-candidate.js
   // createBlockedByRules): none, so the defaults apply.
-  playlistRules: { sourceRank: 1 },
+  // descriptionMaxLength: Spotify refuses a description over 300 characters,
+  // so a copy's marker shortens the text before it (#1707).
+  playlistRules: { sourceRank: 1, descriptionMaxLength: 300 },
+  // A playlist's public link, and back (the marker on a copy names its
+  // source by this link; sync-engine/playlist-copies.js, #1707).
+  playlistUrl(externalId) {
+    return externalId ? `https://open.spotify.com/playlist/${externalId}` : null;
+  },
+  playlistIdFromUrl(url) {
+    const m = /^https?:\/\/open\.spotify\.com\/(?:[a-z-]+\/)?playlist\/([A-Za-z0-9]+)/.exec(String(url || ''));
+    return m ? m[1] : null;
+  },
   capabilities: {
     tracks: true,
     albums: true,

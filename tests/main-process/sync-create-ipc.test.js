@@ -16,7 +16,7 @@ function makeStore(initial = {}) {
   return { data, get: (k) => data[k], set: (k, v) => { data[k] = v; } };
 }
 
-function makeHarness({ provider, channelOverride, legacy = true, token = 'TOKEN', playlistsCapability = true, lbInvolved = false } = {}) {
+function makeHarness({ provider, channelOverride, legacy = true, token = 'TOKEN', playlistsCapability = true, lbInvolved = false, localPlaylists = [], allProviders = [] } = {}) {
   const store = makeStore();
   const syncLinks = createSyncLinks({ store });
 
@@ -50,7 +50,7 @@ function makeHarness({ provider, channelOverride, legacy = true, token = 'TOKEN'
     ...(provider || {}),
   };
 
-  const SyncEngine = { getProvider: () => providerObj };
+  const SyncEngine = { getProvider: () => providerObj, getAllProviders: () => allProviders };
   const legacyPlaylistSyncEnabled = () => legacy;
   const getChannelOverride = () => channelOverride;
   const resolveProviderToken = async () => {
@@ -73,6 +73,7 @@ function makeHarness({ provider, channelOverride, legacy = true, token = 'TOKEN'
     lbHydrationOpts,
     achordion,
     syncLinks,
+    getLocalPlaylist: (id) => localPlaylists.find((p) => p.id === id) || null,
   });
   return { handlers, syncLinks, store, calls };
 }
@@ -245,5 +246,23 @@ describe('sync:resolve-tracks', () => {
   test('provider without resolveTracks → capability error', async () => {
     const { handlers } = makeHarness({ provider: { resolveTracks: undefined } });
     await expect(handlers.get('sync:resolve-tracks')(null, 'spotify', TRACKS)).resolves.toEqual({ success: false, error: 'Provider does not support track resolution' });
+  });
+});
+
+describe('a copy is created with the marker naming its source (#1707)', () => {
+  const real = [require('../../sync-providers/spotify'), require('../../sync-providers/applemusic'), require('../../sync-providers/listenbrainz')];
+  const local = { id: 'spotify-abc', title: 'Road Trip', description: 'Songs.', syncedFrom: { resolver: 'spotify', externalId: 'abc' } };
+
+  test('a copy of a Spotify playlist on another service says so, with its link', async () => {
+    const { handlers, calls } = makeHarness({ localPlaylists: [local], allProviders: real });
+    const result = await handlers.get('sync:create-playlist')(null, 'applemusic', 'Road Trip', 'Songs.', TRACKS, 'spotify-abc');
+    expect(result.success).toBe(true);
+    expect(calls.createPlaylist[0].description).toBe('Songs. Synced by Parachord from Spotify \u00b7 https://open.spotify.com/playlist/abc');
+  });
+
+  test('a playlist made here is created with its own text', async () => {
+    const { handlers, calls } = makeHarness({ localPlaylists: [{ id: 'local-1', title: 'Mine', description: 'Mine.' }], allProviders: real });
+    await handlers.get('sync:create-playlist')(null, 'applemusic', 'Mine', 'Mine.', TRACKS, 'local-1');
+    expect(calls.createPlaylist[0].description).toBe('Mine.');
   });
 });

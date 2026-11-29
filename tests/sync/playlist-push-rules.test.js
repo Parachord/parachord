@@ -34,8 +34,8 @@ describe('the providers declare their playlist rules', () => {
   test('ListenBrainz: its playlists mirror elsewhere only on opt-in, hosted and local creates need opt-in, a breaker of 3, and source rank 3', () => {
     expect(byId.listenbrainz.playlistRules).toEqual({ sourceRank: 3, mirrorsOnlyOnOptIn: true, hostedNeedsOptIn: true, createNeedsOptIn: true, pushFailureBreaker: 3, importsAllPlaylists: true });
   });
-  test('Spotify and Apple Music: only their source rank (#1707)', () => {
-    expect(byId.spotify.playlistRules).toEqual({ sourceRank: 1 });
+  test('Spotify and Apple Music: their source rank, and Spotify\'s description limit (#1707)', () => {
+    expect(byId.spotify.playlistRules).toEqual({ sourceRank: 1, descriptionMaxLength: 300 });
     expect(byId.applemusic.playlistRules).toEqual({ sourceRank: 2 });
   });
   test('sync:get-providers passes them on', () => {
