@@ -36,6 +36,9 @@ const fsDefault = require('fs');
 const path = require('path');
 const { createHash } = require('crypto');
 const { indexPlaylists, stampTrackChanges } = require('../playlist-freshness');
+// A playlist's cover is a plain image URL (plain-cover.js): applied to every
+// record written, and to the records loaded (a cleaned one is written back).
+const { withoutCredentialCover } = require('../plain-cover');
 
 const INDEX_FILE = 'index.json';
 
@@ -99,10 +102,14 @@ function createPlaylistStore({ dir, fs = fsDefault, log = console.log, now = Dat
     const recordFiles = new Set(names.filter((n) => n.startsWith('p-') && n.endsWith('.json')));
     exists = indexOrder !== null || recordFiles.size > 0;
 
+    let cleaned = 0;
     const readRecord = (name) => {
       try {
         const text = fs.readFileSync(filePath(name), 'utf8');
-        return { text, record: JSON.parse(text) };
+        const record = JSON.parse(text);
+        const clean = withoutCredentialCover(record);
+        if (clean !== record) { cleaned++; return { text: JSON.stringify(clean), record: clean, dirty: true }; }
+        return { text, record };
       } catch (error) {
         log(`⚠️ Playlist file ${name} couldn’t be read (${error.message}); set aside as ${name}.corrupt`);
         try { fs.renameSync(filePath(name), filePath(`${name}.corrupt`)); } catch {}
@@ -146,8 +153,11 @@ function createPlaylistStore({ dir, fs = fsDefault, log = console.log, now = Dat
         writeAtomic(want, records[i].text);
         remove(records[i].name);
         renamed = true;
+      } else if (records[i].dirty) {
+        writeAtomic(want, records[i].text);
       }
     });
+    if (cleaned) log(`Playlist covers: ${cleaned} record(s) kept a cover that isn’t a plain image URL; removed`);
     if (renamed || (exists && (indexOrder === null || indexOrder.length !== order.length || indexOrder.some((k, i) => k !== order[i])))) {
       writeIndex();
     }
@@ -157,20 +167,21 @@ function createPlaylistStore({ dir, fs = fsDefault, log = console.log, now = Dat
   // the order moved, then the files of records that went.
   const writeList = (list, { stamp }) => {
     unclaimed = null;
-    let next = list;
+    let next = Array.isArray(list) ? list.map(withoutCredentialCover) : list;
+    const input = next;
     let nextFreshness;
     if (stamp) {
       const filled = new Map();
       try {
-        next = stampTrackChanges(freshnessIndex(), list, now(), filled);
+        next = stampTrackChanges(freshnessIndex(), input, now(), filled);
         nextFreshness = filled;
       } catch (error) {
         log(`⚠️ Playlist freshness stamp skipped: ${error && error.message}`);
-        next = list;
-        nextFreshness = indexPlaylists(list);
+        next = input;
+        nextFreshness = indexPlaylists(input);
       }
     } else {
-      nextFreshness = indexPlaylists(list);
+      nextFreshness = indexPlaylists(input);
     }
     const keys = keysFor(next);
     const nextTexts = new Map();
@@ -239,9 +250,10 @@ function createPlaylistStore({ dir, fs = fsDefault, log = console.log, now = Dat
     },
     // Replace the first record with this id, or add it at the end; writes its
     // file (and the index, when it is new) and nothing else.
-    savePlaylist(record) {
+    savePlaylist(input) {
       load();
-      if (!record || typeof record !== 'object' || record.id == null) throw new TypeError('a playlist needs an id');
+      if (!input || typeof input !== 'object' || input.id == null) throw new TypeError('a playlist needs an id');
+      const record = withoutCredentialCover(input);
       unclaimed = null;
       const id = String(record.id);
       const filled = new Map();
