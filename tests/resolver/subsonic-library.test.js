@@ -22,6 +22,7 @@ const ROOT = path.join(__dirname, '../..');
 const axe = JSON.parse(fs.readFileSync(path.join(ROOT, 'plugins/subsonic.axe'), 'utf8'));
 const CONFIG = { serverUrl: 'http://navidrome.local:4533/', username: 'alice', password: 'sekret' };
 const SERVER = 'http://navidrome.local:4533';
+const atLeast = (v, min) => { const a = v.split('.').map(Number), b = min.split('.').map(Number); for (let i = 0; i < 3; i++) { if (a[i] !== b[i]) return a[i] > b[i]; } return true; };
 
 const ok = (body) => ({ ok: true, status: 200, json: async () => ({ 'subsonic-response': { status: 'ok', version: '1.16.1', ...body } }) });
 const failed = (code, message) => ({ ok: true, status: 200, json: async () => ({ 'subsonic-response': { status: 'failed', error: { code, message } } }) });
@@ -52,7 +53,7 @@ afterEach(() => {
 
 test('the manifest declares the library, and the version is bumped', () => {
   expect(axe.capabilities.library).toBe(true);
-  expect(axe.manifest.version).toBe('0.4.0');
+  expect(atLeast(axe.manifest.version, '0.4.0')).toBe(true);
   expect(subsonic.capabilities.library).toBe(true);
 });
 

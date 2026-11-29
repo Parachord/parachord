@@ -448,6 +448,81 @@ function LovedTracks({
       e(Button, { variant: 'secondary', size: 'sm', onClick: onSend, busy: !!sendRunning }, 'Send')));
 }
 
+// PluginPlaylists: a plug-in's own playlists (capabilities.playlists,
+// getPlaylists; a server's, #1515 step 4), each with Import. Import is the
+// link import (the host's importPlaylistLink): it asks whether to keep the
+// playlist updated or save a snapshot, as a pasted link does. An imported one
+// reads Imported. Read when the section shows; a failure says so with Try
+// again, never an empty list.
+//   name          the plug-in's name
+//   pluginId      its id
+//   listPlaylists (pluginId) => Promise<[{ id, title, trackCount, url }]>
+//   onImport      (url) => Promise (the link import)
+//   importedUrls  the sourceUrl of every saved playlist
+const PLAYLIST_SKELETON_ROWS = 3;
+const skeletonBar = (width, height) => React.createElement('div', {
+  className: 'rounded shimmer-light animate-shimmer',
+  style: { width, height: `${height}px`, maxWidth: '100%', backgroundSize: '200% 100%' },
+});
+function PluginPlaylists({ name, pluginId, listPlaylists, onImport, importedUrls }) {
+  const e = React.createElement;
+  const [list, setList] = React.useState({ status: 'loading', items: [] });
+  const [importing, setImporting] = React.useState(null);
+  const read = React.useCallback(() => {
+    let cancelled = false;
+    setList({ status: 'loading', items: [] });
+    Promise.resolve()
+      .then(() => listPlaylists(pluginId))
+      .then((items) => { if (!cancelled) setList({ status: 'ready', items: Array.isArray(items) ? items : [] }); })
+      .catch((error) => {
+        console.warn(`[Playlists] ${name}: couldn’t list playlists:`, (error && error.message) || error);
+        if (!cancelled) setList({ status: 'error', items: [] });
+      });
+    return () => { cancelled = true; };
+  }, [listPlaylists, pluginId, name]);
+  React.useEffect(() => read(), [read]);
+  const imported = new Set(importedUrls || []);
+  const runImport = async (url) => {
+    setImporting(url);
+    try { await onImport(url); } finally { setImporting(null); }
+  };
+  const ROW = { padding: '10px 0' };
+  return e('div', { 'data-section': 'plugin-playlists', style: SECTION },
+    e(SettingRow, {
+      label: 'Playlists',
+      hint: `Import a playlist from ${name}. You choose whether it’s kept updated.`,
+      style: { padding: 0 },
+    }, e('span', null)),
+    list.status === 'loading' && e('div', { 'aria-hidden': 'true', 'data-skeleton': 'plugin-playlists', style: { marginTop: '6px' } },
+      Array.from({ length: PLAYLIST_SKELETON_ROWS }, (_, i) => e('div', { key: i, className: 'flex items-center justify-between gap-4', style: ROW },
+        e('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px', flex: 1 } }, skeletonBar('40%', 13), skeletonBar('20%', 12)),
+        skeletonBar('64px', 28)))),
+    list.status === 'error' && e(SettingRow, {
+      label: `Couldn’t read the playlists on ${name}`,
+      hint: `Check that ${name} is reachable, then try again.`,
+      style: { ...ROW, marginTop: '6px' },
+    }, e(Button, { variant: 'secondary', size: 'sm', onClick: read }, 'Try again')),
+    list.status === 'ready' && list.items.length === 0 && e('div', { className: 'text-ink-secondary', style: { ...NOTE, fontSize: '12px', marginTop: '12px' } },
+      `No playlists on ${name} yet.`),
+    list.status === 'ready' && list.items.length > 0 && e('div', { style: { marginTop: '6px' } },
+      list.items.map((p) => {
+        const done = imported.has(p.url);
+        return e(SettingRow, {
+          key: p.url || p.id,
+          label: p.title,
+          hint: typeof p.trackCount === 'number' ? countOf(p.trackCount, 'track') : undefined,
+          style: ROW,
+        }, e(Button, {
+          variant: 'secondary',
+          size: 'sm',
+          busy: importing === p.url,
+          disabled: done || (!!importing && importing !== p.url),
+          onClick: () => runImport(p.url),
+          'aria-label': done ? `${p.title} is imported` : `Import ${p.title}`,
+        }, done ? 'Imported' : 'Import'));
+      })));
+}
+
 // InstallCallout: settings.installCallout { title, text, url, linkLabel },
 // software the plug-in needs that Parachord can't install (Ollama).
 function InstallCallout({ plugin }) {
@@ -506,5 +581,6 @@ function WatchFolders({ watchFolders, isScanning, scanProgress, localFilesStats,
 }
 
 module.exports = {
+  PluginPlaylists, PLAYLIST_SKELETON_ROWS,
   ServiceAccount, ClientKeys, AdvancedKeys, UsernameAccount, LibrarySync, StartupRow, InstallCallout, WatchFolders, PluginSwitches, PlaybackQualityRow, LovedTracks,
   switchesOf, switchOn, settingsOf, configurableOf, authTypeOf, accountOf, advancedFieldsOf, DEFAULT_AUTH_PORT, shownKeyValues };

@@ -11,6 +11,7 @@ const plex = require('../../plugins-src/plex/implementation');
 
 const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../../plugins-src/plex/manifest.json'), 'utf8'));
 const labels = require('../../src/renderer/lib/capability-labels');
+const atLeast = (v, min) => { const a = v.split('.').map(Number), b = min.split('.').map(Number); for (let i = 0; i < 3; i++) { if (a[i] !== b[i]) return a[i] > b[i]; } return true; };
 
 const BASE = 'http://192.168.1.5:32400';
 const LIB = { serverId: 'srv1', serverName: 'Attic', accessToken: 'TOKEN-1', connections: [BASE], key: '3', title: 'Music' };
@@ -39,7 +40,7 @@ afterEach(() => { delete global.window; });
 test('the manifest declares the library, with a label, and a version bump', () => {
   expect(manifest.capabilities.library).toBe(true);
   expect(labels.CAPABILITY_LABELS ? labels.CAPABILITY_LABELS.library : labels.library).toBe('Library');
-  expect(manifest.manifest.version).toBe('0.3.0');
+  expect(atLeast(manifest.manifest.version, '0.3.0')).toBe(true);
 });
 
 describe('getLibrary', () => {

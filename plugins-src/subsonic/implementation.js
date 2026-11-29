@@ -1050,6 +1050,68 @@ module.exports = {
     if (offset === 0 && songs.length === 0) return albumPage('alphabeticalByName', 0, 0);
     return { items: songsOf(songs), next: songs.length >= SONG_PAGE ? 's:' + (offset + songs.length) : null };
   },
+  // Your playlists on your server (Parachord/parachord#1515 step 4), for the
+  // plug-in's settings to import (getPlaylists.view). A server has no public
+  // link for a playlist, so each `url` is this plug-in's own,
+  // "subsonic:playlist:<id>" (manifest urlPatterns and urlTypes), the way
+  // its albums are "subsonic:album:<id>": an import is a link import (kept
+  // updated or a snapshot), and lookupPlaylist reads it. Throws on failure.
+  getPlaylists: async function (config) {
+    if (!this.isConfigured(config)) throw new Error('Not connected to Subsonic');
+    var sub = await this._call(config, 'getPlaylists', '', 'playlists');
+    var list = (sub.playlists && sub.playlists.playlist) || [];
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i];
+      if (!p || !p.id || !p.name) continue;
+      out.push({
+        id: 'subsonic-playlist-' + p.id,
+        title: p.name,
+        trackCount: typeof p.songCount === 'number' ? p.songCount : null,
+        url: 'subsonic:playlist:' + p.id,
+      });
+    }
+    return out;
+  },
+  // One playlist (getPlaylist.view), its songs built like search results (no
+  // stream or cover URL: both carry the token). A playlist the server says
+  // doesn't exist (error 70) is gone for good: the host turns a kept-updated
+  // copy into a snapshot. Any other failure throws, so a refresh keeps the
+  // tracks it has.
+  lookupPlaylist: async function (url, config) {
+    var m = /^subsonic:playlist:(.+)$/.exec(String(url || ''));
+    if (!m) return null;
+    if (!this.isConfigured(config)) throw new Error('Not connected to Subsonic');
+    var id = m[1];
+    var sub;
+    try {
+      sub = await this._call(config, 'getPlaylist', 'id=' + encodeURIComponent(id), 'playlist');
+    } catch (e) {
+      if (e && e.subsonicError === 70) e.reason = 'not-found';
+      throw e;
+    }
+    var h = await this.serverHelpers(config);
+    var server = h ? h.normalizeBase(config.serverUrl) : null;
+    var p = sub.playlist || {};
+    var entries = p.entry || [];
+    var tracks = [];
+    for (var i = 0; i < entries.length; i++) {
+      var s = entries[i];
+      if (!s || !s.id || !s.title) continue;
+      var t = this._songSource(s, server);
+      t.sources = ['subsonic'];
+      tracks.push(t);
+    }
+    return {
+      id: 'subsonic-playlist-' + id,
+      name: p.name || '',
+      owner: p.owner || '',
+      albumArt: null,
+      trackCount: tracks.length,
+      tracks: tracks,
+      url: url,
+    };
+  },
   // The host asks this before flagging the resolver as "needs configuration".
   isConfigured: function (config) {
     return !!(config && config.serverUrl && config.username && config.password);

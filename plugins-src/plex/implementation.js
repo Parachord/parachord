@@ -713,18 +713,25 @@ module.exports = {
         var l0 = config.libraries[0];
         server = { serverId: l0.serverId, serverName: l0.serverName, accessToken: l0.accessToken, connections: l0.connections };
       }
-      if (!server) return null;
+      if (!server) throw new Error('Plex playlist failed: that server isn’t one you’ve chosen');
       var base = await this._baseUrl(server);
-      if (!base) return null;
+      if (!base) throw new Error('Plex playlist failed: ' + (server.serverName || 'the server') + ' could not be reached');
       var tok = encodeURIComponent(server.accessToken);
+      // Gone for good (404): the host turns a kept-updated copy into a
+      // snapshot. Any other failure throws too, so a refresh keeps the tracks.
+      var failed = function (what, status) {
+        var err = new Error('Plex playlist ' + what + ' failed: HTTP ' + status);
+        if (status === 404) err.reason = 'not-found';
+        return err;
+      };
       var pResp = await this._fetch(base + '/playlists/' + playlistId + '?X-Plex-Token=' + tok, { headers: { 'Accept': 'application/json' } });
-      if (!pResp.ok) { console.error('Plex playlist fetch failed:', pResp.status); return null; }
+      if (!pResp.ok) throw failed('fetch', pResp.status);
       var pData = await pResp.json();
       var pc = pData.MediaContainer;
-      if (!pc || !pc.Metadata || !pc.Metadata[0]) return null;
+      if (!pc || !pc.Metadata || !pc.Metadata[0]) { var gone = new Error('Plex playlist failed: not found'); gone.reason = 'not-found'; throw gone; }
       var playlist = pc.Metadata[0];
       var iResp = await this._fetch(base + '/playlists/' + playlistId + '/items?includeGuids=1&X-Plex-Token=' + tok, { headers: { 'Accept': 'application/json' } });
-      if (!iResp.ok) { console.error('Plex playlist items fetch failed:', iResp.status); return null; }
+      if (!iResp.ok) throw failed('items fetch', iResp.status);
       var iData = await iResp.json();
       var ic = iData.MediaContainer;
       var tracks = [];
@@ -739,15 +746,51 @@ module.exports = {
         id: 'plex-playlist-' + playlistId,
         name: playlist.title || '',
         owner: '',
-        albumArt: playlist.composite ? base + playlist.composite + '?X-Plex-Token=' + tok : null,
+        // No cover: a playlist record never carries a credential-bearing
+        // URL. The playlist shows its tracks' covers instead.
+        albumArt: null,
         trackCount: tracks.length,
         tracks: tracks,
         url: url
       };
     } catch (e) {
-      console.error('Plex playlist lookup error:', e);
-      return null;
+      console.error('Plex playlist lookup error:', e && e.message ? e.message : e);
+      throw e;
     }
+  },
+
+  // Your playlists on your servers (Parachord/parachord#1515 step 4), for
+  // the plug-in's settings to import: every music playlist on each server a
+  // chosen library is on, smart ones included. Each `url` is an app.plex.tv
+  // link lookupPlaylist reads, so an import is a link import (kept updated or
+  // a snapshot). Throws when a server can't be read.
+  getPlaylists: async function (config) {
+    if (!this.isConfigured(config)) throw new Error('Not connected to Plex');
+    var seen = {};
+    var out = [];
+    for (var i = 0; i < config.libraries.length; i++) {
+      var lib = config.libraries[i];
+      if (!lib || !lib.serverId || seen[lib.serverId]) continue;
+      seen[lib.serverId] = true;
+      var server = { serverId: lib.serverId, serverName: lib.serverName, accessToken: lib.accessToken, connections: lib.connections };
+      var base = await this._baseUrl(server);
+      if (!base) throw new Error('Plex playlists failed: ' + (lib.serverName || 'a server') + ' could not be reached');
+      var resp = await this._fetch(base + '/playlists?playlistType=audio&X-Plex-Token=' + encodeURIComponent(server.accessToken), { headers: { 'Accept': 'application/json' } });
+      if (!resp.ok) throw new Error('Plex playlists failed: HTTP ' + resp.status);
+      var data = await resp.json();
+      var rows = (data && data.MediaContainer && data.MediaContainer.Metadata) || [];
+      for (var j = 0; j < rows.length; j++) {
+        var p = rows[j];
+        if (!p || !p.ratingKey || !p.title) continue;
+        out.push({
+          id: 'plex-playlist-' + p.ratingKey,
+          title: p.title,
+          trackCount: typeof p.leafCount === 'number' ? p.leafCount : null,
+          url: 'https://app.plex.tv/desktop/#!/server/' + lib.serverId + '/playlist?key=' + encodeURIComponent('/playlists/' + p.ratingKey),
+        });
+      }
+    }
+    return out;
   },
 
   // Your library in the Collection (Parachord/parachord#1515): shown, never

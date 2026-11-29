@@ -585,7 +585,7 @@
     {
       "id": "plex",
       "name": "Plex",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "author": "JP Hastings-Spital (@jphastings)",
       "description": "Search and stream music from your Plex Media Servers. Sign in with your Plex account, then pick which music libraries to include.",
       "icon": "▶",
@@ -616,7 +616,7 @@
     {
       "id": "subsonic",
       "name": "Subsonic",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "author": "Parachord Team",
       "description": "Stream music from your self-hosted Subsonic-compatible server (Navidrome, Subsonic, Airsonic, Gonic, ...). Configure the server URL, username and password in settings.",
       "icon": "📡",

@@ -2,7 +2,7 @@
   "manifest": {
     "id": "subsonic",
     "name": "Subsonic",
-    "version": "0.4.0",
+    "version": "0.5.0",
     "author": "Parachord Team",
     "description": "Stream from your own music server: Navidrome, Airsonic, Gonic or anything Subsonic-compatible.",
     "requirement": "Needs your own Subsonic-compatible server, such as Navidrome.",
@@ -27,10 +27,14 @@
     "artistImage": true,
     "playbackTelemetry": true,
     "lovedTracks": true,
-    "library": true
+    "library": true,
+    "playlists": true
   },
   "loves": { "contract": 1, "verb": "Love", "needs": "serviceId", "canImport": true },
-  "urlPatterns": [],
+  "urlPatterns": ["subsonic:playlist:*"],
+  "urlTypes": {
+    "playlist": ["subsonic:playlist:*"]
+  },
   "settings": {
     "requiresAuth": true,
     "authType": "userpass",
