@@ -378,11 +378,14 @@ const Playbar = React.memo(function Playbar(props) {
                     : null;
 
                   // "Various Artists" has no page: plain text.
-                  if (!hasArtistPage(currentTrack.artist)) return React.createElement('span', { className: 'truncate' }, currentTrack.artist);
+                  // A long name truncates: the button (or span) is a flex item
+                  // that may shrink (minWidth 0), and the bio tooltip around it
+                  // is capped at the column (tooltip-fill), as the title's is.
+                  if (!hasArtistPage(currentTrack.artist)) return React.createElement('span', { className: 'truncate min-w-0' }, currentTrack.artist);
                   const artistButton = React.createElement('button', {
                     onClick: () => fetchArtistData(currentTrack.artist),
                     className: `truncate hover:text-white hover:underline transition-colors cursor-pointer no-drag${playStartPending({ currentTrack, isPlaying, trackLoading, loadingTrack, resumePending }) ? ' now-playing-pending' : ''}`,
-                    style: { maxWidth: 'none' }
+                    style: { minWidth: 0, maxWidth: '100%' }
                   }, currentTrack.artist);
 
                   return bioPreview
@@ -390,7 +393,7 @@ const Playbar = React.memo(function Playbar(props) {
                         content: bioPreview,
                         position: 'top',
                         variant: 'dark',
-                        className: 'tooltip-bio'
+                        className: 'tooltip-bio tooltip-fill'
                       }, artistButton)
                     : artistButton;
                 })(),
