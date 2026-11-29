@@ -1320,6 +1320,9 @@ const { pickTrackMatch } = require('../../sync-providers/track-match');
 // Playlist freshness stamps (tracksChangedAt, lastChangeAdded) for Home; the
 // split store stamps every local_playlists write with the same module.
 const { stampPlaylist } = require('../../playlist-freshness');
+// A playlist's cover is a plain image URL (plain-cover.js; the store applies
+// it to every record too).
+const { isCredentialCoverUrl } = require('../../plain-cover');
 const { checkSpinoffAvailable } = require('./lib/spinoff-pool');
 const { similarProviders, askEach, askInTurn, firstAnswer, mergeSimilarArtists, mergeSimilarTracks, sourcesIn } = require('./lib/similar-music');
 const { playlistShareTarget, notSyncedSharePrompt, playlistListenbrainzMbid, lbMbidOf } = require('./lib/playlist-share');
@@ -32481,7 +32484,7 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
         // written onto any track (that is the 4×-tiled-mosaic bug) and not
         // into albumArtCache (it is playlist art, not album art).
         const playlistCoverArt = [playlist.albumArt, playlist.image, playlist.artwork]
-          .find(a => typeof a === 'string' && a.trim()) || null;
+          .find(a => typeof a === 'string' && a.trim() && !isCredentialCoverUrl(a)) || null;
 
         // Convert resolver result to internal format
         parsed = {
@@ -32555,8 +32558,8 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
       // showing), else the resolver's, else whatever the existing record
       // already carries (a hosted-XSPF re-import parses no cover, so the
       // previous one survives). Null means no playlist cover — the mosaic.
-      const playlistCover = (typeof metadataOverrides?.coverArt === 'string' && metadataOverrides.coverArt.trim())
-        || parsed.coverArt
+      const playlistCover = (typeof metadataOverrides?.coverArt === 'string' && metadataOverrides.coverArt.trim() && !isCredentialCoverUrl(metadataOverrides.coverArt))
+        || (isCredentialCoverUrl(parsed.coverArt) ? null : parsed.coverArt)
         || null;
 
       // Look up the on-disk record FIRST — disk is the source of truth for
