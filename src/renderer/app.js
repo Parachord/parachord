@@ -1293,7 +1293,7 @@ const LoveImport = require('./lib/love-import');
 const { pushCollection, syncedKinds } = require('./lib/collection-push');
 const { usePluginLibraries } = require('./hooks/use-plugin-libraries');
 const { pushLocalPlaylistsDefault, selectionExcludes, uncheckedIds } = require('./lib/sync-setup-defaults');
-const { createBlockedByRules, pushFailureBreaker } = require('../../sync-engine/playlist-push-candidate');
+const { createBlockedByRules, pushFailureBreaker, canClearLocallyModified } = require('../../sync-engine/playlist-push-candidate');
 const { registerBuiltInLoveProviders, loveSyncRows } = require('./lib/love-providers');
 const { saveServicePlaylist: saveServicePlaylistLink } = require('./lib/save-service-playlist');
 const { loveTombstoneEntries } = LoveImport;
@@ -4616,31 +4616,14 @@ const Parachord = () => {
                     .filter(([, s]) => s.enabled)
                     .map(([id]) => id);
 
+                  // Only the mirrors the push loop above pushes to count (not the
+                  // source, a pending remote-deleted mirror, or a channel turned off):
+                  // one it skips never catches up, and the flag stuck on re-pushed
+                  // the playlist every sync (#1705, sync-engine/playlist-push-candidate.js).
                   for (const playlist of allPlaylists) {
-                    if (playlist.locallyModified && playlist.syncedTo) {
-                      // Exclude the source provider: we pulled from it, we
-                      // don't push to it (see the syncedFrom guard above), so
-                      // its syncedTo[].syncedAt will never catch up to
-                      // lastModified via the push loop. Keeping it in the
-                      // check would leave locallyModified stuck forever.
-                      const sourceProvider = playlist.syncedFrom?.resolver;
-                      const relevantMirrors = enabledProviders.filter(pid =>
-                        playlist.syncedTo[pid]?.externalId && pid !== sourceProvider
-                      );
-                      if (relevantMirrors.length === 0) {
-                        // No outbound mirrors — the flag has no effect, clear
-                        // it for consistency.
-                        playlist.locallyModified = false;
-                        modifiedPlaylistIds.add(playlist.id);
-                      } else {
-                        const allSynced = relevantMirrors.every(pid =>
-                          (playlist.syncedTo[pid]?.syncedAt || 0) >= (playlist.lastModified || 0)
-                        );
-                        if (allSynced) {
-                          playlist.locallyModified = false;
-                          modifiedPlaylistIds.add(playlist.id);
-                        }
-                      }
+                    if (canClearLocallyModified(playlist, { enabledProviders, channelOverride: channelOverrides[playlist.id] })) {
+                      playlist.locallyModified = false;
+                      modifiedPlaylistIds.add(playlist.id);
                     }
                   }
 
@@ -10127,33 +10110,17 @@ const Parachord = () => {
               }
             }
 
-            // Reset locallyModified when every outbound mirror is up to date.
-            // Mirrors the background loop's clear logic (L5916+): relevantMirrors
-            // excludes the source provider since we never push to it, so its
-            // syncedAt never advances via the push loop.
+            // Reset locallyModified when every mirror the loop pushes to is up
+            // to date: the same rule as the background loop (#1705).
             if (playlistsChanged) {
               const enabledProviders = Object.entries(resolverSyncSettingsRef.current)
                 .filter(([, s]) => s.enabled)
                 .map(([id]) => id);
 
               for (const playlist of allPlaylists) {
-                if (playlist.locallyModified && playlist.syncedTo) {
-                  const sourceProvider = playlist.syncedFrom?.resolver;
-                  const relevantMirrors = enabledProviders.filter(pid =>
-                    playlist.syncedTo[pid]?.externalId && pid !== sourceProvider
-                  );
-                  if (relevantMirrors.length === 0) {
-                    playlist.locallyModified = false;
-                    modifiedPlaylistIds.add(playlist.id);
-                  } else {
-                    const allSynced = relevantMirrors.every(pid =>
-                      (playlist.syncedTo[pid]?.syncedAt || 0) >= (playlist.lastModified || 0)
-                    );
-                    if (allSynced) {
-                      playlist.locallyModified = false;
-                      modifiedPlaylistIds.add(playlist.id);
-                    }
-                  }
+                if (canClearLocallyModified(playlist, { enabledProviders, channelOverride: channelOverrides[playlist.id] })) {
+                  playlist.locallyModified = false;
+                  modifiedPlaylistIds.add(playlist.id);
                 }
               }
 

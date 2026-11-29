@@ -72,7 +72,7 @@ const PARITY_GUARDS = [
   {
     name: 'provider-scoped syncedFrom guard (multi-provider mirror propagation)',
     markers: [
-      { text: 'const sourceProvider = playlist.syncedFrom?.resolver;', count: 2 },
+      { text: 'const sourceProvider = playlist.syncedFrom?.resolver;', count: 1 },
       'if (sourceProvider === providerId)',
     ],
   },
@@ -141,7 +141,7 @@ const PARITY_GUARDS = [
   },
   {
     name: 'mutation bookkeeping (playlistsChanged flag + modifiedPlaylistIds set)',
-    markers: [{ text: 'playlistsChanged = true', count: 4 }, { text: 'modifiedPlaylistIds.add(', count: 6 }],
+    markers: [{ text: 'playlistsChanged = true', count: 4 }, { text: 'modifiedPlaylistIds.add(', count: 5 }],
   },
   {
     name: 'breaker trip is user-visible (toast text, the provider\'s name)',
@@ -168,10 +168,9 @@ const PARITY_GUARDS = [
     markers: [{ text: 'await breathe();', count: 2 }, 'const SYNC_IPC_DELAY_MS = 250;'],
   },
   {
-    name: 'post-push locallyModified clear is relevantMirrors-scoped (source provider excluded)',
+    name: 'post-push locallyModified clear counts only the mirrors the loop pushes to (#1705)',
     markers: [
-      'const relevantMirrors = enabledProviders.filter(pid =>',
-      'pid !== sourceProvider',
+      'canClearLocallyModified(playlist, { enabledProviders, channelOverride: channelOverrides[playlist.id] })',
     ],
   },
   {

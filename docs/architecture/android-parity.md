@@ -53,13 +53,18 @@ for (playlist in localPlaylists) {
     }
 }
 
-// After the loop, clear locallyModified when every outbound mirror is
-// up to date. Exclude the source provider — we don't push to it.
+// After the loop, clear locallyModified when every mirror the loop pushes
+// to is up to date. Leave out every mirror the loop skips: the source
+// provider, a mirror with a pendingAction, one the channel override
+// excludes (desktop: canClearLocallyModified, parachord#1705).
 for (playlist in localPlaylists) {
     if (!playlist.locallyModified || playlist.syncedTo == null) continue
     val sourceProvider = playlist.syncedFrom?.resolver
     val relevantMirrors = enabledProviders.filter { pid ->
-        playlist.syncedTo[pid]?.externalId != null && pid != sourceProvider
+        val mirror = playlist.syncedTo[pid]
+        mirror?.externalId != null && pid != sourceProvider
+            && mirror.pendingAction == null
+            && !channelOverrideExcludes(channelOverrides[playlist.id], pid)
     }
     if (relevantMirrors.isEmpty()) {
         playlist.locallyModified = false
@@ -104,7 +109,7 @@ Clobbering the cross-provider `syncedFrom` orphans the local from its real pull 
 
 3. **Push-loop `syncedFrom` guard must be provider-scoped** (see above — `syncedFrom?.resolver == providerId`, not blanket).
 
-4. **Post-push clear logic filters to `relevantMirrors` excluding the source provider** (see the Kotlin snippet above).
+4. **Post-push clear logic counts only the mirrors the push loop pushes to**: not the source provider, not a mirror the loop skips (a pending action, a channel the override excludes). See the Kotlin snippet above. A skipped mirror never catches up, so counting it re-pushes the playlist every sync (parachord#1705).
 
 **Auto-pull (2026-11).** Desktop now pulls a changed import on its own, as Android always has (see "Auto-pull" in [sync.md](sync.md)). Desktop records `syncedFrom.tracksFingerprint` to tell local edits apart (the playlist record never travels between clients) and keeps a conflict for the person to settle where Android uses last write wins. Android's empty-answer guard in `pullPlaylist` is mirrored in `applyPulledTracks`. Android can still forget an edit and pull over it; see "Android Parity Requirements (playlist sync links)" below.
 

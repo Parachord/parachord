@@ -156,6 +156,39 @@ function channelOverrideExcludes(channelOverride, providerId) {
 }
 
 /**
+ * Whether the push loops can clear a playlist's `locallyModified` flag: every
+ * mirror they push to has synced since the last edit. Both loops in app.js
+ * (the background sync and the setup dialog's) ask this after pushing.
+ *
+ * It counts only mirrors the push actually targets, because a mirror the loop
+ * skips never gets a newer `syncedAt`:
+ *   - an enabled provider with a remote id (`syncedTo[pid].externalId`);
+ *   - not the playlist's source (`syncedFrom.resolver`);
+ *   - no `pendingAction` (a `remote-deleted` mirror is skipped until the person
+ *     decides; parachord#1705, where it held the flag on for six months and
+ *     each sync appended the whole list to an Apple Music copy again);
+ *   - not excluded by the playlist's channel override.
+ * With none left the flag does nothing, so it clears. Mobile's rule 4 is the
+ * same: the clear counts only mirrors the push targets.
+ * @param {object} playlist
+ * @param {{ enabledProviders: string[], channelOverride?: string[]|null }} opts
+ * @returns {boolean} true when the flag is set and can be cleared
+ */
+function canClearLocallyModified(playlist, { enabledProviders = [], channelOverride = null } = {}) {
+  if (!playlist?.locallyModified || !playlist.syncedTo) return false;
+  const sourceProvider = playlist.syncedFrom?.resolver;
+  const pushedMirrors = enabledProviders.filter(pid => {
+    const mirror = playlist.syncedTo[pid];
+    return mirror?.externalId
+      && pid !== sourceProvider
+      && !mirror.pendingAction
+      && !channelOverrideExcludes(channelOverride, pid);
+  });
+  const lastModified = playlist.lastModified || 0;
+  return pushedMirrors.every(pid => (playlist.syncedTo[pid].syncedAt || 0) >= lastModified);
+}
+
+/**
  * parachord#950 — the create gateway must NEVER create an OWNED copy of a
  * playlist the user doesn't own. A provider-imported MIRROR row
  * (`spotify-`/`applemusic-`/`listenbrainz-<id>`) re-exporting to a provider
@@ -295,6 +328,7 @@ module.exports = {
   computeSyncChannels,
   channelGateBlocksCreate,
   channelOverrideExcludes,
+  canClearLocallyModified,
   findNonOwnedSourceConflict,
   isPlaylistWritable,
 };
