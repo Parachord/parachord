@@ -746,9 +746,8 @@ module.exports = {
         id: 'plex-playlist-' + playlistId,
         name: playlist.title || '',
         owner: '',
-        // No cover: Plex's composite URL needs the token, and the import
-        // saves the cover on the playlist (and a share link sends it). The
-        // playlist shows its tracks' covers instead.
+        // No cover: a playlist record never carries a credential-bearing
+        // URL. The playlist shows its tracks' covers instead.
         albumArt: null,
         trackCount: tracks.length,
         tracks: tracks,
