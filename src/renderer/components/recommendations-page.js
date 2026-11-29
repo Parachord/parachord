@@ -120,6 +120,7 @@ const RecommendationsPage = React.memo(function RecommendationsPage(props) {
     topAlbumTracksCache,
     trackRowDrag,
     trackSources,
+    lookingSources,
     weeklyJamCovers,
   } = props;
   return React.createElement('div', {
@@ -482,7 +483,7 @@ React.createElement('p', {
                 track,
                 number: String(index + 1).padStart(2, '0'),
                 isNowPlaying,
-                sources: { trackSources, playbackResolvers, resolverOrder },
+                sources: { trackSources, looking: lookingSources, playbackResolvers, resolverOrder },
                 allResolvers,
                 duration: true,
                 rowRef: observedRowRef(recommendationsTrackRowRefs, recommendationsObserverRef, track.id),

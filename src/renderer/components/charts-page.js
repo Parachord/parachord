@@ -88,6 +88,7 @@ const ChartsPage = React.memo(function ChartsPage(props) {
     setChartsTab,
     setSongsChartsScrollContainerReady,
     trackSources,
+    lookingSources,
   } = props;
   // The tab's sources (plug-ins with charts, in the user's order) and the one
   // the menus show: the user's pick, else what the last load showed, else
@@ -291,7 +292,7 @@ React.createElement('span', {
                     track,
                     number: String(track.rank).padStart(2, '0'),
                     isNowPlaying,
-                    sources: { trackSources, playbackResolvers, resolverOrder },
+                    sources: { trackSources, looking: lookingSources, playbackResolvers, resolverOrder },
                     allResolvers,
                     rowRef: observedRowRef(songsChartsRowRefs, songsChartsObserverRef, track.id),
                     // Sources (resolved or empty) go along so playback resolves

@@ -144,6 +144,7 @@ const PlaylistViewPage = React.memo(function PlaylistViewPage(props) {
     showConfirmDialog,
     showToast,
     trackSources,
+    lookingSources,
   } = props;
   // How many later copies of a song the playlist holds (#1635). Once per
   // track list: a long playlist's identity pass is not free on every render.
@@ -1154,7 +1155,7 @@ const tracksWithIds = (playlistTracks || []).map(track => ({
                           onClick: (e) => { e.stopPropagation(); moveInEditedPlaylist(index, index + 1); }
                         }, React.createElement(Icons.ChevronDown, { className: 'w-4 h-4' }))
                       ) : null,
-                      sources: { trackSources, playbackResolvers: activeResolvers, resolverOrder },
+                      sources: { trackSources, looking: lookingSources, playbackResolvers: activeResolvers, resolverOrder },
                       allResolvers,
                       duration: true,
                       sourcesWidth: PLAYLIST_ICON_COLUMN,

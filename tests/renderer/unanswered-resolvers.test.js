@@ -84,7 +84,7 @@ describe('resolveTrack wiring', () => {
 
   test('the cache-valid retry stores a noMatch sentinel for a miss, like the other branches', () => {
     const branch = body.slice(body.indexOf('if (askAgainOnly) {'));
-    const head = branch.slice(0, branch.indexOf('await Promise.all(resolverPromises)'));
+    const head = branch.slice(0, branch.indexOf('Promise.all(resolverPromises)'));
     // A miss is built by newMiss (lib/cached-miss.js, #1535).
     expect((head.match(/sources\[resolver\.id\] = newMiss\(resolver\);/g) || []).length).toBe(2);
   });

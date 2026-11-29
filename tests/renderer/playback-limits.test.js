@@ -259,7 +259,7 @@ describe('app wiring', () => {
     // rule (lib/visible-sources) on the sources it is given; every one is
     // given playbackResolvers, and none filters on its own any more.
     expect(app).not.toMatch(/sourceRowState\(/);
-    expect(app.match(/sources: \{ trackSources, playbackResolvers, resolverOrder \}/g)).toHaveLength(6);
+    expect(app.match(/sources: \{ trackSources, looking: lookingSources, playbackResolvers, resolverOrder \}/g)).toHaveLength(6);
     expect(app).not.toMatch(/\.filter\(\(\[resolverId\]\) => playbackResolvers\.includes\(resolverId\)\)/);
     // The queue drawer gets playbackResolvers too.
     expect(between(app, 'React.createElement(VirtualizedQueueList, {', '})')).toMatch(/^\s+playbackResolvers,$/m);

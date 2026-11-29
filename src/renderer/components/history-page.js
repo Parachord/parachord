@@ -97,6 +97,7 @@ const HistoryPage = React.memo(function HistoryPage(props) {
     topTracksScrollContainerRef,
     trackRowDrag,
     trackSources,
+    lookingSources,
   } = props;
   // The plug-ins that keep your listening history and that you're signed in
   // to (#1539 step 4); the top lists show one, picked in the Source menu.
@@ -231,7 +232,7 @@ React.createElement('div', {
                         track,
                         number: String(index + 1).padStart(2, '0'),
                         isNowPlaying: !!track.nowPlaying,
-                        sources: { trackSources, playbackResolvers, resolverOrder },
+                        sources: { trackSources, looking: lookingSources, playbackResolvers, resolverOrder },
                         allResolvers,
                         rowRef: observedRowRef(historyTrackRowRefs, historyObserverRef, track.id),
                         onPlay: (resolverId) => playTrackRow(track, sorted.slice(index + 1), { type: 'history', name: 'History' }, resolverId),
@@ -281,7 +282,7 @@ React.createElement('div', {
                         key: track.id,
                         track,
                         number: `#${track.rank}`,
-                        sources: { trackSources, playbackResolvers, resolverOrder },
+                        sources: { trackSources, looking: lookingSources, playbackResolvers, resolverOrder },
                         allResolvers,
                         rowRef: observedRowRef(topTracksRowRefs, topTracksObserverRef, track.id),
                         onPlay: (resolverId) => playTrackRow(track, filtered.slice(index + 1), { type: 'history', name: 'Top Tracks' }, resolverId),

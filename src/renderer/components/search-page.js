@@ -136,6 +136,7 @@ const SearchPage = React.memo(function SearchPage(props) {
     setTrackLoading,
     showToast,
     trackSources,
+    lookingSources,
   } = props;
   return searchDetailCategory ?
         // DETAIL VIEW - Similar structure to artist page with collapsible header
@@ -403,7 +404,7 @@ const SearchPage = React.memo(function SearchPage(props) {
                       track,
                       number: String(index + 1).padStart(2, '0'),
                       isNowPlaying: isNowPlaying && isPlaying,
-                      sources: { trackSources, playbackResolvers: activeResolvers, resolverOrder },
+                      sources: { trackSources, looking: lookingSources, playbackResolvers: activeResolvers, resolverOrder },
                       allResolvers,
                       duration: true,
                       // The shimmer only while Search is still resolving this one.

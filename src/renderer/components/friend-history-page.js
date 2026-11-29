@@ -95,6 +95,7 @@ const FriendHistoryPage = React.memo(function FriendHistoryPage(props) {
     topAlbumTracksCache,
     trackRowDrag,
     trackSources,
+    lookingSources,
     unpinFriend,
   } = props;
   // The top-tracks album column shows only when the list has albums;
@@ -285,7 +286,7 @@ React.createElement('div', {
                         track,
                         number: String(index + 1).padStart(2, '0'),
                         isNowPlaying: !!track.nowPlaying,
-                        sources: { trackSources, playbackResolvers, resolverOrder },
+                        sources: { trackSources, looking: lookingSources, playbackResolvers, resolverOrder },
                         allResolvers,
                         rowRef: observedRowRef(friendHistoryTrackRowRefs, friendHistoryObserverRef, track.id),
                         onPlay: (resolverId) => playTrackRow(track, sorted.slice(index + 1), { type: 'friend', name: currentFriend?.name || 'Friend', tab: 'recent' }, resolverId),
@@ -313,7 +314,7 @@ React.createElement('div', {
                           key: track.id || index,
                           track,
                           number: `#${track.rank || index + 1}`,
-                          sources: { trackSources, playbackResolvers, resolverOrder },
+                          sources: { trackSources, looking: lookingSources, playbackResolvers, resolverOrder },
                           allResolvers,
                           rowRef: observedRowRef(friendHistoryTrackRowRefs, friendHistoryObserverRef, track.id),
                           onPlay: (resolverId) => playTrackRow(track, friendHistoryData.topTracks.slice(index + 1), { type: 'friend', name: currentFriend?.name || 'Friend', tab: 'topTracks' }, resolverId),
