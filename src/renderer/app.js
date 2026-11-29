@@ -4567,7 +4567,7 @@ const Parachord = () => {
                         providerId,
                         syncInfo.externalId,
                         tracksForPush,
-                        { name: playlist.title, description: playlist.description || '' }
+                        { name: playlist.title, description: playlist.description || '', localPlaylistId: playlist.id }
                       );
                       if (pushResult?.success) {
                         playlist.syncedTo[providerId] = {
@@ -10074,7 +10074,7 @@ const Parachord = () => {
                     providerId,
                     syncInfo.externalId,
                     tracksForPush,
-                    { name: playlist.title, description: playlist.description || '' }
+                    { name: playlist.title, description: playlist.description || '', localPlaylistId: playlist.id }
                   );
                   if (pushResult?.success) {
                     playlist.syncedTo[providerId] = {

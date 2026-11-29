@@ -6917,6 +6917,7 @@ registerSyncStartIpc({
   },
   writeCollectionAtomic,
   getSyncLinks,
+  setSyncLink,
   legacyPlaylistSyncEnabled,
   getChannelOverride,
 });
@@ -6955,6 +6956,7 @@ const { registerSyncCreateIpc } = require('./main-process/ipc/sync-create');
 registerSyncCreateIpc({
   ipcMain,
   SyncEngine,
+  getLocalPlaylist: (id) => store.getPlaylist(id),
   legacyPlaylistSyncEnabled,
   getChannelOverride,
   resolveProviderToken: async (providerId) => {

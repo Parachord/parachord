@@ -22,6 +22,7 @@
 
 const Tombstones = require('../../sync-engine/tombstones');
 const { channelOverrideExcludes } = require('../../sync-engine/playlist-push-candidate');
+const { copyDescription } = require('../../sync-engine/playlist-copies');
 
 function registerSyncPlaylistsIpc({
   ipcMain,
@@ -41,6 +42,12 @@ function registerSyncPlaylistsIpc({
   syncLinks,
 }) {
   const { getSyncLinks, setSyncLink, removeSyncLink } = syncLinks;
+
+  // The local playlist a remote one is linked to in the durable link map.
+  const linkedLocalPlaylistId = (providerId, externalId) => {
+    const links = getSyncLinks() || {};
+    return Object.keys(links).find(id => links[id]?.[providerId]?.externalId === externalId) || null;
+  };
 
 ipcMain.handle('sync:fetch-playlists', async (event, providerId) => {
   const provider = SyncEngine.getProvider(providerId);
@@ -240,7 +247,15 @@ ipcMain.handle('sync:push-playlist', async (event, providerId, playlistExternalI
     // point. Swallow any throw and continue.
     if (metadata && provider.updatePlaylistDetails) {
       try {
-        await provider.updatePlaylistDetails(playlistExternalId, metadata, token);
+        // A copy keeps the marker naming its source in its description, or
+        // this push would erase it (sync-engine/playlist-copies.js, #1707).
+        const details = { name: metadata.name, description: metadata.description };
+        const localId = metadata.localPlaylistId || linkedLocalPlaylistId(providerId, playlistExternalId);
+        const local = localId && store.getPlaylist ? store.getPlaylist(localId) : null;
+        if (local && details.description !== undefined) {
+          details.description = copyDescription({ ...local, description: details.description }, providerId, (SyncEngine.getAllProviders?.() || []));
+        }
+        await provider.updatePlaylistDetails(playlistExternalId, details, token);
       } catch (detailsErr) {
         console.warn(`[Sync] updatePlaylistDetails failed for ${providerId} playlist ${playlistExternalId}; continuing with track push: ${detailsErr.message}`);
       }

@@ -23,6 +23,7 @@
 
 const { channelGateBlocksCreate, findNonOwnedSourceConflict } = require('../../sync-engine/playlist-push-candidate');
 const { pushHold } = require('../../sync-engine/push-hold');
+const { copyDescription } = require('../../sync-engine/playlist-copies');
 
 function registerSyncCreateIpc({
   ipcMain,
@@ -33,6 +34,7 @@ function registerSyncCreateIpc({
   lbHydrationOpts,
   achordion,
   syncLinks,
+  getLocalPlaylist = () => null,
 }) {
   const { getSyncLinks, setSyncLink, removeSyncLink } = syncLinks;
 
@@ -286,7 +288,14 @@ ipcMain.handle('sync:create-playlist', async (event, providerId, name, descripti
     // -----------------------------------------------------------------
     // Step 2: Create the playlist
     // -----------------------------------------------------------------
-    const { externalId, snapshotId } = await provider.createPlaylist(name, description, auth.token);
+    // A copy of a playlist from another service carries the marker naming
+    // it, so another client can tell it's a copy (sync-engine/playlist-copies.js,
+    // #1707).
+    const local = localPlaylistId ? getLocalPlaylist(localPlaylistId) : null;
+    const createDescription = local
+      ? copyDescription({ ...local, description }, providerId, (SyncEngine.getAllProviders?.() || []))
+      : description;
+    const { externalId, snapshotId } = await provider.createPlaylist(name, createDescription, auth.token);
     console.log(`[Sync] Created playlist "${name}" on ${providerId}: ${externalId}`);
 
     // Record the new link in our durable map immediately — even if Step 3

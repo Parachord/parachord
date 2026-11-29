@@ -28,6 +28,7 @@ const { keepDroppedLinks } = require('../../sync-engine/playlist-save-guard');
 const { remoteUpdateAction, hasRealLocalEdits, applyPulledTracks, keepEditsMadeDuringPull, tracksFingerprint, seedTracksFingerprint } = require('../../sync-engine/auto-pull');
 const { stableCreatedAt } = require('../../sync-engine/created-at');
 const { planPlaylistCycle } = require('../../sync-engine/playlist-cycle');
+const { findCopyOwner } = require('../../sync-engine/playlist-copies');
 
 function registerSyncStartIpc({
   ipcMain,
@@ -38,6 +39,7 @@ function registerSyncStartIpc({
   getGeneratedMusicKitToken,
   writeCollectionAtomic,
   getSyncLinks,
+  setSyncLink = () => {},
   legacyPlaylistSyncEnabled,
   getChannelOverride,
 }) {
@@ -502,7 +504,32 @@ ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
           // and older playlists that may have been synced before the syncedFrom/syncedTo structure
           const localPlaylist = findLocalFor(remotePlaylist, currentPlaylists);
 
-          if (!localPlaylist) {
+          // A copy of a playlist we have from another service (the source
+          // rule: its marker, or a source you don't own, or the service
+          // order) is linked to it as a mirror rather than imported as a
+          // second playlist. Another client made it, so this device has no
+          // link for it (#1707, sync-engine/playlist-copies.js).
+          const copyOwner = localPlaylist ? null : findCopyOwner(remotePlaylist, providerId, currentPlaylists, SyncEngine.getAllProviders());
+          if (copyOwner) {
+            const ownerIdx = currentPlaylists.findIndex(p => p.id === copyOwner.id);
+            currentPlaylists[ownerIdx] = {
+              ...copyOwner,
+              syncedTo: {
+                ...(copyOwner.syncedTo || {}),
+                [providerId]: {
+                  externalId: remotePlaylist.externalId,
+                  snapshotId: remotePlaylist.snapshotId || null,
+                  syncedAt: Date.now(),
+                  unresolvedTracks: [],
+                  pendingAction: null,
+                },
+              },
+            };
+            setSyncLink(copyOwner.id, providerId, remotePlaylist.externalId);
+            importLinkByExternalId.set(remotePlaylist.externalId, copyOwner.id);
+            playlistsUpdated++;
+            console.log(`[Sync] ${providerId} "${remotePlaylist.name}" is a copy of "${copyOwner.title}" (from ${copyOwner.syncedFrom.resolver}); linked as its mirror instead of imported`);
+          } else if (!localPlaylist) {
             // New playlist - fetch tracks and add
             console.log(`[Sync] Importing playlist: ${remotePlaylist.name}`);
             const tracks = await provider.fetchPlaylistTracks(remotePlaylist.externalId, token, null, refreshToken);
