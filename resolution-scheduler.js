@@ -53,6 +53,16 @@
      * Set the resolve callback function
      * @param {Function} callback - (trackData, signal) => Promise
      */
+    // Whether work may start. A scheduler that isn't ready still takes work
+    // (enqueue, visibility, aborts) but starts none: the app holds it until
+    // the plug-ins have loaded, because a track resolved against no plug-ins
+    // gets an empty answer, is marked resolved and is never asked again that
+    // session. setReady(true) starts what was queued.
+    setReady(ready) {
+      this.ready = !!ready;
+      if (this.ready) this._maybeProcess();
+    }
+
     setResolveCallback(callback) {
       this.resolveCallback = callback;
     }
@@ -81,6 +91,8 @@
      */
     _scheduleIdleCallback() {
       if (!this.idleCallback) return;
+      // Not ready: no idle pass either (setReady(true) gets one going).
+      if (this.ready === false) return;
       // Clear any existing timeout
       if (this.idleTimeoutId) {
         clearTimeout(this.idleTimeoutId);
@@ -458,6 +470,7 @@
      * @private
      */
     _maybeProcess() {
+      if (this.ready === false) return;
       if (this.isProcessing) {
         // Hot path — skip logging when processor is busy
         return;
