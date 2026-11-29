@@ -8040,7 +8040,10 @@ const Parachord = () => {
       if (!id) return;
       const name = pluginName(id, id);
       showToastRef.current?.(
-        event.detail.userMessage || `${name} signed you out, so it isn’t getting your plays. Sign in again to keep scrobbling.`,
+        // Its plays are kept until then (#1698), as on mobile.
+        event.detail.userMessage
+          ? `${event.detail.userMessage} Your scrobbles are saved.`
+          : `${name} signed you out. Sign in again to keep scrobbling. Your scrobbles are saved.`,
         'warning',
         { label: `Open ${name}`, onClick: () => openPluginSettingsRef.current?.(id) },
         { persistent: true }
