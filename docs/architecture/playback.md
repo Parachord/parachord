@@ -168,6 +168,8 @@ A pending position for another track is dropped. The saved position also records
 
 ### Cross-Resolver Enrichment (Eager Gate + Slow Trickle)
 
+A plug-in library's own rows count as local for the gate (#1515): a source marked `fromLibrary` (a Plex library shown in the Collection) skips the library-wide fill like a Local Files source, or a 50k-track server would fire a search per track on every service.
+
 When a track has a persisted source from one resolver but is missing slots for other enabled resolvers, `resolveTrack` (app.js ~L23598) has two complementary code paths for filling those missing slots. The split exists because of a real performance regression — a user with 376 local FLACs and Bandcamp enabled saw ~1 minute of pinwheel + constant CPU on every library navigation, because library-page navigation tagged 374 tracks at page-priority and the scheduler walked them all firing Bandcamp searches that returned 0 every time.
 
 **Eager gate (foreground, in-handler):** If the persisted sources include a source from a local-library resolver (`capabilities.local`: Local Files) with no `noMatch` flag and confidence ≥ 1.0, the missing-resolver fill is skipped entirely. Localfiles confidence-1.0 means "this file exists on disk and plays" — cross-resolver enrichment for it is speculative (the user's obscure Japanese reggae rip is unlikely to also be on Bandcamp) and the burst pattern destroys UX. **Scoped specifically to local-library sources**, not all confidence-1.0 sources: a confidence-1.0 Spotify match (cached spotifyId from sync) DOES carry cross-platform intent — those still fire the eager fill, because finding the matching Apple Music ID is useful.

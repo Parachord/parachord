@@ -92,7 +92,8 @@ describe('mergeLibraryFeeds', () => {
 describe('app.js derives the Collection from the feeds', () => {
   const app = fs.readFileSync(path.join(__dirname, '../../src/renderer/app.js'), 'utf8');
   test('Local Files is the one feed; the three merges read the merged library', () => {
-    expect(app).toContain("const libraryFeeds = useMemo(() => [{ id: 'localfiles', tracks: library }], [library]);");
+    // Local Files first; each plug-in's library joins after it (#1515 step 2).
+    expect(app).toContain("const libraryFeeds = useMemo(() => [{ id: 'localfiles', tracks: library }, ...pluginLibraryFeeds], [library, pluginLibraryFeeds]);");
     expect(app).toContain('const collectionLibrary = useMemo(() => mergeLibraryFeeds(libraryFeeds), [libraryFeeds]);');
     expect(app).toContain('() => mergeCollectionSongs(collectionLibrary, collectionData.tracks),');
     expect(app).toContain('const collectionLocalAlbums = useMemo(() => deriveLocalAlbums(collectionLibrary), [collectionLibrary]);');

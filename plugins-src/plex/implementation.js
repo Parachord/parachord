@@ -750,6 +750,65 @@ module.exports = {
     }
   },
 
+  // Your library in the Collection (Parachord/parachord#1515): shown, never
+  // saved. One page at a time over every chosen library, the walk the search
+  // index already does (/library/sections/<key>/all?type=10). `cursor` is
+  // "<library index>:<start>"; `since` (seconds) asks only what was added or
+  // changed since then (Plex's updatedAt filter; a server that refuses it is
+  // asked for everything, which the host merges by id). Each item carries its
+  // source as search returns it, minus the art (that URL holds the token).
+  getLibrary: async function (config, args) {
+    if (!this.isConfigured(config)) throw new Error('Not connected to Plex');
+    var opts = args || {};
+    var libs = config.libraries;
+    var parts = String(opts.cursor || '0:0').split(':');
+    var li = Math.max(0, parseInt(parts[0], 10) || 0);
+    var start = Math.max(0, parseInt(parts[1], 10) || 0);
+    if (li >= libs.length) return { items: [], next: null };
+    var lib = libs[li];
+    var server = { serverId: lib.serverId, serverName: lib.serverName, accessToken: lib.accessToken, connections: lib.connections };
+    var base = await this._baseUrl(server);
+    if (!base) throw new Error('Plex library failed: ' + (lib.serverName || 'a server') + ' could not be reached');
+    var pageSize = 1000;
+    var self = this;
+    var ask = function (withSince) {
+      return self._fetch(base + '/library/sections/' + encodeURIComponent(lib.key) + '/all?type=10&includeGuids=1' +
+        (withSince ? '&updatedAt%3E%3E=' + Math.floor(opts.since) : '') +
+        '&X-Plex-Container-Start=' + start + '&X-Plex-Container-Size=' + pageSize +
+        '&X-Plex-Token=' + encodeURIComponent(server.accessToken), { headers: { 'Accept': 'application/json' }, timeoutMs: 30000 });
+    };
+    var hasSince = Number.isFinite(opts.since) && opts.since > 0;
+    var resp = await ask(hasSince);
+    if (!resp.ok && hasSince && resp.status === 400) resp = await ask(false);
+    if (!resp.ok) throw new Error('Plex library failed: HTTP ' + resp.status);
+    var data = await resp.json();
+    var c = (data && data.MediaContainer) || {};
+    var rows = c.Metadata || [];
+    var items = [];
+    for (var i = 0; i < rows.length; i++) {
+      var t = rows[i];
+      if (!t || !t.ratingKey) continue;
+      var source = this._mapTrack(t, server, base);
+      delete source.albumArt;
+      items.push({
+        title: source.title,
+        artist: t.originalTitle || t.grandparentTitle || source.artist,
+        album: source.album,
+        albumArtist: t.grandparentTitle || source.artist,
+        trackNumber: t.index || 0,
+        discNumber: t.parentIndex || 1,
+        duration: source.duration,
+        year: t.parentYear || t.year || null,
+        addedAt: typeof t.addedAt === 'number' ? t.addedAt : null,
+        source: source
+      });
+    }
+    var total = c.totalSize || 0;
+    var more = rows.length >= pageSize && (!total || start + rows.length < total);
+    var next = more ? li + ':' + (start + rows.length) : (li + 1 < libs.length ? (li + 1) + ':0' : null);
+    return { items: items, next: next };
+  },
+
   // The host asks this before flagging the resolver as "needs configuration".
   isConfigured: function (config) {
     return !!(config && config.authToken && config.libraries && config.libraries.length);

@@ -156,6 +156,17 @@ function recommendationsSwitchState({ plugin, active, recommendationsOff, signed
     : { shown, checked: true, disabled: false, hint: 'Its picks in Recommendations and on Home' };
 }
 
+// The "Show my library in the Collection" switch (#1515), for a plug-in that's
+// on and can list your library (Plex today): off, the Collection leaves its
+// library out. Shown, never saved, either way.
+function librarySwitchState({ plugin, active, libraryOff, signedIn }) {
+  const shown = !!(plugin.capabilities || {}).library && !!active;
+  if (signedIn === false) return signedOutState(plugin, shown);
+  return libraryOff
+    ? { shown, checked: false, disabled: false, hint: 'Your library is left out of the Collection' }
+    : { shown, checked: true, disabled: false, hint: 'Its songs, albums and artists, shown but not saved' };
+}
+
 // The "Use metadata from X" switch (#1505), for a music plug-in that's on:
 // album covers and artist photos. Off, they come from the other plug-ins.
 function metadataSwitchState({ plugin, active, metadataOff, signedIn }) {
@@ -166,4 +177,4 @@ function metadataSwitchState({ plugin, active, metadataOff, signedIn }) {
     : { shown, checked: true, disabled: false, hint: 'Album covers and artist photos' };
 }
 
-module.exports = { metadataSwitchState, playbackSwitchState, recommendationsSwitchState, pluginSwitchState, authFieldOf, needsKey, hasKey, keyLabel };
+module.exports = { metadataSwitchState, playbackSwitchState, recommendationsSwitchState, librarySwitchState, pluginSwitchState, authFieldOf, needsKey, hasKey, keyLabel };

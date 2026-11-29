@@ -1291,6 +1291,7 @@ const { normalizeForId, generateTrackId, generateAlbumId, generateArtistId, isPl
 // the run (runLoveImport) lives in hooks/use-loves.js.
 const LoveImport = require('./lib/love-import');
 const { pushCollection, syncedKinds } = require('./lib/collection-push');
+const { usePluginLibraries } = require('./hooks/use-plugin-libraries');
 const { pushLocalPlaylistsDefault, selectionExcludes, uncheckedIds } = require('./lib/sync-setup-defaults');
 const { createBlockedByRules, pushFailureBreaker } = require('../../sync-engine/playlist-push-candidate');
 const { registerBuiltInLoveProviders, loveSyncRows } = require('./lib/love-providers');
@@ -3802,6 +3803,10 @@ const Parachord = () => {
   const [recommendationsOffResolvers, setRecommendationsOffResolvers] = useState([]);
   const recommendationsOffRef = useRef(recommendationsOffResolvers);
   recommendationsOffRef.current = recommendationsOffResolvers;
+  // Plug-ins whose library is switched off ("Show my library in the
+  // Collection", #1515): the Collection leaves it out. Saved as
+  // library_off_resolvers.
+  const [libraryOffResolvers, setLibraryOffResolvers] = useState([]);
   // Plug-ins whose metadata is switched off ("Use metadata from X", #1505):
   // covers and artist photos come from the others. Saved as
   // metadata_off_resolvers.
@@ -5564,7 +5569,10 @@ const Parachord = () => {
   // mergeLibraryFeeds makes them one list (a song in two feeds is one row
   // with both sources); with one feed it is that feed's own list, the same
   // objects. The Songs, Albums and Artists merges below read it.
-  const libraryFeeds = useMemo(() => [{ id: 'localfiles', tracks: library }], [library]);
+  // Each plug-in's library (#1515 step 2; hooks/use-plugin-libraries.js, called
+  // below once the plug-ins are known) joins as a feed of its own.
+  const [pluginLibraryFeeds, setPluginLibraryFeeds] = useState([]);
+  const libraryFeeds = useMemo(() => [{ id: 'localfiles', tracks: library }, ...pluginLibraryFeeds], [library, pluginLibraryFeeds]);
   const collectionLibrary = useMemo(() => mergeLibraryFeeds(libraryFeeds), [libraryFeeds]);
   const collectionSongs = useMemo(
     () => mergeCollectionSongs(collectionLibrary, collectionData.tracks),
@@ -6189,6 +6197,15 @@ const Parachord = () => {
     setRecommendationsOffResolvers(prev => {
       const next = on ? prev.filter(id => id !== resolverId) : (prev.includes(resolverId) ? prev : [...prev, resolverId]);
       window.electron.store.set('recommendations_off_resolvers', next).catch(err => console.error('[Plug-ins] Could not save Recommendations from:', err));
+      return next;
+    });
+  };
+  // The "Show my library in the Collection" switch (#1515), for a plug-in with
+  // the library capability. The Collection drops or shows its rows at once.
+  const setResolverLibraryOn = (resolverId, on) => {
+    setLibraryOffResolvers(prev => {
+      const next = on ? prev.filter(id => id !== resolverId) : (prev.includes(resolverId) ? prev : [...prev, resolverId]);
+      window.electron.store.set('library_off_resolvers', next).catch(err => console.error('[Plug-ins] Could not save Show my library:', err));
       return next;
     });
   };
@@ -7333,6 +7350,17 @@ const Parachord = () => {
   // Resolver plugin system
   const resolverLoader = useRef(null);
   const [loadedResolvers, setLoadedResolvers] = useState([]);
+  // Each plug-in's library in the Collection (#1515 step 2): shown, never
+  // saved. The feeds go up to pluginLibraryFeeds, declared above the
+  // Collection's memos (they run before the plug-ins are known).
+  usePluginLibraries({
+    loadedResolvers,
+    activeResolvers,
+    libraryOffResolvers,
+    metaServiceConfigs,
+    getResolverConfigRef,
+    onFeeds: setPluginLibraryFeeds,
+  });
   const loadedResolversRef = useRef([]);
 
   // Loves: the loved-tracks push, its retry queue, the backfill and the
@@ -18173,7 +18201,7 @@ ${trackListXml}
         'cache_recommendations',
         'cache_critics_picks',
         // Resolver settings & user preferences
-        'active_resolvers', 'resolver_order', 'resolver_order_memory', 'playback_off_resolvers', 'recommendations_off_resolvers', 'metadata_off_resolvers', 'meta_service_configs',
+        'active_resolvers', 'resolver_order', 'resolver_order_memory', 'playback_off_resolvers', 'recommendations_off_resolvers', 'library_off_resolvers', 'metadata_off_resolvers', 'meta_service_configs',
         'artist_bio_source',
         'applemusic_developer_token', 'friends', 'pinnedFriendIds',
         'autoPinnedFriendIds', 'hidden_friend_keys', 'collection_hidden_local_albums', 'resolver_volume_offsets', 'saved_volume',
@@ -18741,6 +18769,7 @@ ${trackListXml}
       const savedActiveResolvers = d['active_resolvers'];
       if (Array.isArray(d['playback_off_resolvers'])) setPlaybackOffResolvers(d['playback_off_resolvers']);
       if (Array.isArray(d['recommendations_off_resolvers'])) setRecommendationsOffResolvers(d['recommendations_off_resolvers']);
+      if (Array.isArray(d['library_off_resolvers'])) setLibraryOffResolvers(d['library_off_resolvers']);
       if (Array.isArray(d['metadata_off_resolvers'])) setMetadataOffResolvers(d['metadata_off_resolvers']);
       if (typeof d['artist_bio_source'] === 'string' && d['artist_bio_source']) artistBioPickRef.current = d['artist_bio_source'];
       const savedResolverOrder = d['resolver_order'];
@@ -22092,8 +22121,11 @@ ${trackListXml}
     // whole-library passes (the scheduler's background pass, queue and pool
     // look-ahead, the library-change re-resolve) stay gated; the idle
     // trickle below fills those in the background (`forceEnrichment`).
+    // A plug-in library's own rows (#1515: `fromLibrary`, a Plex or Subsonic
+    // library shown in the Collection) count as local: a 50k-track server
+    // must not fire a search per track on every service either.
     const hasLocalSource = Object.entries(realPersistedSources).some(([resolverId, source]) =>
-      isLocalResolver(resolverId)
+      (isLocalResolver(resolverId) || (source && source.fromLibrary === true))
       && source
       && !source.noMatch
       && (typeof source.confidence !== 'number' || source.confidence >= 1.0));
@@ -35186,7 +35218,7 @@ useEffect(() => {
     applemusic: { nativeApp: appleMusicNativeAvailable },
   }), [appleMusicNativeAvailable]);
   const pluginSettingsDialogHandlers = useStableHandlers({
-    clearMetaServiceConfig, fetchDynamicModels, getServiceColor, handleAddWatchFolder, handleInstallFromMarketplace, handleRemoveMissingFiles, handleRemoveWatchFolder, handleRescanAll, handleRescanFolder, handleUninstallResolver, openPlaybackQualitySettings, promptPluginSignIn, openSyncSetupModal, refreshPluginStatus, saveMetaServiceConfig, setProviderSyncEnabled, setResolverMetadataOn, setResolverPlaybackOn, setResolverRecommendationsOn, showConfirmDialog, toggleResolver,
+    clearMetaServiceConfig, fetchDynamicModels, getServiceColor, handleAddWatchFolder, handleInstallFromMarketplace, handleRemoveMissingFiles, handleRemoveWatchFolder, handleRescanAll, handleRescanFolder, handleUninstallResolver, openPlaybackQualitySettings, promptPluginSignIn, openSyncSetupModal, refreshPluginStatus, saveMetaServiceConfig, setProviderSyncEnabled, setResolverLibraryOn, setResolverMetadataOn, setResolverPlaybackOn, setResolverRecommendationsOn, showConfirmDialog, toggleResolver,
   });
 
   // The accounts the app itself signs in to, for the plug-in settings
@@ -36210,6 +36242,7 @@ useEffect(() => {
       pluginStatuses,
       playbackOffResolvers,
       recommendationsOffResolvers,
+      libraryOffResolvers,
       metadataOffResolvers,
       resolverConfigCache,
       resolverLoaderRef,

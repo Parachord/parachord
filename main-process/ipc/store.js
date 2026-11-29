@@ -30,7 +30,7 @@ const ALLOWED_STORE_KEYS = new Set([
   'friends', 'home_suggestions_auto_refresh', 'ui_zoom', 'last_active_view', 'local_playlists', 'media-key-handling',
   'meta_service_configs', 'pinnedFriendIds', 'playback_abr', 'playback_quality', 'playback_spatial', 'playlists_view_mode',
   'recommendation_blocklist', 'remember_queue', 'resolver_blocklist',
-  'resolver_order', 'resolver_order_memory', 'playback_off_resolvers', 'recommendations_off_resolvers', 'metadata_off_resolvers', 'resolver_sync_settings', 'resolver_volume_offsets',
+  'resolver_order', 'resolver_order_memory', 'playback_off_resolvers', 'recommendations_off_resolvers', 'library_off_resolvers', 'metadata_off_resolvers', 'resolver_sync_settings', 'resolver_volume_offsets',
   'artist_bio_source',
   'saved_playback_context', 'saved_queue', 'saved_queue_position', 'saved_shuffle_state', 'saved_volume', 'repeat_mode',
   'scrobble-failed-queue', 'scrobbler-config-lastfm', 'scrobbler-config-librefm',
@@ -56,6 +56,8 @@ const ALLOWED_STORE_KEYS = new Set([
   'hosted_playlists', 'sync_engine_mode', 'sync_playlist_channels',
   // The "Made from your listening" mixes on Home (getHistoryMixes), per provider.
   'cache_history_mixes',
+  // Each plug-in's last library read, shown in the Collection (#1515).
+  'cache_plugin_libraries',
 ]);
 
 function registerStoreIpc({ ipcMain, store, app, getPluginsCacheDir }) {

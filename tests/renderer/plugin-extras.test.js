@@ -28,7 +28,7 @@ const DEFAULTS = {
   collectionData: { tracks: [] }, collectionDataRef: { current: { tracks: [] } }, lovePushedKeysRef: { current: {} },
   loveImportCursorRef: { current: {} }, resolverConfigCache: { current: {} }, resolverLoaderRef: { current: null },
   audioRef: { current: null }, currentTrackRef: { current: null }, authServerStatus: { port: 8888 },
-  playbackOffResolvers: [], recommendationsOffResolvers: [], metadataOffResolvers: [], playbackLimits: {},
+  playbackOffResolvers: [], recommendationsOffResolvers: [], libraryOffResolvers: [], metadataOffResolvers: [], playbackLimits: {},
   hostAccounts: {}, marketplaceManifest: { plugins: [] }, isScanning: false,
   getServiceColor: () => null,
 };

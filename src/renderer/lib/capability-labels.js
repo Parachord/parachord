@@ -43,6 +43,8 @@ const LABELS = {
   // Brings your saved music and playlists into the Collection (Spotify,
   // Apple Music): picks the plug-in dialog's library sync section (#1498).
   librarySync: 'Library sync',
+  // A plug-in's library shown in the Collection, never saved (#1515).
+  library: 'Library',
 };
 
 // Capabilities that describe how a plug-in works inside the app, not
