@@ -127,4 +127,74 @@ function findCopyOwner(remote, providerId, localPlaylists, providers) {
   return isCopy ? local : null;
 }
 
-module.exports = { copyDescription, resolveMarker, findCopyOwner };
+/**
+ * The copies this provider holds that should carry the marker and don't yet
+ * (parachord#1707, step 3). Desktop created every mirror it has, so its links
+ * are the playlist's real history: writing the marker into each copy lets
+ * another client read that history (rule 1) instead of guessing by name and
+ * service order. Only the description changes; no tracks are pushed.
+ *
+ * A mirror is one this provider holds for a playlist whose source is on another
+ * sync provider: `syncedTo[providerId]` with no pending action, not excluded by
+ * the playlist's channel override, found in the provider's playlist list and
+ * yours. One whose marker already names the right source is left alone.
+ *
+ * A provider that can't change a description after creation
+ * (`playlistRules.descriptionFixedAtCreate`, Apple Music) can't be marked. For
+ * those, the rule is asked as another client would ask it, and a copy the rule
+ * would take for the source is returned in `disagree` (logged, never changed:
+ * desktop's record is the true one).
+ * @param {object[]} localPlaylists
+ * @param {object[]} remotePlaylists - this provider's playlists (fetchPlaylists)
+ * @param {string} providerId
+ * @param {object[]} providers
+ * @param {{ channelOverrideFor?: (localId: string) => string[]|null|undefined }} [opts]
+ * @returns {{ mark: { local: object, remote: object, description: string }[], disagree: { local: object, remote: object }[] }}
+ */
+function copiesToMark(localPlaylists, remotePlaylists, providerId, providers, { channelOverrideFor = () => null } = {}) {
+  const provider = byId(providers, providerId);
+  const mark = [];
+  const disagree = [];
+  if (!provider) return { mark, disagree };
+  const remoteById = new Map((remotePlaylists || []).map(r => [String(r.externalId), r]));
+  const fixed = !!provider.playlistRules?.descriptionFixedAtCreate;
+  for (const local of localPlaylists || []) {
+    const mirror = local?.syncedTo?.[providerId];
+    const sourceId = local?.syncedFrom?.resolver;
+    if (!mirror?.externalId || mirror.pendingAction) continue;
+    if (!sourceId || sourceId === providerId || !local.syncedFrom.externalId || !byId(providers, sourceId)) continue;
+    const override = channelOverrideFor(local.id);
+    if (Array.isArray(override) && !override.includes(providerId)) continue;
+    const remote = remoteById.get(String(mirror.externalId));
+    if (!remote || remote.isOwnedByUser === false) continue;
+
+    const wanted = copyDescription(local, providerId, providers);
+    const want = parseMarker(wanted);
+    const have = parseMarker(remote.description);
+    if (want && have && have.serviceName === want.serviceName && have.link === want.link) continue;
+
+    if (!fixed) {
+      mark.push({ local, remote, description: wanted });
+      continue;
+    }
+    const pick = pickPlaylistSource([
+      {
+        providerId: sourceId,
+        externalId: String(local.syncedFrom.externalId),
+        isOwnedByUser: sourceOwned(local),
+        rank: rankOf(byId(providers, sourceId)),
+      },
+      {
+        providerId,
+        externalId: String(remote.externalId),
+        isOwnedByUser: remote.isOwnedByUser,
+        rank: rankOf(provider),
+        markedFrom: resolveMarker(have, providers),
+      },
+    ]);
+    if (pick && pick.source.providerId === providerId) disagree.push({ local, remote });
+  }
+  return { mark, disagree };
+}
+
+module.exports = { copyDescription, resolveMarker, findCopyOwner, copiesToMark };

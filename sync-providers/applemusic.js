@@ -280,7 +280,10 @@ const AppleMusicSyncProvider = {
   nativeIdKey: 'appleMusicId',
   // Its playlist push rules (#1518; sync-engine/playlist-push-candidate.js
   // createBlockedByRules): none, so the defaults apply.
-  playlistRules: { sourceRank: 2 },
+  // descriptionFixedAtCreate: Apple refuses a description change after a
+  // playlist is created (PATCH, amPatchUnsupportedRef), so a copy here is
+  // marked only when it's created (#1707).
+  playlistRules: { sourceRank: 2, descriptionFixedAtCreate: true },
   capabilities: {
     tracks: true,
     albums: true,

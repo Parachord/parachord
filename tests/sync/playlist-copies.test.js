@@ -129,3 +129,57 @@ describe('findCopyOwner', () => {
     expect(findCopyOwner(remote({ name: 'ROAD TRIP' }), 'applemusic', [p], providers)).toBe(p);
   });
 });
+
+describe('copiesToMark (#1707 step 3)', () => {
+  const { copiesToMark } = require('../../sync-engine/playlist-copies');
+  const spotifySourced = (overrides = {}) => local({
+    syncedTo: { listenbrainz: { externalId: MBID } },
+    ...overrides,
+  });
+  const lbRemote = (overrides = {}) => ({ externalId: MBID, name: 'Road Trip', description: 'Songs for the drive.', isOwnedByUser: true, ...overrides });
+  const MARKED = 'Songs for the drive. Synced by Parachord from Spotify · https://open.spotify.com/playlist/abc';
+
+  test('an unmarked copy is marked with its source', () => {
+    const p = spotifySourced();
+    const { mark, disagree } = copiesToMark([p], [lbRemote()], 'listenbrainz', providers);
+    expect(mark).toEqual([{ local: p, remote: lbRemote(), description: MARKED }]);
+    expect(disagree).toEqual([]);
+  });
+
+  test('a copy already marked with the right source is left alone, whatever its own text', () => {
+    const remote = lbRemote({ description: 'Other text. Synced by Parachord from Spotify &middot; https:&#x2F;&#x2F;open.spotify.com&#x2F;playlist&#x2F;abc' });
+    expect(copiesToMark([spotifySourced()], [remote], 'listenbrainz', providers).mark).toEqual([]);
+  });
+
+  test('a copy marked with the wrong source is marked again', () => {
+    const remote = lbRemote({ description: 'Synced by Parachord from Apple Music' });
+    expect(copiesToMark([spotifySourced()], [remote], 'listenbrainz', providers).mark).toHaveLength(1);
+  });
+
+  test('skipped: the source itself, a pending action, a channel turned off, a copy not in the list, one someone else owns', () => {
+    const lbSourced = local({ syncedFrom: { resolver: 'listenbrainz', externalId: MBID }, syncedTo: { listenbrainz: { externalId: MBID } } });
+    expect(copiesToMark([lbSourced], [lbRemote()], 'listenbrainz', providers).mark).toEqual([]);
+    expect(copiesToMark([spotifySourced({ syncedTo: { listenbrainz: { externalId: MBID, pendingAction: 'remote-deleted' } } })], [lbRemote()], 'listenbrainz', providers).mark).toEqual([]);
+    expect(copiesToMark([spotifySourced()], [lbRemote()], 'listenbrainz', providers, { channelOverrideFor: () => ['applemusic'] }).mark).toEqual([]);
+    expect(copiesToMark([spotifySourced()], [], 'listenbrainz', providers).mark).toEqual([]);
+    expect(copiesToMark([spotifySourced()], [lbRemote({ isOwnedByUser: false })], 'listenbrainz', providers).mark).toEqual([]);
+    expect(copiesToMark([local({ syncedFrom: null, syncedTo: { listenbrainz: { externalId: MBID } } })], [lbRemote()], 'listenbrainz', providers).mark).toEqual([]);
+  });
+
+  test('Apple Music copies can\'t be marked; one the rule would take for the source is reported', () => {
+    // A ListenBrainz playlist you own, copied to Apple Music before the marker:
+    // by the service order, Apple Music would read as the source.
+    const lbSourced = local({ id: `listenbrainz-${MBID}`, source: 'listenbrainz-sync', syncedFrom: { resolver: 'listenbrainz', externalId: MBID }, syncedTo: { applemusic: { externalId: 'p.1' } } });
+    const amRemote = { externalId: 'p.1', name: 'Road Trip', description: '', isOwnedByUser: true };
+    expect(copiesToMark([lbSourced], [amRemote], 'applemusic', providers)).toEqual({ mark: [], disagree: [{ local: lbSourced, remote: amRemote }] });
+  });
+
+  test('Apple Music copies the rule reads right, or that are already marked, are not reported', () => {
+    const spotifyToAm = local({ syncedTo: { applemusic: { externalId: 'p.1' } } });
+    const amRemote = { externalId: 'p.1', name: 'Road Trip', description: '', isOwnedByUser: true };
+    expect(copiesToMark([spotifyToAm], [amRemote], 'applemusic', providers)).toEqual({ mark: [], disagree: [] });
+    const lbSourced = local({ id: `listenbrainz-${MBID}`, source: 'listenbrainz-sync', syncedFrom: { resolver: 'listenbrainz', externalId: MBID }, syncedTo: { applemusic: { externalId: 'p.1' } } });
+    const marked = { ...amRemote, description: `Synced by Parachord from ListenBrainz · https://listenbrainz.org/playlist/${MBID}` };
+    expect(copiesToMark([lbSourced], [marked], 'applemusic', providers)).toEqual({ mark: [], disagree: [] });
+  });
+});

@@ -28,7 +28,10 @@ const { keepDroppedLinks } = require('../../sync-engine/playlist-save-guard');
 const { remoteUpdateAction, hasRealLocalEdits, applyPulledTracks, keepEditsMadeDuringPull, tracksFingerprint, seedTracksFingerprint } = require('../../sync-engine/auto-pull');
 const { stableCreatedAt } = require('../../sync-engine/created-at');
 const { planPlaylistCycle } = require('../../sync-engine/playlist-cycle');
-const { findCopyOwner } = require('../../sync-engine/playlist-copies');
+const { findCopyOwner, copiesToMark } = require('../../sync-engine/playlist-copies');
+
+// The most copies sync:start marks with their source in one sync (#1707).
+const MARK_COPIES_PER_SYNC = 10;
 
 function registerSyncStartIpc({
   ipcMain,
@@ -875,6 +878,32 @@ ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
           console.error(`[Sync] Failed to sync playlist "${remotePlaylist.name}": ${playlistError.message}`);
           // Continue with remaining playlists instead of aborting the entire sync
         }
+      }
+
+      // Mark the copies this provider holds with the source they came from
+      // (#1707 step 3): desktop made them, so its links are their history, and
+      // the marker lets another client read it instead of guessing. Description
+      // only, at most MARK_COPIES_PER_SYNC a sync so a first run doesn't burst.
+      // A copy whose description can't change (Apple Music) is only logged when
+      // the source rule would read it the other way.
+      if (provider.updatePlaylistDetails) {
+        const { mark, disagree } = copiesToMark(currentPlaylists, remotePlaylists, providerId, SyncEngine.getAllProviders(), {
+          channelOverrideFor: (id) => getChannelOverride(id),
+        });
+        for (const { local } of disagree) {
+          console.warn(`[Sync] ${providerId} copy of "${local.title}" can't be marked, and another client would take it for the source over ${local.syncedFrom.resolver}`);
+        }
+        let marked = 0;
+        for (const { local, remote, description } of mark.slice(0, MARK_COPIES_PER_SYNC)) {
+          if (isCancelled()) break;
+          try {
+            await provider.updatePlaylistDetails(remote.externalId, { name: remote.name, description }, token);
+            marked++;
+          } catch (err) {
+            console.warn(`[Sync] Couldn't mark the ${providerId} copy of "${local.title}" with its source: ${err.message}`);
+          }
+        }
+        if (mark.length) console.log(`[Sync] ${providerId}: marked ${marked} of ${mark.length} copies with their source${mark.length > MARK_COPIES_PER_SYNC ? ' (the rest next sync)' : ''}`);
       }
 
       // Playlists whose source is missing from the provider's list: one made in
