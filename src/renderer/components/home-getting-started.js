@@ -15,7 +15,6 @@ const { Button } = require('./button');
 const { Badge } = require('./badge');
 const { ListRow } = require('./list-row');
 const { OptionTile } = require('./option-tile');
-const { SERVICE_LOGOS } = require('./brand-logos');
 const { CollectionRadioButton } = require('./collection-radio-button');
 const { BrandMark } = require('./brand-logos');
 const { PAGE_COLORS } = require('../lib/page-colors');
@@ -69,25 +68,8 @@ function StepMarker({ index, done, current }) {
   }, done ? e(Icons.Check, { size: 16 }) : String(index + 1));
 }
 
-// A service's logo on its own colour, the Plug-Ins tile's look in small:
-// the same SERVICE_LOGOS mark, drawn at 22px.
-const isWide = (logo) => {
-  const box = String((logo.props && logo.props.viewBox) || '').split(/\s+/).map(Number);
-  return box.length === 4 && box[3] > 0 && box[2] / box[3] > 1.5;
-};
-function ServiceMark({ resolver }) {
-  const logo = SERVICE_LOGOS[resolver.id];
-  return e('span', {
-    style: {
-      width: '36px', height: '36px', borderRadius: '8px', flexShrink: 0,
-      display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-      backgroundColor: resolver.color || 'var(--fill-neutral)', color: 'var(--on-accent)',
-    },
-  }, logo
-    // A wide mark (Libre.fm's wordmark) gets the tile's width, not 22px.
-    ? React.cloneElement(logo, { className: undefined, style: Object.assign({}, logo.props.style, isWide(logo) ? { width: '30px', height: '30px' } : { width: '22px', height: '22px' }) })
-    : e(Icons.Music, { size: 18 }));
-}
+// ServiceMark: a service's logo on its own colour (components/service-mark.js).
+const { ServiceMark } = require('./service-mark');
 
 // A choice that leads to one of the app's pages: that page's icon
 // (PAGE_ICONS) in white on its colour (PAGE_COLORS fill), the way a

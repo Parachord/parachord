@@ -4553,9 +4553,7 @@ ipcMain.handle('show-track-context-menu', async (event, data) => {
       const channels = getPlaylistSyncChannelsForMenu(pl).filter(c => c.available);
       // A provider URL import has sourceUrl too, but it is a snapshot
       // (source ends with -import), not a hosted document. Label it followed.
-      const isFollowed = typeof pl.source === 'string' && pl.source.endsWith('-import');
-      const isHostedXspf = !!pl.sourceUrl && !isFollowed;
-      const mirrorForced = isFollowed || isHostedXspf;
+      const { isFollowed, isHostedXspf, mirrorForced } = playlistOneWayKind(pl);
       const mirrorEffective = mirrorForced || getPlaylistMirrorOnly(data.playlistId);
 
       const submenu = channels.map(ch => {
@@ -5631,6 +5629,20 @@ ipcMain.handle('sync:set-channel', async (event, localPlaylistId, providerId, en
   return { success: true, override: getChannelOverride(localPlaylistId), remoteDelete };
 });
 
+// Where one playlist syncs, for the playlist page's sync line
+// (components/playlist-sync-line.js): the channels the native "Sync ▸" menu
+// shows, and whether it's one-way (mirror only, or forced for a followed or
+// hosted playlist). Read-only; changes go through sync:set-channel.
+ipcMain.handle('sync:get-playlist-channels', async (event, localPlaylistId) => {
+  const playlist = (store.get('local_playlists') || []).find(p => p.id === localPlaylistId);
+  if (!playlist) return { channels: [], mirrorOnly: false, mirrorForced: false };
+  const channels = getPlaylistSyncChannelsForMenu(playlist).map(c => ({
+    providerId: c.providerId, available: !!c.available, connected: !!c.connected,
+    pushTarget: !!c.pushTarget, isSource: !!c.isSource, enabled: !!c.enabled,
+  }));
+  return { channels, mirrorOnly: getPlaylistMirrorOnly(localPlaylistId), mirrorForced: playlistOneWayKind(playlist).mirrorForced };
+});
+
 // ── N-way reconcile driver wiring (parachord#911, Step 2 / PR-4b) ──────
 // DORMANT by default. The pure reconcile engine (sync-engine/playlist-
 // reconcile.js, unit-tested by the no-false-drop harness) is run here over the
@@ -5671,6 +5683,14 @@ function legacyPlaylistSyncEnabled() {
 // sync_playlist_state), NOT on the playlist row — a pull refreshes the playlist
 // (and its owned/followed signal) and must NEVER clobber the user's intent.
 function getMirrorOnlyMap() { return store.get('sync_playlist_mirror_only') || {}; }
+// A followed playlist (a provider URL import: a snapshot, source ending
+// -import) or a hosted XSPF syncs one way by nature, so its "Mirror only" is
+// locked on (the native Sync menu; the playlist page's sync line).
+function playlistOneWayKind(pl) {
+  const isFollowed = !!pl && typeof pl.source === 'string' && pl.source.endsWith('-import');
+  const isHostedXspf = !!pl && !!pl.sourceUrl && !isFollowed;
+  return { isFollowed, isHostedXspf, mirrorForced: isFollowed || isHostedXspf };
+}
 function getPlaylistMirrorOnly(localPlaylistId) {
   return getMirrorOnlyMap()[localPlaylistId] === true;
 }

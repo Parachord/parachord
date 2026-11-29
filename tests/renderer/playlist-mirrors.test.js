@@ -53,11 +53,12 @@ describe('pushMirrors', () => {
   });
 });
 
-describe('the playlist page draws a badge per push mirror', () => {
-  const page = require('fs').readFileSync(require('path').join(__dirname, '../../src/renderer/components/playlist-view-page.js'), 'utf8');
+describe('the playlist page shows every push mirror (its sync line)', () => {
+  const read = (p) => require('fs').readFileSync(require('path').join(__dirname, '../..', p), 'utf8');
   test('from pushMirrors, never only for playlists without a source', () => {
+    const page = read('src/renderer/components/playlist-view-page.js');
     expect(page).not.toMatch(/selectedPlaylist\?\.syncedTo && !selectedPlaylist\.syncedFrom/);
-    expect(page).toMatch(/\.\.\.mirrors\.map\(pid =>/);
-    expect(page).toMatch(/const mirrors = pushMirrors\(selectedPlaylist\);/);
+    expect(page).toContain('const model = syncLineModel(selectedPlaylist, {');
+    expect(read('src/renderer/lib/playlist-sync-line.js')).toContain('const mirrors = pushMirrors(playlist);');
   });
 });

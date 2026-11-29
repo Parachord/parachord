@@ -112,7 +112,9 @@ const COPY_HOMES = {
     'components/tickets-button.js', 'components/hero-tabs.js', 'components/toast.js', 'components/reason-badge.js',
     'components/album-card.js', 'components/artist-card.js', 'components/listener-card.js', 'components/card-art.js',
     'components/nav-item.js', 'components/option-tile.js', 'components/list-row.js',
-    'components/source-icon-button.js', 'components/queue-context-bar.js', 'components/friend-mini-playbar.js'],
+    'components/source-icon-button.js', 'components/queue-context-bar.js', 'components/friend-mini-playbar.js',
+    // A playlist's sync line: each service's tile is its menu's trigger.
+    'components/playlist-sync-line.js'],
 };
 
 function rendererFiles(dir = RENDERER, out = []) {

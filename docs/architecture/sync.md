@@ -308,6 +308,8 @@ Consequences:
 
 A per-playlist channel override stays authoritative. **It fails closed:** a provider `sync:get-providers` didn't describe (the IPC failed) gets no creates that cycle, so a missing description never drops ListenBrainz's opt-ins; edits to already-linked playlists go on. `tests/sync/playlist-push-rules.test.js` runs every combination of playlist kind, target, override and setting against the old inline rules. The name-based functions in the same module (`channelGateBlocksCreate`, `isPlaylistPushCandidate`) still serve the Sync menu and the mobile parity anchor.
 
+**Where a person sets a playlist's channels.** Two places, one path: the playlist's right-click "Sync ▸" submenu and its page's sync line (`PlaylistSyncLine`, [renderer-patterns.md](renderer-patterns.md)). Both run app.js's `toggleSyncChannel`: switching a service on writes the override (`sync:set-channel`; the next sync makes the copy), and switching off a service that has a copy asks whether to keep it there or delete it (`SyncChannelDisableDialog`). The sync line reads the same channel list the menu builds (`getPlaylistSyncChannelsForMenu`) through `sync:get-playlist-channels`, with the playlist's mirror-only state (`sync_playlist_mirror_only`, or one-way by nature for a followed or hosted playlist: `playlistOneWayKind` in main.js). Neither offers detaching the pull source: that is a delete-the-playlist concern.
+
 ### ListenBrainz Specifics
 
 - **Token source.** The token comes from the scrobbler-side config (`scrobbler-config-listenbrainz.userToken`), NOT a separate meta-service config. Single source of truth — see "ListenBrainz auth token auto-attach" earlier in this file for the same rule on the lb-radio path.

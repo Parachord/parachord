@@ -24,12 +24,14 @@ test('no emoji or palette-class pills on the Playlists page', () => {
   expect((app.match(/React\.createElement\(Badge, \{ tone: '(surface|info|accent)', icon: Icons\.(Globe|Sparkles)/g) || []).length).toBe(4);
 });
 
-test("a playlist's sync services come from their plugin, and the local-only switch is a button", () => {
+test("a playlist's sync services come from their plugin, and local only is in the sync line's menu", () => {
   expect(page).not.toMatch(/pid === 'spotify' \? 'Spotify' : 'Apple Music'/);
   // The whole plug-in registry (meta services like ListenBrainz included),
   // never only the playback plug-ins, which read "listenbrainz", uncoloured.
-  expect(page).toMatch(/const name = pluginName\(pid\);/);
-  expect(page).toMatch(/selectedPlaylist\.localOnly \? 'Resume syncing' : 'Keep local only'/);
+  expect(page).toContain('nameOf: (id) => pluginName(id),');
+  // The sync line (components/playlist-sync-line.js) replaced the separate
+  // Keep local only button: the row's menu toggles it.
+  expect(read('src/renderer/components/playlist-sync-line.js')).toContain("label: model.paused ? 'Resume syncing' : 'Keep local only'");
 });
 
 test('Create and Cmd+N open the New playlist dialog', () => {

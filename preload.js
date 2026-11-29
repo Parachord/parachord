@@ -484,6 +484,7 @@ contextBridge.exposeInMainWorld('electron', {
     // Per-playlist Sync channel toggle (parachord#911). enabled=false + { deleteRemote }
     // optionally deletes the remote, then detaches the local mirror.
     setChannel: (localPlaylistId, providerId, enabled, opts = {}) => ipcRenderer.invoke('sync:set-channel', localPlaylistId, providerId, enabled, opts),
+    getPlaylistChannels: (localPlaylistId) => ipcRenderer.invoke('sync:get-playlist-channels', localPlaylistId),
     resolveTracks: (providerId, tracks) => ipcRenderer.invoke('sync:resolve-tracks', providerId, tracks),
     cleanupDuplicatePlaylists: (providerId) => ipcRenderer.invoke('sync:cleanup-duplicate-playlists', providerId),
     relinkOrphanedPlaylists: (providerId) => ipcRenderer.invoke('sync:relink-orphaned-playlists', providerId),
