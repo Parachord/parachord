@@ -161,4 +161,23 @@ async function fetchPublic(url, { method = 'GET', maxBytes, maxRedirects, allowH
   return { ok: true, status: response.status, finalUrl, contentType, text };
 }
 
-module.exports = { fetchPublic, followCheckedRedirects, readBytesCapped, formatBytes, PROFILES, isSoundCloudHost };
+// A failed fetch's text, with why. Node's fetch rejects every network
+// failure as "fetch failed" and keeps the reason in `error.cause` (a TLS
+// handshake the server dropped, a timeout, a lookup that failed); passing on
+// the message alone hid it. The cause's code and message are added, the first
+// address's for an AggregateError (several addresses tried). Neither carries
+// the URL's query, so nothing secret is added.
+const CAUSE_MAX = 160;
+function fetchErrorText(error) {
+  const message = (error && error.message) || 'Fetch failed';
+  let cause = error && error.cause;
+  if (cause && Array.isArray(cause.errors) && cause.errors.length && !cause.message) cause = cause.errors[0];
+  if (!cause || typeof cause !== 'object') return message;
+  const code = typeof cause.code === 'string' ? cause.code : '';
+  let reason = typeof cause.message === 'string' ? cause.message.trim() : '';
+  if (reason.length > CAUSE_MAX) reason = `${reason.slice(0, CAUSE_MAX)}…`;
+  const why = code && reason ? `${code}: ${reason}` : (code || reason);
+  return why ? `${message} (${why})` : message;
+}
+
+module.exports = { fetchPublic, followCheckedRedirects, readBytesCapped, formatBytes, PROFILES, isSoundCloudHost, fetchErrorText };

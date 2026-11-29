@@ -16,7 +16,7 @@
 // The response shape is the same as before:
 //   { success, status, text | data (base64, responseType 'arraybuffer'), finalUrl, error }.
 
-const { followCheckedRedirects, readBytesCapped, formatBytes } = require('../public-fetch');
+const { followCheckedRedirects, readBytesCapped, formatBytes, fetchErrorText } = require('../public-fetch');
 
 const PROXY_FETCH_MAX_BYTES = 50 * 1024 * 1024;
 const MAX_REDIRECTS = 10;
@@ -109,8 +109,11 @@ function registerProxyFetchIpc({
       // finalUrl is the post-redirect URL, so callers can resolve short links.
       return { success: true, status: response.status, text: new TextDecoder('utf-8').decode(bytes), finalUrl };
     } catch (error) {
-      log('Proxy fetch error:', error && error.message);
-      return { success: false, error: (error && error.message) || 'Fetch failed' };
+      // With Node's reason ("fetch failed (ECONNRESET: …)"), so a failed
+      // scrobble's queued error says why (fetchErrorText).
+      const text = fetchErrorText(error);
+      log('Proxy fetch error:', text);
+      return { success: false, error: text };
     }
   });
 }
