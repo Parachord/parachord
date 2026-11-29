@@ -4,7 +4,7 @@
 // limits, so the renderer can't widen the caps or allow private hops.
 // Optional request headers are passed through as plain strings only.
 
-const { fetchPublic, PROFILES } = require('../public-fetch');
+const { fetchPublic, PROFILES, fetchErrorText } = require('../public-fetch');
 
 // A desktop browser's UA: some hosts refuse Node's default one.
 const USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36';
@@ -29,7 +29,7 @@ function registerPublicFetchIpc({ ipcMain, fetchImpl = (...args) => fetch(...arg
       const result = await fetchPublic(url, { ...profile, headers: plainHeaders(options && options.headers), fetchImpl });
       return { success: true, ...result };
     } catch (error) {
-      return { success: false, error: (error && error.message) || 'Fetch failed' };
+      return { success: false, error: fetchErrorText(error) };
     }
   });
 }
