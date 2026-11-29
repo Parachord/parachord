@@ -280,7 +280,7 @@ const AppleMusicSyncProvider = {
   nativeIdKey: 'appleMusicId',
   // Its playlist push rules (#1518; sync-engine/playlist-push-candidate.js
   // createBlockedByRules): none, so the defaults apply.
-  playlistRules: {},
+  playlistRules: { sourceRank: 2 },
   capabilities: {
     tracks: true,
     albums: true,

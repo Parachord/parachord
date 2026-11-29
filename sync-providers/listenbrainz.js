@@ -663,7 +663,7 @@ module.exports = {
   //   importsAllPlaylists every playlist is imported unless excluded (#911): the
   //                       setup dialog's selection is an exclude list
   //                       (src/renderer/lib/sync-setup-defaults.js).
-  playlistRules: { mirrorsOnlyOnOptIn: true, hostedNeedsOptIn: true, createNeedsOptIn: true, pushFailureBreaker: 3, importsAllPlaylists: true },
+  playlistRules: { sourceRank: 3, mirrorsOnlyOnOptIn: true, hostedNeedsOptIn: true, createNeedsOptIn: true, pushFailureBreaker: 3, importsAllPlaylists: true },
   checkAuth,
   fetchPlaylists,
   fetchPlaylistTracks,

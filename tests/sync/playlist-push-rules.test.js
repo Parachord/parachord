@@ -31,12 +31,12 @@ const PROVIDERS = [
 const byId = Object.fromEntries(PROVIDERS.map(p => [p.id, p]));
 
 describe('the providers declare their playlist rules', () => {
-  test('ListenBrainz: its playlists mirror elsewhere only on opt-in, hosted and local creates need opt-in, and a breaker of 3', () => {
-    expect(byId.listenbrainz.playlistRules).toEqual({ mirrorsOnlyOnOptIn: true, hostedNeedsOptIn: true, createNeedsOptIn: true, pushFailureBreaker: 3, importsAllPlaylists: true });
+  test('ListenBrainz: its playlists mirror elsewhere only on opt-in, hosted and local creates need opt-in, a breaker of 3, and source rank 3', () => {
+    expect(byId.listenbrainz.playlistRules).toEqual({ sourceRank: 3, mirrorsOnlyOnOptIn: true, hostedNeedsOptIn: true, createNeedsOptIn: true, pushFailureBreaker: 3, importsAllPlaylists: true });
   });
-  test('Spotify and Apple Music: none', () => {
-    expect(byId.spotify.playlistRules).toEqual({});
-    expect(byId.applemusic.playlistRules).toEqual({});
+  test('Spotify and Apple Music: only their source rank (#1707)', () => {
+    expect(byId.spotify.playlistRules).toEqual({ sourceRank: 1 });
+    expect(byId.applemusic.playlistRules).toEqual({ sourceRank: 2 });
   });
   test('sync:get-providers passes them on', () => {
     const src = read('main-process/ipc/sync-start.js');
