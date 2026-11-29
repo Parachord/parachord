@@ -101,6 +101,21 @@ function fallbackAfter(sources, failedId) {
 // comparing raw keys read `{ a: noMatch }` against a fresh `{ a: real }` as
 // unchanged, kept the sentinel and refreshed its timestamp, and a track rejected
 // under older scoring rules stayed that way for as long as it kept being viewed.
+// What the re-check leaves (2026-11-29): `answered` holds each
+// service that answered, its source or null for "no match"; any other service
+// (it threw, timed out, was rate-limited, or wasn't asked) keeps what was
+// saved. The re-check used to keep only what came back, so a service that
+// couldn't answer lost its source from the cache and the row: an error read
+// as "no results". Never mutates.
+function recheckedSources(cachedSources, answered) {
+  const out = Object.assign({}, cachedSources || {});
+  for (const [id, source] of Object.entries(answered || {})) {
+    if (source) out[id] = source;
+    else delete out[id];
+  }
+  return out;
+}
+
 function sourcesChangedOnRecheck(cachedSources, freshSources) {
   // Found sources, purchase-only ones included: those are cached too.
   const ids = (sources) => JSON.stringify(Object.keys(sources || {}).filter((id) => isFoundSource(sources[id])).sort());
@@ -415,6 +430,6 @@ module.exports = {
   playbackDurationSeconds,
   compareCandidateSources,
   playableSourceIds,
-  sourcesChangedOnRecheck,
+  recheckedSources, sourcesChangedOnRecheck,
   savedPluginConfig,
 };
