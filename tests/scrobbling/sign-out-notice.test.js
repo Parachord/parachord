@@ -19,7 +19,7 @@ test('the app listens for a scrobbler sign-out, and removes the listener', () =>
 
 test('it names the service, says what it costs, stays up, and opens the plug-in', () => {
   expect(app).toContain('const name = pluginName(id, id);');
-  expect(app).toContain("`${name} signed you out, so it isn’t getting your plays. Sign in again to keep scrobbling.`");
+  expect(app).toContain("`${name} signed you out. Sign in again to keep scrobbling. Your scrobbles are saved.`");
   expect(app).toContain("{ label: `Open ${name}`, onClick: () => openPluginSettingsRef.current?.(id) },");
-  expect(app).toMatch(/Sign in again to keep scrobbling\.`[\s\S]{0,200}\{ persistent: true \}/);
+  expect(app).toMatch(/Your scrobbles are saved\.`[\s\S]{0,200}\{ persistent: true \}/);
 });

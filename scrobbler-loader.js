@@ -190,6 +190,18 @@ class ScrobbleManager {
       }
     }
 
+    // A scrobbler the service signed out gets the play held for it (#1698):
+    // queued without a call, kept by the retry pass while it's off (no attempt
+    // counted), and sent once the person signs in again (setConfig). One the
+    // person switched off themselves gets nothing.
+    const enabledIds = new Set(enabledPlugins.map((p) => p.id));
+    for (const plugin of this.plugins.values()) {
+      if (enabledIds.has(plugin.id) || typeof plugin.signedOutByService !== 'function') continue;
+      let held = false;
+      try { held = await plugin.signedOutByService(); } catch (_e) { held = false; }
+      if (held) await this.queueFailedScrobble(plugin.id, track, timestamp, 'Signed out by the service');
+    }
+
     // A service that just took a scrobble is reachable and signed in, so send
     // what's queued for it now rather than at the next launch: a play that
     // failed on a network blip, or while its session had ended, goes as soon
@@ -404,9 +416,30 @@ class BaseScrobbler {
     return config || {};
   }
 
-  // Save configuration
+  // Save configuration. A config that turns it on (a sign-in, or scrobbling
+  // switched back on) sends the plays held for it while it was off (#1698).
   async setConfig(config) {
+    const before = await this.getConfig();
     await window.electron.store.set(`scrobbler-config-${this.id}`, config);
+    if (config && config.enabled && !(before && before.enabled)) {
+      const manager = typeof window !== 'undefined' ? window.scrobbleManager : null;
+      if (manager && typeof manager.retryFailedScrobbles === 'function') {
+        manager.retryFailedScrobbles(this.id).catch((err) => {
+          console.error(`[${this.name}] Sending held scrobbles failed:`, err);
+        });
+      }
+    }
+  }
+
+  // Off because the service ended the session (it cleared it, turned
+  // scrobbling off and kept why, `authError`), not because the person
+  // switched it off: its plays are held until they sign in again (#1698).
+  // Signing in writes a config without `authError`.
+  async signedOutByService() {
+    const config = await this.getConfig();
+    // Not "switched off": unable to scrobble (no session), whatever the
+    // switch says, since flipping it on doesn't sign anyone back in.
+    return !!(config && config.authError) && !(await this.isEnabled());
   }
 
   // Update "Now Playing" status
