@@ -594,7 +594,7 @@ const GettingStartedModel = require('./lib/getting-started');
 const PluginSetup = require('./lib/plugin-setup');
 const { deactivateResolver: deactivateResolverFrom } = require('./lib/deactivate-resolver');
 const { seekSpotify, spotifyPollPredatesSeek, SPOTIFY_SEEK_DEBOUNCE_MS } = require('./lib/spotify-seek');
-const { savedPluginConfig, sourcesChangedOnRecheck, shuffleAllowed, SHUFFLE_UNAVAILABLE_MESSAGE, LISTEN_ALONG_FAILED_POLLS_LIMIT, listenAlongWaitDecision, resumeStartPosition, trackPositionKey, REPEAT_UNAVAILABLE_MESSAGE, nextRepeatMode, normalizeRepeatMode, repeatModeFromLoop, loopFromRepeatMode, shouldRestoreQueue, trackBehindPlaceholder } = require('./lib/playback-helpers');
+const { savedPluginConfig, recheckedSources, sourcesChangedOnRecheck, shuffleAllowed, SHUFFLE_UNAVAILABLE_MESSAGE, LISTEN_ALONG_FAILED_POLLS_LIMIT, listenAlongWaitDecision, resumeStartPosition, trackPositionKey, REPEAT_UNAVAILABLE_MESSAGE, nextRepeatMode, normalizeRepeatMode, repeatModeFromLoop, loopFromRepeatMode, shouldRestoreQueue, trackBehindPlaceholder } = require('./lib/playback-helpers');
 const { parseFriendLink, buildFriendLink } = require('./lib/friend-link');
 const { listenBrainzCoverUrl } = require('./lib/listenbrainz-cover');
 // The host-bridge compatibility rule (#1355) — the same pure module mobile
@@ -21775,7 +21775,10 @@ ${trackListXml}
   const validateCachedSources = async (track, artistName, cachedSources, cacheKey, trackKey) => {
     console.log(`🔍 Validating cached sources for: ${track.title}`);
 
-    const freshSources = {};
+    // Each service that answered: its source, or null for no match. One that
+    // threw or timed out isn't here, and keeps its saved source
+    // (recheckedSources, lib/playback-helpers.js).
+    const answered = {};
 
     // Query enabled resolvers in priority order (using refs for current values)
     const currentActiveResolvers = activeResolversRef.current;
@@ -21805,9 +21808,12 @@ ${trackListXml}
           const confidence = calculateConfidence({ artist: artistName, title: track.title }, result);
           if (confidence < MIN_CONFIDENCE_THRESHOLD) {
             console.warn(`  ⚠️ ${resolver.name}: Rejecting "${result.title}" by "${result.artist}" — does not match "${track.title}" by "${artistName}"`);
+            answered[resolver.id] = null;
           } else {
-            freshSources[resolver.id] = { ...result, confidence };
+            answered[resolver.id] = { ...result, confidence };
           }
+        } else {
+          answered[resolver.id] = null;
         }
       } catch (error) {
         console.error(`  ❌ ${resolver.name} validation error:`, error);
@@ -21815,6 +21821,9 @@ ${trackListXml}
     });
 
     await Promise.all(resolverPromises);
+    const freshSources = recheckedSources(cachedSources, answered);
+    // What a row shows: real sources, never a "no match" marker.
+    const freshShown = Object.fromEntries(Object.entries(freshSources).filter(([, v]) => v && !v.noMatch));
 
     // Compare with cached sources
     const cachedResolverIds = Object.keys(cachedSources).sort();
@@ -21827,7 +21836,7 @@ ${trackListXml}
       console.log(`  New: ${freshResolverIds.join(', ') || 'none'}`);
 
       // Update cache with fresh data
-      if (Object.keys(freshSources).length > 0) {
+      if (Object.keys(freshShown).length > 0) {
         markTrackSourcesDirty();
         trackSourcesCache.current[cacheKey] = {
           sources: freshSources,
@@ -21836,8 +21845,8 @@ ${trackListXml}
           v: CACHE_SCHEMA_VERSION
         };
 
-        // Update UI with fresh sources
-        queueTrackSources(trackKey, freshSources);
+        // Update UI with fresh sources (no "no match" markers on screen)
+        queueTrackSources(trackKey, freshShown);
 
         console.log(`✅ Cache updated with ${Object.keys(freshSources).length} fresh source(s)`);
       } else {
