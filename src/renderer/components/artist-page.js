@@ -166,6 +166,7 @@ const ArtistPage = React.memo(function ArtistPage(props) {
     showToast,
     sortArtistReleases,
     trackSources,
+    lookingSources,
     visibleAlbumIds,
   } = props;
   return React.createElement('div', { 
@@ -618,6 +619,7 @@ const ArtistPage = React.memo(function ArtistPage(props) {
               }
             },
             trackSources: trackSources,
+            lookingSources,
             resolvers: resolvers,
             activeResolvers: activeResolvers,
             // Now playing props

@@ -142,6 +142,7 @@ const CollectionPage = React.memo(function CollectionPage(props) {
     syncProviderConfig,
     syncStatus,
     trackSources,
+    lookingSources,
   } = props;
   return React.createElement('div', {
           className: 'flex-1 flex flex-col h-full',
@@ -409,7 +410,7 @@ React.createElement('div', { className: 'ml-auto' },
                     isNowPlaying: isNowPlaying && isPlaying,
                     // A local file's Local Files is one more source, shown and
                     // ordered by the user's source order like the rest.
-                    sources: { trackSources, playbackResolvers: activeResolvers, resolverOrder },
+                    sources: { trackSources, looking: lookingSources, playbackResolvers: activeResolvers, resolverOrder },
                     allResolvers,
                     duration: true,
                     rowRef: (el) => {

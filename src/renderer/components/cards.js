@@ -480,6 +480,7 @@ const ReleasePage = ({
   onTrackPlay,
   onTrackContextMenu,
   trackSources = {},
+  lookingSources = {},
   resolvers = [],
   activeResolvers = [],
   // Drag and drop props (for adding tracks to playlists)
@@ -879,7 +880,7 @@ const ReleasePage = ({
               track: { ...trackForDrag, duration: track.length ? track.length / 1000 : null },
               number: String(track.position).padStart(2, '0'),
               isNowPlaying,
-              sources: { trackSources, playbackResolvers: activeResolvers, resolverOrder: resolvers.map(r => r.id) },
+              sources: { trackSources, looking: lookingSources, playbackResolvers: activeResolvers, resolverOrder: resolvers.map(r => r.id) },
               allResolvers: resolvers,
               // A compilation's tracks each name their artist; an album by
               // one artist doesn't repeat it on every row.

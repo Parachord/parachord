@@ -3795,6 +3795,39 @@ const Parachord = () => {
     }, 100);
   }
   const queueTrackSources = (key, value, opts) => trackSourcesWriterRef.current.queue(key, value, opts);
+  // Tracks whose lookup is still asking services: { trackId: how many }. A
+  // row that already shows a match draws a grey placeholder per service still
+  // being asked beside its icons (TrackRow, components/track-lists.js), so a
+  // Spotify playlist's rows say they're still looking. Set and cleared around
+  // resolveTrack's waits on the services (whileLooking), in batches like the
+  // sources, so a scrolling list doesn't render the app per track.
+  const [lookingSources, setLookingSources] = useState({});
+  const lookingPendingRef = useRef(new Map());
+  const lookingFlushRef = useRef(null);
+  const markLooking = (trackId, count) => {
+    if (!trackId) return;
+    lookingPendingRef.current.set(trackId, count);
+    if (lookingFlushRef.current) return;
+    lookingFlushRef.current = setTimeout(() => {
+      lookingFlushRef.current = null;
+      const batch = lookingPendingRef.current;
+      lookingPendingRef.current = new Map();
+      setLookingSources((prev) => {
+        let next = prev;
+        for (const [id, n] of batch) {
+          if ((prev[id] || 0) === (n || 0)) continue;
+          if (next === prev) next = { ...prev };
+          if (n > 0) next[id] = n; else delete next[id];
+        }
+        return next;
+      });
+    }, 100);
+  };
+  const whileLooking = async (trackId, count, work) => {
+    if (!count) return work;
+    markLooking(trackId, count);
+    try { return await work; } finally { markLooking(trackId, 0); }
+  };
   const flushTrackSources = () => trackSourcesWriterRef.current.flush();
   const [activeResolvers, setActiveResolvers] = useState(['bandcamp', 'localfiles']);
   // Music plug-ins that are on but switched not to play ("Play from X" off,
@@ -22245,7 +22278,7 @@ ${trackListXml}
         }
       });
 
-      await Promise.all(resolverPromises);
+      await whileLooking(trackKey, missingResolverInstances.length, Promise.all(resolverPromises));
 
       if (signal?.aborted) return;
 
@@ -22347,7 +22380,7 @@ ${trackListXml}
         }
       });
 
-      await Promise.all(resolverPromises);
+      await whileLooking(trackKey, missingResolverInstances.length, Promise.all(resolverPromises));
 
       // Final abort check before state update - throw AbortError so scheduler knows resolution didn't complete
       if (signal?.aborted) {
@@ -22542,7 +22575,7 @@ ${trackListXml}
     });
 
     // Wait for all resolvers to complete
-    await Promise.all(resolverPromises);
+    await whileLooking(trackKey, enabledResolvers.length, Promise.all(resolverPromises));
 
     // Final abort check before state update - throw AbortError so scheduler knows resolution didn't complete
     if (signal?.aborted) {
@@ -35732,14 +35765,14 @@ useEffect(() => {
     // Search Page - Full page search view
     activeView === 'search' ? (
       React.createElement(SearchPage, {
-          activeResolvers: playbackResolvers, activeView, allPlaylistCovers, allResolvers, artistImageCache, currentTrack, filteredHistoryMatches, handleSearchDetailScroll, handleSearchScrollContainerRef, isPlaying, isSearching, playbackContext, playlists, prefetchedReleasesRef, resolverOrder, searchContainerWidth, searchDetailCategory, searchHeaderCollapsed, searchHistory, searchInputRef, searchQuery, searchResults, searchResultsContainerRef, searchResultsFilter, searchResultsFilterOpen, searchResultsSort, searchScrollContainerRef, searchTracksObserverRef, searchTracksRowRefs, setAddToPlaylistPanel, setDraggingTrackForPlaylist, setSearchDetailCategory, setSearchPreviewItem, setSearchResultsFilter, setSearchResultsFilterOpen, setSearchResultsSort, setTrackLoading, showToast, trackSources,
+          activeResolvers: playbackResolvers, activeView, allPlaylistCovers, allResolvers, artistImageCache, currentTrack, filteredHistoryMatches, handleSearchDetailScroll, handleSearchScrollContainerRef, isPlaying, isSearching, playbackContext, playlists, prefetchedReleasesRef, resolverOrder, searchContainerWidth, searchDetailCategory, searchHeaderCollapsed, searchHistory, searchInputRef, searchQuery, searchResults, searchResultsContainerRef, searchResultsFilter, searchResultsFilterOpen, searchResultsSort, searchScrollContainerRef, searchTracksObserverRef, searchTracksRowRefs, setAddToPlaylistPanel, setDraggingTrackForPlaylist, setSearchDetailCategory, setSearchPreviewItem, setSearchResultsFilter, setSearchResultsFilterOpen, setSearchResultsSort, setTrackLoading, showToast, trackSources, lookingSources,
           ...searchPageHandlers
         }) // end main view
     ) : // end activeView === 'search' ternary
 
       // Main content area - Artist Page (completely separate layout)
       activeView === 'artist' ? React.createElement(ArtistPage, {
-          activeResolvers: playbackResolvers, addArtistToCollection, albumArtObserver, albumArtQueue, albumVersions, artistBio, artistConcerts, artistConcertsLoaded, artistConcertsLoading, artistExtendedInfo, artistImage, artistImagePosition, artistPageScrollRef, artistPageTab, artistReleases, artistSearch, artistSearchOpen, artistSort, artistSortOptions, collectionData, copyCollectionEmbedCode, currentArtist, currentRelease, currentTrack, effectiveTheme, filterArtistReleases, handleArtistPageScroll, isCompactHeader, isHeaderCollapsed, isPlaying, artistLoadError, loadingArtist, loadingBio, loadingExtendedInfo, loadingRelated, loadingRelease, playbackContext, prefetchedReleasesRef, publishArtistSmartLink, publishCollectionSmartLink, relatedArtists, relatedArtistsSourceFilter, releaseObserverRef, releaseTrackRowRefs, releaseTypeFilter, removeArtistFromCollection, resolvers, setAddToPlaylistPanel, setArtistBio, setArtistPageTab, setArtistSearch, setArtistSearchOpen, setArtistSort, setCurrentRelease, setDraggingTrackForPlaylist, setIsHeaderCollapsed, setLoadingBio, setRelatedArtists, setRelatedArtistsSourceFilter, setReleaseTypeFilter: pickReleaseTypeFilter, setSelectedPlaylistsForAdd, setTrackLoading, showToast, sortArtistReleases, trackSources, visibleAlbumIds,
+          activeResolvers: playbackResolvers, addArtistToCollection, albumArtObserver, albumArtQueue, albumVersions, artistBio, artistConcerts, artistConcertsLoaded, artistConcertsLoading, artistExtendedInfo, artistImage, artistImagePosition, artistPageScrollRef, artistPageTab, artistReleases, artistSearch, artistSearchOpen, artistSort, artistSortOptions, collectionData, copyCollectionEmbedCode, currentArtist, currentRelease, currentTrack, effectiveTheme, filterArtistReleases, handleArtistPageScroll, isCompactHeader, isHeaderCollapsed, isPlaying, artistLoadError, loadingArtist, loadingBio, loadingExtendedInfo, loadingRelated, loadingRelease, playbackContext, prefetchedReleasesRef, publishArtistSmartLink, publishCollectionSmartLink, relatedArtists, relatedArtistsSourceFilter, releaseObserverRef, releaseTrackRowRefs, releaseTypeFilter, removeArtistFromCollection, resolvers, setAddToPlaylistPanel, setArtistBio, setArtistPageTab, setArtistSearch, setArtistSearchOpen, setArtistSort, setCurrentRelease, setDraggingTrackForPlaylist, setIsHeaderCollapsed, setLoadingBio, setRelatedArtists, setRelatedArtistsSourceFilter, setReleaseTypeFilter: pickReleaseTypeFilter, setSelectedPlaylistsForAdd, setTrackLoading, showToast, sortArtistReleases, trackSources, lookingSources, visibleAlbumIds,
           // Not read by the page directly; read during its render through a
           // stable handler, so it must invalidate the memo.
           _metaServiceConfigs: metaServiceConfigs,
@@ -35756,7 +35789,7 @@ useEffect(() => {
 
       // Main content area - Playlist Page (new design matching album page layout)
       : activeView === 'playlist-view' && selectedPlaylist ? React.createElement(PlaylistViewPage, {
-          activeResolvers: playbackResolvers, allPlaylistCovers, allResolvers, currentTrack, draggedPlaylistTrack, editedPlaylistData, emptyPlaylistId, handlePlaylistTracksScrollRef, isPlaying, nwayEngineMode, playbackContext, playlistSyncInfo, playlistCoverArt, playlistDropTarget, playlistEditMode, playlistObserverRef, playlistScrollContainerReady, playlistScrollContainerRef, playlistTrackRowRefs, playlistTracks, playlistTracksScrollRef, publishCollectionSmartLink, refreshingPlaylist, resolverOrder, selectedPlaylist, setAddToPlaylistPanel, setDraggedPlaylistTrack, setDraggingTrackForPlaylist, setEditedPlaylistData, setPlaylistCoverArt, setPlaylistDropTarget, setPlaylistEditMode, setPlaylistScrollContainerReady, setPlaylistTracks, setPlaylists, setRefreshingPlaylist, setSelectedPlaylist, setSelectedPlaylistsForAdd, setSyncDeleteDialog, setTrackLoading, showToast, trackSources,
+          activeResolvers: playbackResolvers, allPlaylistCovers, allResolvers, currentTrack, draggedPlaylistTrack, editedPlaylistData, emptyPlaylistId, handlePlaylistTracksScrollRef, isPlaying, nwayEngineMode, playbackContext, playlistSyncInfo, playlistCoverArt, playlistDropTarget, playlistEditMode, playlistObserverRef, playlistScrollContainerReady, playlistScrollContainerRef, playlistTrackRowRefs, playlistTracks, playlistTracksScrollRef, publishCollectionSmartLink, refreshingPlaylist, resolverOrder, selectedPlaylist, setAddToPlaylistPanel, setDraggedPlaylistTrack, setDraggingTrackForPlaylist, setEditedPlaylistData, setPlaylistCoverArt, setPlaylistDropTarget, setPlaylistEditMode, setPlaylistScrollContainerReady, setPlaylistTracks, setPlaylists, setRefreshingPlaylist, setSelectedPlaylist, setSelectedPlaylistsForAdd, setSyncDeleteDialog, setTrackLoading, showToast, trackSources, lookingSources,
           ...playlistViewPageHandlers
         })
 
@@ -35818,7 +35851,7 @@ useEffect(() => {
 
         // Library view with collapsible hero header (matching Recommendations pattern)
         activeView === 'library' && React.createElement(CollectionPage, {
-          activeResolvers: playbackResolvers, allResolvers, autoPinnedFriendIds, collectionAlbums, collectionArtists, collectionData, collectionHeaderCollapsed, collectionSongs, collectionLoading, collectionObserverRef, collectionScrollContainerRef, collectionSearch, collectionSearchOpen, collectionSongsSorted, collectionSort, collectionTab, collectionTrackRowRefs, currentTrack, filterCollectionItems, friendSyncInProgress, friends, handleCollectionScrollContainerRef, isPlaying, libraryLoading, metaServiceConfigs, pinnedFriendIds, playbackContext, resolverOrder, resolverSyncSettings, syncMenuLoveRows, syncPausedUntil, syncSignedOut: syncSignedOutView, setAddFriendModalOpen, setAddToPlaylistPanel, setCollectionHeaderCollapsed, setCollectionSearch, setCollectionSearchOpen, setCollectionSort, setCollectionTab, setDraggingTrackForPlaylist, setSyncStatusModal, setTrackLoading, showToast, sortCollectionItems, syncProviderConfig, syncStatus, trackSources,
+          activeResolvers: playbackResolvers, allResolvers, autoPinnedFriendIds, collectionAlbums, collectionArtists, collectionData, collectionHeaderCollapsed, collectionSongs, collectionLoading, collectionObserverRef, collectionScrollContainerRef, collectionSearch, collectionSearchOpen, collectionSongsSorted, collectionSort, collectionTab, collectionTrackRowRefs, currentTrack, filterCollectionItems, friendSyncInProgress, friends, handleCollectionScrollContainerRef, isPlaying, libraryLoading, metaServiceConfigs, pinnedFriendIds, playbackContext, resolverOrder, resolverSyncSettings, syncMenuLoveRows, syncPausedUntil, syncSignedOut: syncSignedOutView, setAddFriendModalOpen, setAddToPlaylistPanel, setCollectionHeaderCollapsed, setCollectionSearch, setCollectionSearchOpen, setCollectionSort, setCollectionTab, setDraggingTrackForPlaylist, setSyncStatusModal, setTrackLoading, showToast, sortCollectionItems, syncProviderConfig, syncStatus, trackSources, lookingSources,
           ...collectionPageHandlers
         }),
 
@@ -35857,7 +35890,7 @@ useEffect(() => {
           setChartsSearchOpen,
           setChartsTab,
           setSongsChartsScrollContainerReady,
-          trackSources,
+          trackSources, lookingSources,
           ...chartsPageHandlers
         }),
 
@@ -36008,7 +36041,7 @@ useEffect(() => {
           setSettingsTab,
           showToast,
           topAlbumTracksCache,
-          trackSources,
+          trackSources, lookingSources,
           weeklyJamCovers,
           ...recommendationsPageHandlers
         }),
@@ -36050,7 +36083,7 @@ useEffect(() => {
           topTracksRowRefs,
           topTracksScrollContainerReady,
           topTracksScrollContainerRef,
-          trackSources,
+          trackSources, lookingSources,
           ...historyPageHandlers
         }),
 
@@ -36087,7 +36120,7 @@ useEffect(() => {
           setHistoryHeaderCollapsed,
           sortFriendHistory,
           topAlbumTracksCache,
-          trackSources,
+          trackSources, lookingSources,
           ...friendHistoryPageHandlers
         }),
 

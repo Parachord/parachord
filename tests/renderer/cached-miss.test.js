@@ -181,6 +181,8 @@ describe('resolveTrack with a stale miss', () => {
       resolversToAskAgain, nextUnanswered, isMiss, newMiss, isStaleMiss, skipsLocalFill,
       DEBUG_RESOLUTION: false,
       queueTrackSources: jest.fn(),
+      // The row's "still looking" mark (lookingSources): a pass-through here.
+      whileLooking: (id, n, work) => work,
       confidenceForSource: () => 1,
       validateCachedSources: jest.fn(),
       collectionTracksRef: ref([]),
