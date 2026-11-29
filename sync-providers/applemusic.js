@@ -99,6 +99,9 @@ const amPatchUnsupportedRef = { current: false };
 // #1401). This provider keeps its own id wrappers below, which have no
 // 'unknown'/'untitled' fallbacks, so its ids for empty fields don't move.
 const { normalizeForId } = require('../sync-engine/collection-id');
+// Sync's song identity by artist and title, for a track Apple lists under
+// another catalog id (#1705).
+const { nameKey } = require('../sync-engine/track-identity');
 
 /**
  * Generate a consistent ID from artist, title, album
@@ -147,7 +150,13 @@ const appleMusicFetch = async (endpoint, developerToken, userToken, allItems = [
     if (response.status === 401 || response.status === 403) {
       throw new Error('Apple Music token expired or unauthorized. Please reconnect your Apple Music account.');
     }
-    throw new Error(`Apple Music API error: ${response.status} ${response.statusText}`);
+    // The status and how many items came before this page, for a caller
+    // that reads a 404 on the first page of a playlist's tracks as "empty"
+    // (Apple's answer for a playlist with no tracks, #1705).
+    const err = new Error(`Apple Music API error: ${response.status} ${response.statusText}`);
+    err.status = response.status;
+    err.itemsBefore = allItems.length;
+    throw err;
   }
 
   const data = await response.json();
@@ -874,12 +883,17 @@ const AppleMusicSyncProvider = {
   // Algorithm:
   //   1. Dedupe the requested catalog IDs, preserve order.
   //   2. Fetch current remote state so we can report accurate added /
-  //      removed counts (PUT doesn't echo a diff).
-  //   3. If nothing changed, skip entirely.
-  //   4. If changes are purely additive (no removals), POST them — both
+  //      removed counts (PUT doesn't echo a diff). A read that fails fails
+  //      the push (the next sync retries it): it never appends the whole
+  //      list on the guess that the playlist is empty (#1705).
+  //   3. A wanted track the remote lists under another catalog id (Apple
+  //      keeps the same song from another release) counts as present, by
+  //      artist and title, so it isn't posted again on every push (#1705).
+  //   4. If nothing changed, skip entirely.
+  //   5. If changes are purely additive (no removals), POST them — both
   //      paths work equivalently when only adding, and POST is the
   //      documented path, so prefer it.
-  //   5. Otherwise PUT the full desired list. On failure, flip the
+  //   6. Otherwise PUT the full desired list. On failure, flip the
   //      session kill-switch and degrade to append-only (POST just the
   //      new additions). The removals persist on the remote but the
   //      additions still land — same failure mode as the previous DELETE
@@ -890,32 +904,64 @@ const AppleMusicSyncProvider = {
     // Dedupe requested catalog IDs, preserve order.
     const seen = new Set();
     const desiredCatalog = [];
+    const desiredNameById = new Map();
     for (const t of tracks || []) {
       const id = String(t?.appleMusicCatalogId || t?.appleMusicId || '');
       if (!id || seen.has(id)) continue;
       seen.add(id);
       desiredCatalog.push(id);
+      desiredNameById.set(id, nameKey(t || {}));
     }
 
     // Fetch current remote state. Needed both for (a) computing the diff
     // counts we return to callers, and (b) deciding whether a removal is
     // actually required (if everything on the remote is still desired,
-    // we can POST-append and avoid even attempting PUT).
-    let currentCatalog = new Set();
-    let remoteCount = 0;
+    // we can POST-append and avoid even attempting PUT). A failed or
+    // incomplete read fails the push: guessing "empty" appended every track
+    // again on each sync, thousands of duplicates in a big playlist (#1705).
+    let current;
     try {
-      const current = await this.fetchPlaylistTracks(playlistId, token);
-      remoteCount = current.length;
-      currentCatalog = new Set(
-        current.map(r => String(r?.appleMusicId || '')).filter(Boolean)
-      );
+      current = await this.fetchPlaylistTracks(playlistId, token);
     } catch (err) {
-      console.warn(`[AppleMusic] Could not fetch existing tracks for ${playlistId}; assuming empty and falling back to append:`, err.message);
-      // Fall through with empty currentCatalog; treat as fresh push.
+      // Apple answers 404 for the tracks of a playlist that has none (a new
+      // one included). Only on the first page: a 404 after some tracks is an
+      // incomplete read. A playlist that's really gone 404s on the POST too,
+      // which the push reports as deleted.
+      if (err?.status === 404 && err.itemsBefore === 0) {
+        current = [];
+      } else {
+        // Apple's error is logged, not passed on: the push loops read a "404"
+        // in the message as a deleted playlist, and this one may be live.
+        console.warn(`[AppleMusic] Reading playlist ${playlistId}'s tracks failed:`, err?.message);
+        throw new Error(`Couldn't read the tracks of Apple Music playlist ${playlistId}, so nothing was added; the next sync tries again`);
+      }
     }
+    if (!Array.isArray(current)) {
+      throw new Error(`Couldn't read the tracks of Apple Music playlist ${playlistId}, so nothing was added; the next sync tries again`);
+    }
+    const remoteCount = current.length;
+    const currentCatalog = new Set(
+      current.map(r => String(r?.appleMusicId || '')).filter(Boolean)
+    );
+    // The remote's songs by artist and title (sync-engine/track-identity.js,
+    // the same names the library match uses): a wanted id that isn't on the
+    // remote but whose song is, under Apple's own id, is already there.
+    const remoteNames = new Map();
+    for (const r of current) {
+      const key = nameKey(r || {});
+      const id = String(r?.appleMusicId || '');
+      if (key && id && !remoteNames.has(key)) remoteNames.set(key, id);
+    }
+    const aliasOf = new Map(); // remote id -> the wanted id it stands for
+    for (const id of desiredCatalog) {
+      if (currentCatalog.has(id)) continue;
+      const remoteId = remoteNames.get(desiredNameById.get(id));
+      if (remoteId && !seen.has(remoteId) && !aliasOf.has(remoteId)) aliasOf.set(remoteId, id);
+    }
+    const aliased = new Set(aliasOf.values());
 
-    const toAdd = desiredCatalog.filter(id => !currentCatalog.has(id));
-    const removedCount = [...currentCatalog].filter(id => !seen.has(id)).length;
+    const toAdd = desiredCatalog.filter(id => !currentCatalog.has(id) && !aliased.has(id));
+    const removedCount = [...currentCatalog].filter(id => !seen.has(id) && !aliasOf.has(id)).length;
     // Collapse duplicate remote rows that would otherwise persist after
     // an additive-only push. If the remote has 2 copies of a catalog ID
     // that we want to keep exactly 1 copy of, we need PUT to rewrite the
@@ -942,8 +988,10 @@ const AppleMusicSyncProvider = {
     // Need full replace. Try PUT (unless the session kill-switch fired).
     if (!amPutUnsupportedRef.current) {
       try {
+        // An aliased song is kept under the id Apple already lists it as.
+        const remoteIdFor = new Map([...aliasOf].map(([remoteId, id]) => [id, remoteId]));
         await this._putTracksToPlaylist(
-          playlistId, desiredCatalog, developerToken, userToken
+          playlistId, desiredCatalog.map(id => remoteIdFor.get(id) || id), developerToken, userToken
         );
         const snapshot = await this.getPlaylistSnapshot(playlistId, token);
         console.log(`[AppleMusic] Playlist ${playlistId}: +${toAdd.length} / −${removedCount}${duplicateCount > 0 ? ` (−${duplicateCount} dup)` : ''} (PUT replace)`);

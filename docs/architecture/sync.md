@@ -278,7 +278,7 @@ Flow:
 | Provider | Semantics | How |
 |---|---|---|
 | **Spotify** | Full replace | `PUT /playlists/{id}/tracks` replaces; subsequent batches `POST` to append for >100 tracks. |
-| **Apple Music** | Full replace via PUT (best-effort) | `updatePlaylistTracks` fetches current remote tracks to compute a diff, then issues `PUT /v1/me/library/playlists/{id}/tracks` with the full desired tracklist in the body. Apple's public API documents only POST for this resource, but Cider and similar third-party clients use PUT here for replace-all semantics. If Apple rejects PUT on the public host with 401/403/405 (consistent with Apple's stated "DELETE/PUT on library resources not supported via public API" policy, per Apple Developer Forum thread 107807), the provider flips a session kill-switch and degrades to append-only — POSTs the new additions, leaves removals on the remote. Pure-additive changes (no removals, no duplicates to collapse) skip PUT entirely and use POST since POST is the documented path. |
+| **Apple Music** | Full replace via PUT (best-effort) | `updatePlaylistTracks` fetches current remote tracks to compute a diff, then issues `PUT /v1/me/library/playlists/{id}/tracks` with the full desired tracklist in the body. Apple's public API documents only POST for this resource, but Cider and similar third-party clients use PUT here for replace-all semantics. If Apple rejects PUT on the public host with 401/403/405 (consistent with Apple's stated "DELETE/PUT on library resources not supported via public API" policy, per Apple Developer Forum thread 107807), the provider flips a session kill-switch and degrades to append-only — POSTs the new additions, leaves removals on the remote. Pure-additive changes (no removals, no duplicates to collapse) skip PUT entirely and use POST since POST is the documented path. **It never appends without a complete read** (#1705): a read of the current tracks that fails throws, so the push fails and the next sync retries it; it used to assume the playlist was empty and POST every track, adding the whole list again each sync. The one exception is a 404 on the first page, Apple's answer for a playlist with no tracks (a new one included): that reads as empty, and a playlist that's really gone 404s on the POST, which marks it deleted as before. A 404 on a later page is an incomplete read. The thrown message leaves out Apple's status, because the push loops read "404" in a message as a deleted playlist. **A song Apple lists under another catalog id counts as present**: Apple can store a posted id as the same song from another release, so a wanted id missing from the remote but matching a remote track by artist and title (`nameKey`, `sync-engine/track-identity.js`) is neither posted nor counted as a removal, and a PUT keeps it under Apple's id. Without it those songs were posted again on every push. |
 | **ListenBrainz** | Clear + add | `POST /1/playlist/<mbid>/item/delete` removes all, then `POST /1/playlist/<mbid>/item/add` adds the new list in 100-track batches. No full-replace PUT exists. JSPF format on the wire; recording MBID is the per-track identifier — tracks without a resolvable MBID are skipped and surfaced via `unresolvedTracks`. |
 
 Apple Music playlist-level DELETE and PATCH (rename) are similarly documented-unsupported and return 401 in practice. `deletePlaylist` tries DELETE once and returns `{ success: false, reason: 'endpoint-unsupported', status }` on rejection — there is no rename fallback because PATCH returns the same 401. The only reliable path Cider uses for these operations is the private `amp-api.music.apple.com` host with an authority-header rewrite; Parachord has chosen not to depend on that undocumented host.
@@ -373,29 +373,17 @@ if (playlist.syncedFrom?.resolver === providerId) continue;
 
 The id-based guard (`if (playlist.id?.startsWith(\`${providerId}-\`)) continue;`) is the defense-in-depth layer for the same concern and is already provider-scoped — match that pattern.
 
-**4. Post-sync clear logic must filter to `relevantMirrors`** (app.js L5728+) — enabled providers that actually have a `syncedTo[pid].externalId` entry, **excluding the `syncedFrom` source provider**. Two bugs in the old logic:
+**4. The post-sync clear counts only the mirrors the push loop pushes to** (`canClearLocallyModified`, `sync-engine/playlist-push-candidate.js`, called by both loops). `locallyModified` clears once every counted mirror's `syncedTo[pid].syncedAt` is at or after `lastModified`; with none counted it clears too, since the flag does nothing. A mirror counts when its provider is enabled and it has a `syncedTo[pid].externalId`, and not when:
 
-- `enabledProviders.every(pid => syncedTo[pid]?.syncedAt >= lastModified)` silently failed when an enabled provider had no `syncedTo` entry (`undefined >= number` is `false`), leaving `locallyModified: true` forever.
-- If the source provider has a `syncedTo` entry (round-trip mirror — e.g. `syncedFrom: spotify` AND `syncedTo: { spotify, applemusic }`), its `syncedAt` never advances via the push loop because Fix 3's guard prevents pushing back to the source. Including it in `allSynced` strands the flag.
+- it is the `syncedFrom` source provider: the push loop's provider-scoped guard (Fix 3) usually doesn't push to it, so its `syncedAt` never catches up;
+- it has a `pendingAction` (a `remote-deleted` mirror waits for the person): the push loop skips it (#1705: a deleted ListenBrainz mirror held a Spotify playlist's flag on for six months, and every sync appended its whole list to the Apple Music copy again);
+- the playlist's channel override excludes it: the push loop skips that too.
 
-```js
-const sourceProvider = playlist.syncedFrom?.resolver;
-const relevantMirrors = enabledProviders.filter(pid =>
-  playlist.syncedTo[pid]?.externalId && pid !== sourceProvider
-);
-if (relevantMirrors.length === 0) {
-  playlist.locallyModified = false;
-} else {
-  const allSynced = relevantMirrors.every(pid =>
-    (playlist.syncedTo[pid]?.syncedAt || 0) >= (playlist.lastModified || 0)
-  );
-  if (allSynced) playlist.locallyModified = false;
-}
-```
+Any mirror the push loop skips has to be left out here as well, or the flag is stuck and the playlist is pushed every sync. Mobile's rule 4 is the same. (The first version of this check also failed when an enabled provider had no `syncedTo` entry: `undefined >= number` is `false`.) Tests: `tests/sync/locally-modified-clear.test.js`.
 
 **The `sync:start` refill flag** (main-process/ipc/sync-start.js). When the backend refills an empty playlist from a pulled provider and the playlist has other `syncedTo` mirrors, main.js writes `locallyModified: true` alongside the fresh tracks. Same rationale as Fix 1 but from the sync-start path that bypasses `handlePull`. The same flag is written by an auto-pull (`applyPulledTracks`, see "Auto-pull"), which replaces non-empty tracks; the refill only fires for `isEmpty` playlists that weren't emptied by a local edit.
 
-End-to-end flow that all four enable: Android edit → Spotify remote → desktop pull (the `sync:start` auto-pull, the refill, or the conflict banner's "Use <service>") sets `locallyModified: true` → next AM sync's push loop passes the provider-scoped `syncedFrom` guard → issues PUT to AM → on success, `syncedTo.applemusic.syncedAt` advances past `lastModified` → clear logic's `relevantMirrors` (excluding spotify source) sees `allSynced`, resets the flag.
+End-to-end flow that all four enable: Android edit → Spotify remote → desktop pull (the `sync:start` auto-pull, the refill, or the conflict banner's "Use <service>") sets `locallyModified: true` → next AM sync's push loop passes the provider-scoped `syncedFrom` guard → issues PUT to AM → on success, `syncedTo.applemusic.syncedAt` advances past `lastModified` → `canClearLocallyModified` (the Spotify source left out) sees every pushed mirror caught up and resets the flag.
 
 ### Sync IPC Surface
 
