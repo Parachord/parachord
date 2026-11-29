@@ -22632,9 +22632,23 @@ ${trackListXml}
   // Initialize scheduler (use window.ResolutionScheduler since it's loaded via IIFE)
   if (!resolutionSchedulerRef.current) {
     resolutionSchedulerRef.current = new window.ResolutionScheduler();
+    resolutionSchedulerRef.current.setReady(false);
   }
 
   const resolutionScheduler = resolutionSchedulerRef.current;
+  // The scheduler starts no work until the plug-ins have loaded (created not
+  // ready, above). At launch the restored queue and an open playlist ask for
+  // their tracks first; resolved against no plug-ins they got an empty answer,
+  // were marked resolved and were never asked again that session, a block of
+  // rows with no sources at all until the page was reopened. What they asked
+  // for stays queued and runs now. If loading fails and no plug-in comes, the
+  // settled load still lets it run, so nothing waits forever.
+  useEffect(() => {
+    if (loadedResolvers.length > 0) resolutionScheduler.setReady(true);
+  }, [loadedResolvers, resolutionScheduler]);
+  useEffect(() => {
+    if (resolversInitRef.current) resolversInitRef.current.then(() => resolutionScheduler.setReady(true));
+  }, [resolutionScheduler]);
 
   // Set resolve callback (needs to be updated when resolveTrack changes)
   useEffect(() => {
