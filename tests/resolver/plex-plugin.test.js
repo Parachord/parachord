@@ -244,9 +244,11 @@ describe('finding a reachable connection', () => {
 });
 
 describe('minimum app version', () => {
-  test('the manifest declares the desktop release that has this.host.saveConfig (#1727), which its sign-in keeps the token with', () => {
+  test('the manifest declares the releases that have this.host.saveConfig (#1727), which its sign-in keeps the token with', () => {
     const manifest = require('../../plugins-src/plex/manifest.json');
-    expect(manifest.manifest.minAppVersion).toEqual({ desktop: '0.9.15' });
+    // Desktop 0.9.15 (#1728); the phones' first builds with saveConfig and
+    // the music-server host (parachord-mobile#905, #897).
+    expect(manifest.manifest.minAppVersion).toEqual({ desktop: '0.9.15', android: '0.9.14', ios: '0.3.1' });
   });
 });
 

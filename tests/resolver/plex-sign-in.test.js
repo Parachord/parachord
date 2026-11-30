@@ -62,7 +62,7 @@ test('the manifest is on the status surface, loads on the phones, and needs the 
   expect(manifest.capabilities.status).toBe(true);
   expect('mobile' in manifest.capabilities).toBe(false);
   expect(manifest.manifest.minAppVersion.desktop).toBe('0.9.15');
-  expect(manifest.manifest.version).toBe('0.5.0');
+  expect(manifest.manifest.version).toBe('0.5.1');
 });
 
 describe('getStatus', () => {
