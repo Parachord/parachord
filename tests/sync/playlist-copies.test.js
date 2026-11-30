@@ -207,3 +207,31 @@ describe('copyDescription with a plug-in source (#1710)', () => {
     expect(copyDescription(linkImport, 'spotify', providers, null)).toBe('Songs.');
   });
 });
+
+describe('remotesClaimedElsewhere (#1716)', () => {
+  const { remotesClaimedElsewhere } = require('../../sync-engine/playlist-copies');
+  const locals = [
+    { id: 'listenbrainz-a', syncedFrom: { resolver: 'listenbrainz', externalId: 'lb-a' }, syncedTo: { spotify: { externalId: 'sp-a' } } },
+    { id: 'applemusic-b', syncedFrom: { resolver: 'applemusic', externalId: 'am-b' }, syncedTo: { listenbrainz: { externalId: 'lb-b' } } },
+    { id: 'local-c', syncedTo: {} },
+  ];
+
+  test('another playlist\'s source, mirror and durable link on that provider are claimed', () => {
+    const claimed = remotesClaimedElsewhere('listenbrainz', 'local-c', locals, { 'local-d': { listenbrainz: { externalId: 'lb-d' } } });
+    expect([...claimed].sort()).toEqual(['lb-a', 'lb-b', 'lb-d']);
+  });
+
+  test('the asking playlist\'s own source and links are not', () => {
+    const claimed = remotesClaimedElsewhere('listenbrainz', 'listenbrainz-a', locals, { 'listenbrainz-a': { listenbrainz: { externalId: 'lb-a' } } });
+    expect([...claimed]).toEqual(['lb-b']);
+  });
+
+  test('only that provider counts, and ids compare as strings', () => {
+    expect([...remotesClaimedElsewhere('spotify', null, locals, {})]).toEqual(['sp-a']);
+    expect(remotesClaimedElsewhere('spotify', null, [{ id: 'x', syncedFrom: { resolver: 'spotify', externalId: 42 } }]).has('42')).toBe(true);
+  });
+
+  test('nothing in, nothing claimed', () => {
+    expect(remotesClaimedElsewhere('spotify', null, null, null).size).toBe(0);
+  });
+});

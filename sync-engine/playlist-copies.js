@@ -208,4 +208,34 @@ function copiesToMark(localPlaylists, remotePlaylists, providerId, providers, { 
   return { mark, disagree };
 }
 
-module.exports = { copyDescription, resolveMarker, findCopyOwner, copiesToMark };
+/**
+ * The playlists on `providerId` that belong to a local playlist other than
+ * `localPlaylistId`: one it was pulled from (`syncedFrom`), or one it mirrors to
+ * (`syncedTo`, or its durable link in `syncLinks`). The create gateway's
+ * name-match must not take one of these: that pushed one playlist's tracks
+ * over another's source, leaving one remote under two local playlists (an
+ * Apple Music playlist's mirror that was also its own ListenBrainz import,
+ * 2026-11-29; #1716).
+ *
+ * @param {string} providerId
+ * @param {string|null} localPlaylistId - the playlist asking; its own links don't count
+ * @param {object[]} localPlaylists
+ * @param {Object<string, Object<string, {externalId: string}>>} [syncLinks]
+ * @returns {Set<string>} external ids
+ */
+function remotesClaimedElsewhere(providerId, localPlaylistId, localPlaylists, syncLinks = {}) {
+  const claimed = new Set();
+  const add = (id) => { if (id !== undefined && id !== null && id !== '') claimed.add(String(id)); };
+  for (const p of localPlaylists || []) {
+    if (!p || p.id === localPlaylistId) continue;
+    if (p.syncedFrom?.resolver === providerId) add(p.syncedFrom.externalId);
+    add(p.syncedTo?.[providerId]?.externalId);
+  }
+  for (const [id, byProvider] of Object.entries(syncLinks || {})) {
+    if (id === localPlaylistId) continue;
+    add(byProvider?.[providerId]?.externalId);
+  }
+  return claimed;
+}
+
+module.exports = { copyDescription, resolveMarker, findCopyOwner, copiesToMark, remotesClaimedElsewhere };

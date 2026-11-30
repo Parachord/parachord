@@ -4524,6 +4524,11 @@ const Parachord = () => {
                         console.log(result.linkedToExisting
                           ? `[Sync] Linked playlist "${playlist.title}" to its existing ${providerId} playlist ${result.externalId} (via ${result.linkSource}); nothing created`
                           : `[Sync] Created playlist "${playlist.title}" on ${providerId}: ${result.externalId}`);
+                      } else if (result.skipped) {
+                        // Declined on purpose (a name another playlist has, a
+                        // followed original): not a failed write, so it doesn't
+                        // count toward the breaker.
+                        createOk = true;
                       }
                     } catch (err) {
                       console.warn(`[Sync] Failed to create playlist "${playlist.title}" on ${providerId}:`, err.message);
@@ -10035,6 +10040,10 @@ const Parachord = () => {
                     Object.assign(playlist, recordPushToSource(playlist, providerId, { externalId: createResult.externalId, snapshotId: createResult.snapshotId, tracks: playlist.tracks || [], now: Date.now() }));
                     playlistsChanged = true;
                     modifiedPlaylistIds.add(playlist.id);
+                    createOk = true;
+                  } else if (createResult.skipped) {
+                    // Declined on purpose, not a failed write (lockstep with
+                    // the background loop).
                     createOk = true;
                   }
                 } catch (err) {
