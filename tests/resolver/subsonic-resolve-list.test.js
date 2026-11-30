@@ -201,16 +201,20 @@ describe('subsonic resolve asks a server that requires every query word', () => 
     ['Shakey Graves ft Sierra Ferrell', 'Shakey Graves, Sierra Ferrell'],
     ['Shakey Graves featuring Sierra Ferrell', 'Shakey Graves, Sierra Ferrell'],
     ['Shakey Graves (feat. Sierra Ferrell)', 'Shakey Graves, Sierra Ferrell'],
-  ])('asked for %s, finds %s', async (asked, tagged) => {
+  ])('asked for %s, finds %s and the app picks it', async (asked, tagged) => {
     serveLibrary([{ artist: tagged, title: 'Song' }]);
     const hits = await resolve(asked, 'Song');
     expect(hits.map((h) => h.artist)).toEqual([tagged]);
+    // End to end: the row the server found is the row the app plays.
+    expect(pickResolveAnswer(hits, { artist: asked, title: 'Song' }).artist).toBe(tagged);
   });
 
   test('a credit in the requested title stays out of the query', async () => {
     serveLibrary([{ artist: 'Artist One', title: 'Song (ft. Artist Two)' }]);
     const hits = await resolve('Artist One', 'Song (feat. Artist Two)');
     expect(hits.map((h) => h.title)).toEqual(['Song (ft. Artist Two)']);
+    expect(pickResolveAnswer(hits, { artist: 'Artist One', title: 'Song (feat. Artist Two)' }).title)
+      .toBe('Song (ft. Artist Two)');
   });
 
   test('names that contain a join word keep it', async () => {

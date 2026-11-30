@@ -304,9 +304,9 @@ module.exports = {
         // The recording's MusicBrainz id, when the server publishes one: the
         // host's identity tier compares it (case-insensitively) and settles two
         // recordings of one song that share artist and title, which no name rule
-        // can. OpenSubsonic spells the field `musicBrainzId` (deprecated in the
-        // spec but what Navidrome and others fill), `mbzRecordingId`, or, in a
-        // home-grown tagger, `recordingMbid`.
+        // can. The fields below are read in this order — OpenSubsonic's
+        // `mbzRecordingId` first, then the deprecated `musicBrainzId` (what
+        // Navidrome and others fill), then `recordingMbid` (a home-grown tagger).
         //
         // Only a UUID is taken, and the first field that holds one wins: a
         // server that puts an album or artist id here can't be told apart by
@@ -359,7 +359,8 @@ module.exports = {
     // Search by the names alone, in the spelling we were given rather than a
     // folded one. A CJK query that finds nothing is re-asked inside search().
     // No property-escape literal, which would stop the whole function parsing on
-    // an engine without them; there is no RegExp here at all now.
+    // an engine without them — and no `RegExp` constructor: what is left are four
+    // plain literals, which every engine parses the same way.
     //
     // A title whose part before the credit is empty ("(feat. B)") is asked in
     // full; one whose part before the credit is only punctuation ("… (feat. B)")
