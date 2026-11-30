@@ -168,8 +168,9 @@ describe('subsonic search keeps the recording MBID the server tags', () => {
   });
 });
 
-// Moved here from plugin-credit-match.test.js: the query shape is the part this
-// plug-in still owns, and it has to stay right now that it returns a list.
+// The query shape is the part this plug-in still owns, and it has to stay right
+// now that it returns a list. (These vectors came from plugin-credit-match.test.js,
+// which Amazon Music's switch retired in the layer above.)
 // A self-hosted server's search requires every word of the query (Navidrome ANDs
 // its tokens, in both its FTS and legacy backends, after dropping punctuation), so
 // a word only the request's credit has finds nothing.
