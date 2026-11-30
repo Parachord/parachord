@@ -179,6 +179,9 @@ const {
   loopbackRedirectUri,
   soundCloudSignInAllowed,
 } = require('./main-process/auth-port');
+// Credentials never reach a log line (#1737): every URL a log line prints goes
+// through this (sign-in links, parachord:// OAuth redirects, extension URLs).
+const { redactSecrets } = require('./main-process/secret-redaction');
 const { windowOpenDecision } = require('./main-process/window-open-policy');
 const { createSoundCloudTokenSource } = require('./main-process/soundcloud-token');
 const authServerState = { port: null, listening: false, error: null };
@@ -1112,7 +1115,7 @@ function createWindow() {
 
     // Send any pending protocol URL that was received before window was ready
     if (global.pendingProtocolUrl) {
-      console.log('[Protocol] Sending pending URL:', global.pendingProtocolUrl);
+      console.log('[Protocol] Sending pending URL:', redactSecrets(global.pendingProtocolUrl));
       safeSendToRenderer('protocol-url', global.pendingProtocolUrl);
       global.pendingProtocolUrl = null;
     }
@@ -1347,7 +1350,7 @@ function startAuthServer() {
       return res.status(400).json({ error: 'Invalid protocol URL' });
     }
 
-    console.log('[Protocol HTTP] Received:', url);
+    console.log('[Protocol HTTP] Received:', redactSecrets(url));
 
     // Focus the window and send to renderer
     if (mainWindow) {
@@ -1568,7 +1571,7 @@ function startNativeMessagingServer() {
       }
 
       // Forward all other messages to the renderer
-      console.log('Extension message (NM):', message.type, message.event || message.action || message.url || '');
+      console.log('Extension message (NM):', message.type, message.event || message.action || redactSecrets(message.url) || '');
       safeSendToRenderer('extension-message', message);
     });
 
@@ -1946,7 +1949,7 @@ protocol.registerSchemesAsPrivileged([
 
 // Handle protocol URLs - forward to renderer
 function handleProtocolUrl(url) {
-  console.log('[Protocol] Received URL:', url);
+  console.log('[Protocol] Received URL:', redactSecrets(url));
   if (mainWindow) {
     // Focus the window
     if (mainWindow.isMinimized()) mainWindow.restore();
@@ -2051,7 +2054,7 @@ app.whenReady().then(async () => {
   // Check if launched with protocol URL in argv (Windows/Linux first launch)
   const protocolUrlArg = process.argv.find(arg => arg.startsWith('parachord://'));
   if (protocolUrlArg) {
-    console.log('[Protocol] Found URL in argv:', protocolUrlArg);
+    console.log('[Protocol] Found URL in argv:', redactSecrets(protocolUrlArg));
     global.pendingProtocolUrl = protocolUrlArg;
   }
 
@@ -3650,7 +3653,7 @@ ipcMain.handle('soundcloud-auth', async () => {
   // SoundCloud OAuth 2.1 — PKCE required, new authorization endpoint
   const authUrl = `https://secure.soundcloud.com/authorize?client_id=${clientId}&response_type=code&redirect_uri=${encodeURIComponent(redirectUri)}&code_challenge=${codeChallenge}&code_challenge_method=S256&state=${soundcloudOAuthState}`;
 
-  console.log('Opening SoundCloud auth URL:', authUrl);
+  console.log('Opening SoundCloud auth URL:', redactSecrets(authUrl));
 
   // Open in system browser
   shell.openExternal(authUrl);
@@ -3761,7 +3764,7 @@ ipcMain.handle('soundcloud-disconnect', async () => {
 // Shell handler to open external URLs
 ipcMain.handle('shell-open-external', async (event, url) => {
   console.log('=== Shell Open External ===');
-  console.log('Requested URL:', url);
+  console.log('Requested URL:', redactSecrets(url));
   
   // Validate URL format
   try {
@@ -3779,7 +3782,7 @@ ipcMain.handle('shell-open-external', async (event, url) => {
     console.log('✅ Successfully opened URL');
     return { success: true };
   } catch (error) {
-    console.error('❌ Failed to open URL:', error);
+    console.error('❌ Failed to open URL:', redactSecrets(error && error.message ? error.message : String(error)));
     return { success: false, error: error.message };
   }
 });
@@ -5164,7 +5167,7 @@ ipcMain.handle('marketplace-get-manifest', async () => {
 
 ipcMain.handle('marketplace-download-resolver', async (event, url) => {
   console.log('=== Download Resolver from URL ===');
-  console.log('  URL:', url);
+  console.log('  URL:', redactSecrets(url));
 
   try {
     // Validate URL

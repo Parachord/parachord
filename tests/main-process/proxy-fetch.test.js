@@ -167,3 +167,28 @@ test('main.js registers the module instead of an inline handler', () => {
   expect(main).toContain('registerProxyFetchIpc(');
   expect(main).not.toContain("ipcMain.handle('proxy-fetch'");
 });
+
+// #1737: every request's full URL was logged, so a Last.fm api_key or an
+// auth.getSession token reached stdout (and bug reports). The log lines go
+// through redactSecrets; what the caller gets back is unchanged.
+describe('proxy-fetch logs no credentials', () => {
+  test('the request line hides credential query values', async () => {
+    const lines = [];
+    const url = 'https://ws.audioscrobbler.com/2.0/?method=auth.getSession&api_key=KEY123&token=TOK456&format=json';
+    const { call } = setup({ [url]: ok('{}') }, { log: (...a) => lines.push(a.join(' ')) });
+    await call(url);
+    const logged = lines.join('\n');
+    expect(logged).not.toMatch(/KEY123|TOK456/);
+    expect(logged).toContain('method=auth.getSession&api_key=REDACTED&token=REDACTED&format=json');
+  });
+
+  test('a failed answer\'s body is logged without its tokens, and returned as it was', async () => {
+    const lines = [];
+    const url = 'https://ws.audioscrobbler.com/2.0/?method=x';
+    const body = '{"error":4,"session":{"key":"SESSIONKEY"}}';
+    const { call } = setup({ [url]: () => new Response(body, { status: 403 }) }, { log: (...a) => lines.push(a.join(' ')) });
+    const out = await call(url);
+    expect(lines.join('\n')).not.toContain('SESSIONKEY');
+    expect(out.text).toBe(body);
+  });
+});
