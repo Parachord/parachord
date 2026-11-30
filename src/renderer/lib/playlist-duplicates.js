@@ -69,4 +69,15 @@ const duplicateCopy = {
   done: (n) => `Removed ${countOf(n, 'duplicate track')}`,
 };
 
-module.exports = { duplicateIndexes, duplicateCount, withoutDuplicates, offersRemoval, duplicateCopy };
+// The tracks in `other` that `base` doesn't have, by the same rule, each once
+// and in `other`'s order: what keeping `base` alone would lose when two copies
+// of a playlist become one (#1716).
+function tracksOnlyIn(other, base) {
+  const keep = Array.isArray(base) ? base : [];
+  const extra = Array.isArray(other) ? other : [];
+  if (extra.length === 0) return [];
+  const dupes = duplicateIndexes([...keep, ...extra]);
+  return extra.filter((_, i) => !dupes.has(keep.length + i));
+}
+
+module.exports = { duplicateIndexes, duplicateCount, withoutDuplicates, offersRemoval, duplicateCopy, tracksOnlyIn };

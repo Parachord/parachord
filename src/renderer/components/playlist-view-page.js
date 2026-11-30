@@ -77,10 +77,15 @@ const PLAYLIST_VIEW_PAGE_HANDLERS = [
   'showConfirmDialog',
   'startPlaylistSync',
   'stopPlaylistSync',
+  'keepSelectedTwinBoth',
+  'openSelectedTwinDialog',
 ];
 
 const PlaylistViewPage = React.memo(function PlaylistViewPage(props) {
   const {
+    twinNotice,
+    keepSelectedTwinBoth,
+    openSelectedTwinDialog,
     activeResolvers,
     addToQueue,
     allPlaylistCovers,
@@ -710,6 +715,20 @@ const PlaylistViewPage = React.memo(function PlaylistViewPage(props) {
               ]
             });
           })(),
+
+          // Here twice, once from each service (#1716): this is the copy of
+          // a playlist from another service. Merge… opens the dialog
+          // (components/playlist-twins.js); it waits while edits are unsent.
+          !playlistEditMode && twinNotice && React.createElement(NoticeBanner, {
+            tone: 'info',
+            icon: Icons.Copy,
+            title: twinNotice.banner.title,
+            text: twinNotice.banner.text,
+            actions: [
+              React.createElement(Button, { key: 'both', variant: 'text', size: 'sm', onClick: keepSelectedTwinBoth }, 'Keep both'),
+              React.createElement(Button, { key: 'one', variant: 'primary', size: 'sm', onClick: openSelectedTwinDialog, disabled: twinNotice.waiting }, 'Merge…'),
+            ],
+          }),
 
           // Duplicate tracks (#1635, mobile parity): later copies of a song
           // already in the playlist (lib/playlist-duplicates.js, sync's own

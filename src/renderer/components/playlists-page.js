@@ -22,6 +22,7 @@ const { PlaylistGlyph } = require('./card-art');
 const { PlaylistCard } = require('./playlist-card');
 const { Badge } = require('./badge');
 const { Button } = require('./button');
+const { NoticeBanner } = require('./notice-banner');
 const { SortMenu } = require('./sort-menu');
 const { EmptyState } = require('./states');
 const { CardButton } = require('./card-button');
@@ -37,6 +38,7 @@ const PLAYLISTS_PAGE_HANDLERS = [
   'playlistCardDrag',
   'playlistTracksWithIds',
   'refreshHostedPlaylist',
+  'openTwinsReview',
 ];
 
 const PlaylistsPage = React.memo(function PlaylistsPage(props) {
@@ -70,6 +72,8 @@ const PlaylistsPage = React.memo(function PlaylistsPage(props) {
     setRefreshingPlaylist,
     setShowUrlImportDialog,
     sortPlaylists,
+    twinsNotice,
+    openTwinsReview,
   } = props;
   return React.createElement('div', {
         className: 'flex-1 flex flex-col h-full',
@@ -141,6 +145,17 @@ collapsedContent: null
           },
           onScroll: handlePlaylistsScroll
         },
+          // Duplicate playlists, one copy from each service (#1716): one notice
+          // for all of them, Review lists each (components/playlist-twins.js).
+          twinsNotice && React.createElement('div', { className: 'mb-6' },
+            React.createElement(NoticeBanner, {
+              tone: 'info',
+              icon: Icons.Copy,
+              title: twinsNotice.title,
+              text: twinsNotice.text,
+              actions: React.createElement(Button, { variant: 'secondary', size: 'sm', onClick: openTwinsReview }, 'Review'),
+            })
+          ),
           (() => {
             const filtered = filterPlaylists(playlists);
             const sorted = sortPlaylists(filtered);
