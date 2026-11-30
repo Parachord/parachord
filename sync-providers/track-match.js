@@ -12,6 +12,7 @@
 
 const { normalizeStr, validateResolvedTrack } = require('./confidence-scoring');
 const { isOtherVersion } = require('./track-variants');
+const { normalizeAlbumTitle } = require('./album-title');
 
 // A trailing remaster label on a title: "- 2016 Remaster", "- Remastered 2009",
 // "- 2003 Digital Remaster", "(Remastered)", "[2011 Remaster]", "- Remastered
@@ -35,7 +36,16 @@ function withoutRemasterLabel(title) {
   return foldForLabel(title).replace(REMASTER_LABEL, '');
 }
 
-function pickTrackMatch(results, targetArtist, targetTitle, { mbid, isrc } = {}) {
+// Which album a hit belongs to, folded the way the album page folds one
+// (edition suffixes aside). Blank is "no opinion", never "a different album".
+function albumAgrees(result, targetAlbum) {
+  const target = normalizeAlbumTitle(targetAlbum || '');
+  if (!target) return true;
+  const found = normalizeAlbumTitle((result && result.album) || '');
+  return !found || found === target;
+}
+
+function pickTrackMatch(results, targetArtist, targetTitle, { mbid, isrc, album } = {}) {
   if (!results || results.length === 0) return null;
   // Tier 1: exact MusicBrainz recording MBID — a definitive identity match
   // that's immune to artist/title formatting differences.
@@ -58,24 +68,44 @@ function pickTrackMatch(results, targetArtist, targetTitle, { mbid, isrc } = {})
   // "Judy Is a Punk" over "Judy Is a Punk - 2016 Remaster" ranked above it
   // (#1304).
   const targetLabelled = hasRemasterLabel(targetTitle);
+  // The album is part of this tier, but only as a tie-break: two recordings of
+  // one song can share an artist and a title exactly (a studio cut and the live
+  // album's copy of it, both tagged without a "(Live)"), so the name alone
+  // cannot tell them apart and the plug-in's order decided which one played
+  // (Katatonia's "Leaders" played live from Live Consternation while the studio
+  // album sat on the same server). A hit whose album matches is preferred; a
+  // hit naming another album is not rejected for that alone, since a library
+  // tags an album its own way ("Great Cold Distance" for a request of "The
+  // Great Cold Distance") and the track still has to resolve.
+  const exact = [];
   for (const r of results) {
     const title = targetLabelled ? r.title : withoutRemasterLabel(r.title);
     if (normalizeStr(r.artist) === normTargetArtist && normalizeStr(title) === normTargetTitle) {
-      return r;
+      if (albumAgrees(r, album)) return r;
+      exact.push(r);
     }
   }
+  if (exact.length > 0) return exact[0];
   // Tier 4: a contains match that is not another version (a cover, remix or
   // live cut the target title doesn't name). Tier 5: any contains match, so
   // "Song - Remastered"-style catalog titles and variant-only results still
-  // resolve.
-  for (const r of results) {
-    if (!isOtherVersion(r, targetArtist, targetTitle) && validateResolvedTrack(r, targetArtist, targetTitle)) {
-      return r;
+  // resolve. The album breaks a tie in both — the same preference as tier 3,
+  // and still never a rejection: a hit naming another album is tried after the
+  // ones that agree.
+  for (const wantAlbum of album ? [true, false] : [false]) {
+    for (const r of results) {
+      if ((!wantAlbum || albumAgrees(r, album)) &&
+          !isOtherVersion(r, targetArtist, targetTitle) &&
+          validateResolvedTrack(r, targetArtist, targetTitle)) {
+        return r;
+      }
     }
   }
-  for (const r of results) {
-    if (validateResolvedTrack(r, targetArtist, targetTitle)) {
-      return r;
+  for (const wantAlbum of album ? [true, false] : [false]) {
+    for (const r of results) {
+      if ((!wantAlbum || albumAgrees(r, album)) && validateResolvedTrack(r, targetArtist, targetTitle)) {
+        return r;
+      }
     }
   }
   return null;

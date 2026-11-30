@@ -97,7 +97,7 @@ describe('a track\'s own link: routed by the registry', () => {
 
   test('resolveTrack asks the lib at both sites, and never tests the Bandcamp id', () => {
     const app = read('src/renderer/app.js');
-    expect(app.split('result = await sourceFromUrlHint(track, resolver, resolverLoaderRef.current, artistName, config);').length - 1).toBe(2);
+    expect(app.split('const hinted = await sourceFromUrlHint(track, resolver, resolverLoaderRef.current, artistName, config);').length - 1).toBe(2);
     expect(app).not.toMatch(/resolver\.id === 'bandcamp'/);
   });
 });

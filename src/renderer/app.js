@@ -1329,6 +1329,9 @@ const { claimMediaSessionActions } = require('./lib/media-session-guard');
 const { playStartPending } = require('./lib/play-state');
 const { isOtherVersion } = require('./lib/track-variants');
 const { pickTrackMatch } = require('../../sync-providers/track-match');
+// Which track a plug-in's resolve answer is: a list ranked with the shared
+// matcher, or the single track it picked itself (parachord#1258 step 1).
+const { pickResolveAnswer } = require('../../sync-providers/resolve-answer');
 // Playlist freshness stamps (tracksChangedAt, lastChangeAdded) for Home; the
 // split store stamps every local_playlists write with the same module.
 const { stampPlaylist } = require('../../playlist-freshness');
@@ -7014,7 +7017,10 @@ const Parachord = () => {
         if (hasAnswer(track, resolver)) return;
         try {
           const config = await getResolverConfig(resolver.id);
-          const result = await resolver.resolve(track.artist, track.title, track.album, config);
+          const result = pickResolveAnswer(
+            await resolver.resolve(track.artist, track.title, track.album, config),
+            { artist: track.artist, title: track.title, album: track.album, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) },
+          );
           if (!result) renewStaleMiss(track, resolver);
           if (result) {
             // Score before stamping. Wrong-artist matches collapse to 0.50
@@ -7049,7 +7055,10 @@ const Parachord = () => {
           if (answeredCount(track) >= enabledResolvers.length) continue;
           try {
             const config = await getResolverConfig(resolver.id);
-            const result = await resolver.resolve(track.artist, track.title, track.album, config);
+            const result = pickResolveAnswer(
+              await resolver.resolve(track.artist, track.title, track.album, config),
+              { artist: track.artist, title: track.title, album: track.album, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) },
+            );
             if (!result) renewStaleMiss(track, resolver);
             if (result) {
               const confidence = calculateConfidence(track, result);
@@ -7165,7 +7174,10 @@ const Parachord = () => {
       const resolvePromises = enabledResolvers.map(async (resolver) => {
         try {
           const config = await getResolverConfig(resolver.id);
-          const result = await resolver.resolve(trackMeta.artist, trackMeta.title, trackMeta.album, config);
+          const result = pickResolveAnswer(
+            await resolver.resolve(trackMeta.artist, trackMeta.title, trackMeta.album, config),
+            { artist: trackMeta.artist, title: trackMeta.title, album: trackMeta.album, mbid: trackMeta.mbid || trackMeta.recordingMbid, isrc: pickTrackIsrc(trackMeta) },
+          );
           if (result) {
             const confidence = calculateConfidence(trackMeta, result);
             if (confidence < MIN_CONFIDENCE_THRESHOLD) {
@@ -17769,7 +17781,10 @@ ${trackListXml}
 
       try {
         const config = await getResolverConfig(resolver.id);
-        const result = await resolver.resolve(track.artist, track.title, track.album, config);
+        const result = pickResolveAnswer(
+          await resolver.resolve(track.artist, track.title, track.album, config),
+          { artist: track.artist, title: track.title, album: track.album, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) },
+        );
 
         if (result) {
           const confidence = calculateConfidence(track, result);
@@ -21861,7 +21876,10 @@ ${trackListXml}
 
       try {
         const config = await getResolverConfig(resolver.id);
-        const result = await resolver.resolve(artistName, track.title, track.album || null, config);
+        const result = pickResolveAnswer(
+          await resolver.resolve(artistName, track.title, track.album || null, config),
+          { artist: artistName, title: track.title, album: track.album || null, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) },
+        );
 
         if (result) {
           // Use the canonical (artistName, track.title) we asked for as the
@@ -22293,7 +22311,10 @@ ${trackListXml}
           if (signal?.aborted) return;
 
           console.log(`  🔎 Trying ${resolver.id}...`);
-          const result = await resolver.resolve(artistName, track.title, track.album || null, config);
+          const result = pickResolveAnswer(
+            await resolver.resolve(artistName, track.title, track.album || null, config),
+            { artist: artistName, title: track.title, album: track.album || null, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) },
+          );
 
           if (signal?.aborted) return;
 
@@ -22383,14 +22404,19 @@ ${trackListXml}
           console.log(`  🔎 Trying ${resolver.id}...`);
 
           let result;
+          const resolveTarget = { artist: artistName, title: track.title, album: track.album || null, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) };
 
           // A track that knows its link on this plug-in's service plays from
           // that link (lib/source-url-hint.js, routed by the registry).
-          result = await sourceFromUrlHint(track, resolver, resolverLoaderRef.current, artistName, config);
-          if (result) {
+          const hinted = await sourceFromUrlHint(track, resolver, resolverLoaderRef.current, artistName, config);
+          if (hinted) {
+            result = pickResolveAnswer(hinted, resolveTarget);
             console.log(`  📎 Using sourceUrl hint for ${resolver.name}: ${track.sourceUrl}`);
           } else {
-            result = await resolver.resolve(artistName, track.title, track.album || null, config);
+            result = pickResolveAnswer(
+              await resolver.resolve(artistName, track.title, track.album || null, config),
+              resolveTarget,
+            );
           }
 
           // Check abort before processing result
@@ -22520,15 +22546,20 @@ ${trackListXml}
         console.log(`  🔎 Trying ${resolver.id}...`);
 
         let result;
+        const resolveTarget = { artist: artistName, title: track.title, album: track.album || null, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) };
 
         // A track that knows its link on this plug-in's service (a Bandcamp
         // track scraped from a playlist page keeps its page) plays from that
         // link (lib/source-url-hint.js, routed by the registry).
-        result = await sourceFromUrlHint(track, resolver, resolverLoaderRef.current, artistName, config);
-        if (result) {
+        const hinted = await sourceFromUrlHint(track, resolver, resolverLoaderRef.current, artistName, config);
+        if (hinted) {
+          result = pickResolveAnswer(hinted, resolveTarget);
           console.log(`  📎 Using sourceUrl hint for ${resolver.name}: ${track.sourceUrl}`);
         } else {
-          result = await resolver.resolve(artistName, track.title, track.album || null, config);
+          result = pickResolveAnswer(
+            await resolver.resolve(artistName, track.title, track.album || null, config),
+            resolveTarget,
+          );
         }
 
         // Check abort before processing result
@@ -29362,7 +29393,10 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
 
       try {
         const config = await getResolverConfig(resolverId);
-        const resolved = await resolver.resolve(track.artist, track.name, null, config);
+        const resolved = pickResolveAnswer(
+          await resolver.resolve(track.artist, track.name, null, config),
+          { artist: track.artist, title: track.name, album: track.album, mbid: track.mbid || track.recordingMbid },
+        );
 
         if (resolved) {
           // Score the result the same way the rest of the resolution paths do.

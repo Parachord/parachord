@@ -312,7 +312,11 @@ const queueAddTool = {
         targetArtist: firstTrack.artist,
         targetTitle: firstTrack.title
       });
-      const match = pickTrackMatch(results, firstTrack.artist, firstTrack.title);
+      const match = pickTrackMatch(results, firstTrack.artist, firstTrack.title, {
+        album: firstTrack.album,
+        mbid: firstTrack.mbid || firstTrack.recordingMbid,
+        isrc: firstTrack.isrc,
+      });
       if (match) {
         await context.playTrack(match);
         startedPlaying = true;

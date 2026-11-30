@@ -200,3 +200,46 @@ describe('the packaged app can load the matcher', () => {
     });
   });
 });
+
+// The album is a tie-break, never a gate (parachord#1258 step 1). Two
+// recordings of one song can share an artist and a title exactly — a studio cut
+// and the live album's copy of it, both tagged without a "(Live)" — so the
+// names alone can't separate them and the plug-in's order decided which one
+// played. Katatonia's "Leaders" played live from Live Consternation while The
+// Great Cold Distance sat on the same server.
+describe('pickTrackMatch: the album breaks a tie', () => {
+  const studio = { artist: 'Katatonia', title: 'Leaders', album: 'The Great Cold Distance' };
+  const live = { artist: 'Katatonia', title: 'Leaders', album: 'Live Consternation' };
+
+  test('the requested album wins even when the other recording is listed first', () => {
+    expect(pickTrackMatch([live, studio], 'Katatonia', 'Leaders', { album: 'The Great Cold Distance' })).toBe(studio);
+    expect(pickTrackMatch([studio, live], 'Katatonia', 'Leaders', { album: 'Live Consternation' })).toBe(live);
+  });
+
+  test('no album asked for is no opinion: the plug-in order stands', () => {
+    expect(pickTrackMatch([live, studio], 'Katatonia', 'Leaders')).toBe(live);
+  });
+
+  test('a library that tags the album its own way still resolves', () => {
+    // A hit naming another album is never rejected for that alone.
+    const tagged = { artist: 'Katatonia', title: 'Leaders', album: 'Great Cold Distance' };
+    expect(pickTrackMatch([tagged], 'Katatonia', 'Leaders', { album: 'The Great Cold Distance' })).toBe(tagged);
+    expect(pickTrackMatch([live], 'Katatonia', 'Leaders', { album: 'Viva Emptiness' })).toBe(live);
+  });
+
+  test('edition suffixes are not a different album', () => {
+    const deluxe = { artist: 'Katatonia', title: 'Leaders', album: 'The Great Cold Distance (Deluxe Edition)' };
+    expect(pickTrackMatch([live, deluxe], 'Katatonia', 'Leaders', { album: 'The Great Cold Distance' })).toBe(deluxe);
+  });
+
+  test('a hit with no album is not held against it', () => {
+    const noAlbum = { artist: 'Katatonia', title: 'Leaders' };
+    expect(pickTrackMatch([live, noAlbum], 'Katatonia', 'Leaders', { album: 'The Great Cold Distance' })).toBe(noAlbum);
+  });
+
+  test('the same preference inside the containment tiers', () => {
+    const liveCut = { artist: 'Katatonia', title: 'Leaders (Live)', album: 'Live Consternation' };
+    const studioCut = { artist: 'Katatonia', title: 'Leaders (Album Version)', album: 'The Great Cold Distance' };
+    expect(pickTrackMatch([liveCut, studioCut], 'Katatonia', 'Leaders', { album: 'The Great Cold Distance' })).toBe(studioCut);
+  });
+});
