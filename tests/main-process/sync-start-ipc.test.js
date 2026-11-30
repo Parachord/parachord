@@ -13,7 +13,7 @@ const { registerSyncStartIpc } = require('../../main-process/ipc/sync-start');
 
 const SPOTIFY_SCOPES = ['user-library-read', 'user-follow-read', 'playlist-read-private'];
 
-function makeHarness({ provider = {}, storeData = {}, spotifyToken = 'SP-TOK', generatedToken = 'AM-DEV', SyncEngineSyncGate = null, syncLinks = () => ({}), shortCircuit = () => true, stagger = ({ selectedRemote }) => selectedRemote, allProviders = null } = {}) {
+function makeHarness({ provider = {}, storeData = {}, spotifyToken = 'SP-TOK', generatedToken = 'AM-DEV', SyncEngineSyncGate = null, syncLinks = () => ({}), shortCircuit = () => true, stagger = ({ selectedRemote }) => selectedRemote, allProviders = null, channelOverrides = {} } = {}) {
   const store = {
     data: { ...storeData },
     // A copy, like electron-store (conf parses the file on every get).
@@ -71,7 +71,7 @@ function makeHarness({ provider = {}, storeData = {}, spotifyToken = 'SP-TOK', g
     getSyncLinks: syncLinks,
     setSyncLink: (...args) => calls.links.push(args),
     legacyPlaylistSyncEnabled: () => true,
-    getChannelOverride: () => undefined,
+    getChannelOverride: (id) => channelOverrides[id],
   });
   return { handlers, store, event, sent, calls, providerObj };
 }
@@ -639,10 +639,11 @@ describe('sync:start links a copy made elsewhere instead of importing it (#1707)
   };
   const MBID = '1b2c3d4e-0000-4000-8000-000000000001';
 
-  function run(remotes, local = [followed]) {
+  function run(remotes, local = [followed], channelOverrides = {}) {
     const fetched = [];
     const harness = makeHarness({
       allProviders: real,
+      channelOverrides,
       shortCircuit: () => false,
       provider: {
         fetchPlaylists: async () => ({ playlists: remotes }),
@@ -674,6 +675,26 @@ describe('sync:start links a copy made elsewhere instead of importing it (#1707)
     const { saved, harness } = await run([{ id: `listenbrainz-${MBID}`, externalId: MBID, name: 'Something else', description: '', isOwnedByUser: true, snapshotId: 's1' }]);
     expect(saved).toHaveLength(2);
     expect(harness.calls.links).toEqual([]);
+  });
+
+  // #1713: a playlist whose Sync menu leaves this service out is not given a
+  // mirror here, and its copy is not imported as a second playlist either.
+  test('a copy of a playlist whose channels leave this service out is neither linked nor imported', async () => {
+    const remote = { id: `listenbrainz-${MBID}`, externalId: MBID, name: 'Road Trip', description: '', isOwnedByUser: true, snapshotId: 's1' };
+    const { result, saved, harness, fetched } = await run([remote], [followed], { 'spotify-followed': ['spotify'] });
+    expect(result.success).toBe(true);
+    expect(saved).toHaveLength(1);
+    expect(saved[0].syncedTo.listenbrainz).toBeUndefined();
+    expect(harness.calls.links).toEqual([]);
+    expect(fetched).toEqual([]);
+  });
+
+  test('a copy is still linked when the playlist\'s channels include this service', async () => {
+    const remote = { id: `listenbrainz-${MBID}`, externalId: MBID, name: 'Road Trip', description: '', isOwnedByUser: true, snapshotId: 's1' };
+    const { saved, harness } = await run([remote], [followed], { 'spotify-followed': ['spotify', 'listenbrainz'] });
+    expect(saved).toHaveLength(1);
+    expect(saved[0].syncedTo.listenbrainz).toMatchObject({ externalId: MBID });
+    expect(harness.calls.links).toEqual([['spotify-followed', 'listenbrainz', MBID]]);
   });
 });
 
