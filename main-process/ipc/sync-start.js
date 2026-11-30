@@ -513,7 +513,15 @@ ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
           // second playlist. Another client made it, so this device has no
           // link for it (#1707, sync-engine/playlist-copies.js).
           const copyOwner = localPlaylist ? null : findCopyOwner(remotePlaylist, providerId, currentPlaylists, SyncEngine.getAllProviders());
-          if (copyOwner) {
+          // A copy of a playlist whose Sync menu leaves this service out is
+          // neither linked (the person turned that mirror off) nor imported
+          // (it would be a second copy of a playlist they have). The import
+          // filter above checks only the would-be id, not the owner's (#1713;
+          // mobile skips it the same way).
+          const ownerOverride = copyOwner ? getChannelOverride(copyOwner.id) : null;
+          if (copyOwner && Array.isArray(ownerOverride) && !ownerOverride.includes(providerId)) {
+            console.log(`[Sync] ${providerId} "${remotePlaylist.name}" is a copy of "${copyOwner.title}", whose channels leave ${providerId} out; skipped`);
+          } else if (copyOwner) {
             const ownerIdx = currentPlaylists.findIndex(p => p.id === copyOwner.id);
             currentPlaylists[ownerIdx] = {
               ...copyOwner,
