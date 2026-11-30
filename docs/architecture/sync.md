@@ -415,9 +415,14 @@ The caller resolves a parsed marker to `markedFrom` through the plug-in registry
   - `displayName`, which names the source in the marker and matches a marker without a link;
   - `playlistUrl(externalId)` / `playlistIdFromUrl(url)` for a provider with public playlist links (Spotify, ListenBrainz; Apple Music has none);
   - `playlistRules.sourceRank`;
-  - `playlistRules.descriptionMaxLength` (Spotify's 300).
+  - `playlistRules.descriptionMaxLength` (Spotify's 300) and `playlistRules.descriptionFixedAtCreate` (Apple Music).
 
-Still to come: the repair of a playlist whose `syncedFrom` is its own copy (step 3). Mobile's half is Parachord/parachord-mobile#884.
+- **The copies desktop already has get the marker** (step 3). Desktop created every mirror it holds, so its links are the playlist's real history: desktop never swaps a source and a copy, since the service order could flip a record that's right. Instead, after its playlist loop, `sync:start` calls `copiesToMark(localPlaylists, remotePlaylists, providerId, providers, { channelOverrideFor })` and writes the marker into each copy whose description lacks it or names another source.
+  - A copy here is `syncedTo[providerId]` of a playlist whose source is on another sync provider. It has no pending action, its channel isn't turned off, it's in the provider's list, and it's yours.
+  - Only the description changes, sent with the copy's own name (ListenBrainz's edit needs the title). No tracks are pushed.
+  - At most 10 a sync (`MARK_COPIES_PER_SYNC`), so the first run doesn't burst writes; the rest follow on later syncs. A failed write is logged and the sync goes on.
+  - A provider that can't change a description after creation declares `playlistRules.descriptionFixedAtCreate` (Apple Music). Its copies can't be marked. The rule is asked as another client would ask it, and a copy it would take for the source is logged ("can't be marked, and another client would take it for the source"), never changed.
+  - Swapping a guessed source is mobile's repair (Parachord/parachord-mobile#884), where the source was picked by pull order.
 
 ### Sync IPC Surface
 

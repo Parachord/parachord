@@ -36,7 +36,7 @@ describe('the providers declare their playlist rules', () => {
   });
   test('Spotify and Apple Music: their source rank, and Spotify\'s description limit (#1707)', () => {
     expect(byId.spotify.playlistRules).toEqual({ sourceRank: 1, descriptionMaxLength: 300 });
-    expect(byId.applemusic.playlistRules).toEqual({ sourceRank: 2 });
+    expect(byId.applemusic.playlistRules).toEqual({ sourceRank: 2, descriptionFixedAtCreate: true });
   });
   test('sync:get-providers passes them on', () => {
     const src = read('main-process/ipc/sync-start.js');

@@ -676,3 +676,61 @@ describe('sync:start links a copy made elsewhere instead of importing it (#1707)
     expect(harness.calls.links).toEqual([]);
   });
 });
+
+describe('sync:start marks the copies it already has with their source (#1707 step 3)', () => {
+  const LB = { 'scrobbler-config-listenbrainz': { userToken: 'LB-TOK' } };
+  const event = { sender: { send() {} } };
+  const real = [require('../../sync-providers/spotify'), require('../../sync-providers/applemusic'), require('../../sync-providers/listenbrainz')];
+  const mbid = (n) => `1b2c3d4e-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const copy = (n) => ({
+    id: `spotify-s${n}`,
+    title: `List ${n}`,
+    description: '',
+    source: 'spotify-sync',
+    tracks: [],
+    syncedFrom: { resolver: 'spotify', externalId: `s${n}` },
+    syncedTo: { listenbrainz: { externalId: mbid(n) } },
+  });
+  const remote = (n, description = '') => ({ id: `listenbrainz-${mbid(n)}`, externalId: mbid(n), name: `List ${n}`, description, isOwnedByUser: true, snapshotId: 'x' });
+
+  function run(count, { failOn = null, described = () => '' } = {}) {
+    const writes = [];
+    const locals = Array.from({ length: count }, (_, i) => copy(i + 1));
+    const harness = makeHarness({
+      allProviders: real,
+      provider: {
+        fetchPlaylists: async () => ({ playlists: locals.map((_, i) => remote(i + 1, described(i + 1))) }),
+        fetchPlaylistTracks: async () => [],
+        updatePlaylistDetails: async (id, details) => {
+          if (id === failOn) throw new Error('nope');
+          writes.push([id, details]);
+        },
+      },
+      storeData: { ...LB, local_playlists: locals },
+    });
+    return harness.handlers.get('sync:start')(event, 'listenbrainz', { settings: { syncPlaylists: true } })
+      .then((result) => ({ result, writes }));
+  }
+
+  test('an unmarked copy gets the marker, with its own name, and no track push', async () => {
+    const { result, writes } = await run(1);
+    expect(result.success).toBe(true);
+    expect(writes).toEqual([[mbid(1), { name: 'List 1', description: 'Synced by Parachord from Spotify · https://open.spotify.com/playlist/s1' }]]);
+  });
+
+  test('at most 10 a sync', async () => {
+    const { writes } = await run(14);
+    expect(writes).toHaveLength(10);
+  });
+
+  test('a copy already marked is not written again', async () => {
+    const { writes } = await run(2, { described: (n) => `Synced by Parachord from Spotify · https://open.spotify.com/playlist/s${n}` });
+    expect(writes).toEqual([]);
+  });
+
+  test('a write that fails is logged and the sync goes on', async () => {
+    const { result, writes } = await run(2, { failOn: mbid(1) });
+    expect(result.success).toBe(true);
+    expect(writes.map(([id]) => id)).toEqual([mbid(2)]);
+  });
+});
