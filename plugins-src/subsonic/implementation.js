@@ -302,23 +302,28 @@ module.exports = {
           trackNumber: s.track || null,
         };
         // The recording's MusicBrainz id, when the server publishes one: the
-        // identity tier compares it verbatim (case-insensitively) and settles
-        // two recordings of one song that share artist and title, which no name
-        // rule can. OpenSubsonic spells the field `musicBrainzId` (deprecated in
-        // the spec but what Navidrome and others fill) or `mbzRecordingId`; a
-        // UUID only, because a release or artist id here would be compared as a
-        // recording id and never match, and a malformed one would mismatch
-        // silently.
-        var rawMbid = '';
+        // host's identity tier compares it (case-insensitively) and settles two
+        // recordings of one song that share artist and title, which no name rule
+        // can. OpenSubsonic spells the field `musicBrainzId` (deprecated in the
+        // spec but what Navidrome and others fill), `mbzRecordingId`, or, in a
+        // home-grown tagger, `recordingMbid`.
+        //
+        // Only a UUID is taken, and the first field that holds one wins: a
+        // server that puts an album or artist id here can't be told apart by
+        // shape (that is a UUID too), so a mislabelled id simply never matches
+        // the recording asked for — and, as with a Plex source's mbid, it rides
+        // onto the played track, where the MBID mapper and Achordion read it.
+        // A malformed value is skipped rather than compared as an id.
+        var UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
         var mbidKeys = ['mbzRecordingId', 'musicBrainzId', 'recordingMbid'];
-        for (var k = 0; k < mbidKeys.length && !rawMbid; k++) {
+        for (var k = 0; k < mbidKeys.length; k++) {
           var candidate = s[mbidKeys[k]];
-          if (typeof candidate === 'string') rawMbid = candidate;
-        }
-        var mbid = (rawMbid || '').trim().toLowerCase();
-        if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(mbid)) {
+          if (typeof candidate !== 'string') continue;
+          var mbid = candidate.trim().toLowerCase();
+          if (!UUID_SHAPE.test(mbid)) continue;
           track.mbid = mbid;
           track.recordingMbid = mbid;
+          break;
         }
         // ISRC per the cross-cutting resolver result shape: upper-case,
         // trimmed, format-validated. OpenSubsonic servers return a string or
@@ -355,6 +360,11 @@ module.exports = {
     // folded one. A CJK query that finds nothing is re-asked inside search().
     // No property-escape literal, which would stop the whole function parsing on
     // an engine without them; there is no RegExp here at all now.
+    //
+    // A title whose part before the credit is empty ("(feat. B)") is asked in
+    // full; one whose part before the credit is only punctuation ("… (feat. B)")
+    // is asked as "…", since the server would AND the credit's words, which the
+    // library's own tag doesn't carry.
     var ARTIST_JOIN = /,|&| (?:and|x) | [(\[]?(?:feat\.?|ft\.?|featuring) /i;
     var TITLE_CREDIT = / *[(\[] *(?:feat|ft|featuring)[. ][^)\]]*[)\]] *$/i;
     var artistTerms = (artist || '').toString().split(ARTIST_JOIN).join(' ').replace(/[()\[\]]/g, ' ');

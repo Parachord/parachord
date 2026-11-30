@@ -97,8 +97,10 @@ describe('subsonic resolve hands its results to the app', () => {
   });
 
   test('a recording MBID the server tags settles it without the album', async () => {
+    // The live copy carries no id: the requested recording's id must be what
+    // decides, not a second tag.
     serve([
-      { ...LIVE, musicBrainzId: 'e3b1c1e2-0000-4000-8000-00000000live'.slice(0, 36) },
+      { ...LIVE },
       { ...STUDIO, musicBrainzId: 'a1b2c3d4-1111-4222-8333-444455556666' },
     ]);
     const answer = await resolve('Katatonia', 'Leaders', null);
@@ -148,14 +150,21 @@ describe('subsonic search keeps the recording MBID the server tags', () => {
   });
 
   test.each([
-    ['a release id shape is still a UUID, so it is kept verbatim', 'a1b2c3d4-1111-4222-8333-444455556667'],
+    ['an id of another MusicBrainz entity, which no shape check can tell apart', 'a1b2c3d4-1111-4222-8333-444455556667'],
     ['garbage', 'not-a-uuid'],
     ['an empty string', ''],
     ['a non-string', 42],
-  ])('%s → %s', async (_label, value) => {
+  ])('%s → kept as it is only when it is a UUID', async (_label, value) => {
     const got = await mbidOf({ musicBrainzId: value });
-    if (_label.startsWith('a release id')) expect(got).toBe(value);
-    else expect(got).toBeNull();
+    const isUuid = typeof value === 'string' && /^[0-9a-f]{8}-/i.test(value);
+    expect(got).toBe(isUuid ? value : null);
+  });
+
+  test('the first field holding a valid UUID wins, so a malformed one hides nothing', async () => {
+    expect(await mbidOf({
+      mbzRecordingId: 'not-a-uuid',
+      musicBrainzId: 'a1b2c3d4-1111-4222-8333-444455556666',
+    })).toBe('a1b2c3d4-1111-4222-8333-444455556666');
   });
 });
 
@@ -194,13 +203,13 @@ describe('subsonic resolve asks a server that requires every query word', () => 
   ])('asked for %s, finds %s', async (asked, tagged) => {
     serveLibrary([{ artist: tagged, title: 'Song' }]);
     const hits = await resolve(asked, 'Song');
-    expect(hits.map((h) => h.artist)).toContain(tagged);
+    expect(hits.map((h) => h.artist)).toEqual([tagged]);
   });
 
   test('a credit in the requested title stays out of the query', async () => {
     serveLibrary([{ artist: 'Artist One', title: 'Song (ft. Artist Two)' }]);
     const hits = await resolve('Artist One', 'Song (feat. Artist Two)');
-    expect(hits.map((h) => h.title)).toContain('Song (ft. Artist Two)');
+    expect(hits.map((h) => h.title)).toEqual(['Song (ft. Artist Two)']);
   });
 
   test('names that contain a join word keep it', async () => {
@@ -211,10 +220,18 @@ describe('subsonic resolve asks a server that requires every query word', () => 
     expect(queries).toEqual(['Malcolm X Song', 'Little Feat Song', 'And One Song']);
   });
 
-  test('a title that is only a credit is still searched for', async () => {
+  test('a title that is only a credit is still searched for in full', async () => {
     const queries = serveLibrary([]);
     await resolve('Artist One', '(feat. Artist Two)');
     expect(queries).toEqual(['Artist One (feat. Artist Two)']);
+  });
+
+  test('a title left as punctuation once the credit comes off is asked that way', async () => {
+    // "… (feat. B)": the part before the credit has no words, and searching it
+    // with the credit would AND words the library's own tag doesn't carry.
+    const queries = serveLibrary([]);
+    await resolve('Artist One', '… (feat. Artist Two)');
+    expect(queries).toEqual(['Artist One …']);
   });
 
   test('sends the requested spelling, not a folded one', async () => {
@@ -229,14 +246,10 @@ describe('subsonic resolve stays engine-portable', () => {
     expect(axe.implementation.resolve).not.toMatch(/(?<!\\)\\p\{/);
   });
 
-  test('materializes on an engine without property escapes', async () => {
+  test('builds the query without a RegExp, so no engine difference can reach it', async () => {
+    // The guard above is the assertion; this pins why it holds today.
+    expect(axe.implementation.resolve).not.toMatch(/new RegExp|RegExp\(/);
     serve([]);
-    function NoPropertyEscapes(pattern, flags) {
-      if (/\\p\{/.test(String(pattern))) throw new SyntaxError('Invalid regular expression');
-      return new RegExp(pattern, flags);
-    }
-    const resolver = instantiate(axe);
-    const fn = new Function('RegExp', 'return ' + axe.implementation.resolve)(NoPropertyEscapes);
-    await expect(fn.apply(resolver, ['Björk', 'バカンス', null, CONFIG])).resolves.toEqual([]);
+    await expect(resolve('Björk', 'バカンス')).resolves.toEqual([]);
   });
 });

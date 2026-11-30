@@ -31,19 +31,10 @@
     "library": true,
     "playlists": true
   },
-  "loves": {
-    "contract": 1,
-    "verb": "Love",
-    "needs": "serviceId",
-    "canImport": true
-  },
-  "urlPatterns": [
-    "subsonic:playlist:*"
-  ],
+  "loves": { "contract": 1, "verb": "Love", "needs": "serviceId", "canImport": true },
+  "urlPatterns": ["subsonic:playlist:*"],
   "urlTypes": {
-    "playlist": [
-      "subsonic:playlist:*"
-    ]
+    "playlist": ["subsonic:playlist:*"]
   },
   "settings": {
     "requiresAuth": true,
