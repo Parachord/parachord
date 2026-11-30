@@ -74,6 +74,7 @@ function makeHarness({ provider, channelOverride, legacy = true, token = 'TOKEN'
     achordion,
     syncLinks,
     getLocalPlaylist: (id) => localPlaylists.find((p) => p.id === id) || null,
+    getLocalPlaylists: () => localPlaylists,
   });
   return { handlers, syncLinks, store, calls };
 }
@@ -172,6 +173,52 @@ describe('sync:create-playlist — the three-layer dedup', () => {
     const result = await handlers.get('sync:create-playlist')(null, 'spotify', 'MY LIST', null, TRACKS, 'local-1');
     expect(result).toMatchObject({ success: true, externalId: 'sp-2', linkedToExisting: true, linkSource: 'name-match (2 candidates)' });
     expect(calls.createPlaylist).toEqual([]);
+  });
+
+  // A remote that's already another local playlist's source or mirror is that
+  // playlist's, not a copy waiting to be claimed: linking to it by name pushed
+  // this playlist's tracks over it, leaving one remote under two playlists.
+  describe('name-match never takes a remote another playlist has', () => {
+    const remotes = [
+      { externalId: 'lb-1', name: 'Mia', isOwnedByUser: true, trackCount: 9 },
+    ];
+    const fetchPlaylists = async () => ({ playlists: remotes });
+    const imported = { id: 'listenbrainz-lb-1', title: 'Mia', source: 'listenbrainz-sync', syncedFrom: { resolver: 'listenbrainz', externalId: 'lb-1' }, syncedTo: {} };
+
+    test('a remote imported as its own playlist is not linked, and nothing is created', async () => {
+      const { handlers, calls, syncLinks } = makeHarness({ provider: { fetchPlaylists }, localPlaylists: [imported] });
+      const result = await handlers.get('sync:create-playlist')(null, 'listenbrainz', 'Mia', null, TRACKS, 'applemusic-am-1');
+      expect(result).toMatchObject({ success: false, skipped: 'name-claimed' });
+      expect(calls.updatePlaylistTracks).toEqual([]);
+      expect(calls.createPlaylist).toEqual([]);
+      expect(syncLinks.getSyncLinks()['applemusic-am-1']).toBeUndefined();
+    });
+
+    test('a remote another playlist mirrors to (its durable link) is not linked either', async () => {
+      const { handlers, calls, syncLinks } = makeHarness({ provider: { fetchPlaylists } });
+      syncLinks.setSyncLink('spotify-other', 'listenbrainz', 'lb-1');
+      const result = await handlers.get('sync:create-playlist')(null, 'listenbrainz', 'Mia', null, TRACKS, 'applemusic-am-1');
+      expect(result).toMatchObject({ success: false, skipped: 'name-claimed' });
+      expect(calls.updatePlaylistTracks).toEqual([]);
+      expect(calls.createPlaylist).toEqual([]);
+    });
+
+    test('an unclaimed same-name remote is still linked, ahead of a richer claimed one', async () => {
+      const { handlers, calls } = makeHarness({
+        provider: { fetchPlaylists: async () => ({ playlists: [...remotes, { externalId: 'lb-2', name: 'mia', isOwnedByUser: true, trackCount: 3 }] }) },
+        localPlaylists: [imported],
+      });
+      const result = await handlers.get('sync:create-playlist')(null, 'listenbrainz', 'Mia', null, TRACKS, 'applemusic-am-1');
+      expect(result).toMatchObject({ success: true, externalId: 'lb-2', linkedToExisting: true });
+      expect(calls.createPlaylist).toEqual([]);
+    });
+
+    test('the playlist\'s own source still counts as its own (pushing a local edit back to it)', async () => {
+      const own = { id: 'listenbrainz-lb-1', title: 'Mia', source: 'listenbrainz-sync', syncedFrom: { resolver: 'listenbrainz', externalId: 'lb-1' }, syncedTo: {} };
+      const { handlers } = makeHarness({ provider: { fetchPlaylists }, localPlaylists: [own] });
+      const result = await handlers.get('sync:create-playlist')(null, 'listenbrainz', 'Mia', null, TRACKS, 'listenbrainz-lb-1');
+      expect(result).toMatchObject({ success: true, externalId: 'lb-1', linkedToExisting: true });
+    });
   });
 
   test('Layer 3 / #950: an imported playlist never re-exports onto a same-named followed remote', async () => {

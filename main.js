@@ -5461,6 +5461,9 @@ const {
   findNonOwnedSourceConflict,
   isPlaylistWritable,
 } = require('./sync-engine/playlist-push-candidate');
+// A remote another local playlist already has (its source or mirror) is never
+// a name-match's to take (#1716): relinkOrphansFor's guard.
+const { remotesClaimedElsewhere } = require('./sync-engine/playlist-copies');
 
 // parachord#953 — LB MBID-hydration flood guard. Singleton per process: a
 // persistent negative cache (electron-store `lb_mbid_hydration_cache`) + a
@@ -6214,9 +6217,13 @@ function relinkOrphansFor(providerId, ownedRemote) {
 
   const linked = [];
   const ambiguous = [];
+  // A remote that's already another playlist's source or mirror is never an
+  // orphan's to take, the same guard as the create gateway's name-match
+  // (#1716). An orphan has no link to this provider, so none of these are its own.
+  const claimed = remotesClaimedElsewhere(providerId, null, localPlaylists, links);
 
   for (const [key, orphanList] of orphansByName) {
-    const remoteMatches = remoteByName.get(key) || [];
+    const remoteMatches = (remoteByName.get(key) || []).filter(r => !claimed.has(String(r.externalId)));
     if (remoteMatches.length === 0) continue; // no remote match — create path will handle
 
     if (orphanList.length > 1) {
@@ -6957,6 +6964,7 @@ registerSyncCreateIpc({
   ipcMain,
   SyncEngine,
   getLocalPlaylist: (id) => store.getPlaylist(id),
+  getLocalPlaylists: () => store.get('local_playlists') || [],
   legacyPlaylistSyncEnabled,
   getChannelOverride,
   resolveProviderToken: async (providerId) => {

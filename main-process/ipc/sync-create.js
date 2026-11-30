@@ -23,7 +23,7 @@
 
 const { channelGateBlocksCreate, findNonOwnedSourceConflict } = require('../../sync-engine/playlist-push-candidate');
 const { pushHold } = require('../../sync-engine/push-hold');
-const { copyDescription } = require('../../sync-engine/playlist-copies');
+const { copyDescription, remotesClaimedElsewhere } = require('../../sync-engine/playlist-copies');
 
 function registerSyncCreateIpc({
   ipcMain,
@@ -35,6 +35,7 @@ function registerSyncCreateIpc({
   achordion,
   syncLinks,
   getLocalPlaylist = () => null,
+  getLocalPlaylists = () => [],
 }) {
   const { getSyncLinks, setSyncLink, removeSyncLink } = syncLinks;
 
@@ -231,7 +232,20 @@ ipcMain.handle('sync:create-playlist', async (event, providerId, name, descripti
     }
     if (remote.length > 0) {
       const normalized = (name || '').trim().toLowerCase();
-      const matches = remote.filter(p => p.isOwnedByUser && (p.name || '').trim().toLowerCase() === normalized);
+      const sameName = remote.filter(p => p.isOwnedByUser && (p.name || '').trim().toLowerCase() === normalized);
+      // A same-name playlist that's another local playlist's source or mirror
+      // is that playlist's, never this one's copy: linking it pushed these
+      // tracks over it and left one remote under two playlists (#1716). When
+      // every match is taken, create nothing either: a new one would be a
+      // third playlist of that name. The pair is the cleanup's to settle.
+      const claimed = sameName.length > 0
+        ? remotesClaimedElsewhere(providerId, localPlaylistId, getLocalPlaylists(), getSyncLinks())
+        : new Set();
+      const matches = sameName.filter(p => !claimed.has(String(p.externalId)));
+      if (sameName.length > 0 && matches.length === 0) {
+        console.warn(`[Sync] Not linking or creating "${name}" on ${providerId}: its same-name ${providerId} playlist already belongs to another playlist here`);
+        return { success: false, error: 'name-claimed', skipped: 'name-claimed' };
+      }
       if (matches.length > 0) {
         matches.sort((a, b) => (b.trackCount || 0) - (a.trackCount || 0));
         return await linkToExisting(matches[0], matches.length > 1 ? `name-match (${matches.length} candidates)` : 'name-match');
