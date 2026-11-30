@@ -1246,7 +1246,10 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
             // Prefer search() to get all results and find best match, unless the
             // plugin picks in its own resolve (capabilities.resolvePicks): its
             // rule knows the service, as SoundCloud's knows a fan's podcast
-            // whose name contains the artist's is not the artist (#1306).
+            // whose name contains the artist's is not the artist (#1306). Its
+            // answer is only a candidate either way — pickResolveAnswer checks it
+            // like any other, so the capability picks among the plugin's own
+            // results, never what plays.
             if (resolver.search && typeof resolver.search === 'function' && !resolver.capabilities?.resolvePicks) {
               const query = `${trackOrSource.artist} ${trackOrSource.title}`;
               const results = await resolver.search(query, config);
