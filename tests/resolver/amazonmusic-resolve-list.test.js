@@ -18,8 +18,6 @@ const fs = require('fs');
 const path = require('path');
 const { pickResolveAnswer } = require('../../sync-providers/resolve-answer');
 
-const ROOT = path.join(__dirname, '..', '..');
-
 function loadAxe(id) {
   return JSON.parse(fs.readFileSync(path.join(__dirname, `../../plugins/${id}.axe`), 'utf8'));
 }

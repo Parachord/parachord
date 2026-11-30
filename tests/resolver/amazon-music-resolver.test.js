@@ -4,7 +4,7 @@
  * Covers the .axe resolver surface:
  *   - structural validity (manifest/capabilities/implementation compile)
  *   - search result mapping (bridge -> resolver track shape)
- *   - resolve() containment matching (best match, not just first result)
+ *   - resolve() handing the search's rows back, unfiltered (the app picks)
  *   - play() not-signed-in flow (sign-in prompt + retry)
  *   - searchAlbums()/lookupAlbum() (the albumSearch capability: bridge mapping,
  *     sign-in prompt, and miss vs notReady)
@@ -190,7 +190,7 @@ describe('amazonmusic resolve', () => {
 
   beforeEach(() => {
     serveTracks([
-      // Deliberately not the target first — resolve must pick by containment
+      // Deliberately not the target first — resolve hands the whole list back
       { asin: 'B1', title: 'The Game of Love', artist: 'Daft Punk', album: 'RAM', duration: 322 },
       { asin: 'B2', title: 'Around the World', artist: 'Daft Punk', album: 'Homework', duration: 430 },
       { asin: 'B3', title: 'Around the World (Live)', artist: 'Some Cover Band', album: 'Covers', duration: 400 }
@@ -228,7 +228,6 @@ describe('amazonmusic resolve', () => {
     const resolver = instantiate(axe);
     expect(await resolver.resolve('Nobody', 'Nothing', null, {})).toEqual([]);
   });
-
 });
 
 describe('amazonmusic play (host-owned through capabilities.widevine)', () => {
