@@ -37,3 +37,24 @@ A `window.open()` or a link that asks for a new window goes through `windowOpenD
 - anything else opens nowhere.
 
 This is the same rule as the `shell-open-external` IPC handler: only http(s) leaves the app. Tests: `tests/main-process/window-open-policy.test.js`.
+
+## Logs carry no credentials (#1737)
+
+The main process logs to stdout, which people see when Parachord runs from a terminal and paste into bug reports. **Every log line that prints a URL, or a body or error that can hold one, goes through `redactSecrets`** (`main-process/secret-redaction.js`).
+
+**What it does:**
+- **Query values:** it replaces the values of credential query parameters with `REDACTED`: `key`, `api_key`, `apikey`, `access_token`, `refresh_token`, `token`, `t`, `s`, `sk`, `code`, `state`, `client_secret`, `code_verifier` and `X-Plex-Token`. These count after `?` or `&` only, a fragment's `#?…&code=` included, so `artist=` and `format=` are kept.
+- **JSON:** it does the same for credential JSON fields: `access_token`, `refresh_token`, `id_token`, `token`, `key`, `api_key`, `session_key`, `client_secret`, `code`, `authToken` and `accessToken`.
+- **Free text:** it also replaces `Bearer` tokens and `sk-…` / `AIza…` key literals.
+- **Headers:** `isSecretHeader` names the header credentials: `Authorization`, `x-api-key`, `x-goog-api-key`, `api-key`, `Music-User-Token` and `X-Plex-Token`.
+
+**Where it runs:**
+- **proxy-fetch:** its request line, a failed answer's body, and its error line. It used to print every request's full URL, Last.fm's `api_key` and `auth.getSession`'s token included.
+- **`shell-open-external`'s "Requested URL":** the sign-in links it opens, such as Last.fm's and Libre.fm's `api_key` and `token`, and Plex's PIN `code`.
+- **SoundCloud's auth URL.**
+- **The protocol handlers:** every incoming `parachord://` link, an OAuth redirect's `code` and `state` included.
+- **The extension's URL messages.**
+- **The marketplace download URL.**
+- **The renderer's diagnostic log:** Settings › About's **Copy Diagnostic Log** (`window.copyDiagnosticLog`, #769) is redacted as it's copied, and `getDiagnosticLog` redacts the lines it returns for the in-app view. Nothing is done per log call, so logging costs nothing extra.
+
+It is a port of mobile's `SecretRedaction` (parachord-mobile#910), with the same lists and its test vectors (`tests/main-process/secret-redaction.test.js`), so change both together. What a caller gets back is never redacted; only the log line is. A new log line that prints a URL uses it too.

@@ -17,6 +17,9 @@
 //   { success, status, text | data (base64, responseType 'arraybuffer'), finalUrl, error }.
 
 const { followCheckedRedirects, readBytesCapped, formatBytes, fetchErrorText } = require('../public-fetch');
+// Its log lines carry no credentials (#1737): callers put Last.fm's api_key and
+// auth tokens in the URL, and a failed answer's body can hold a session key.
+const { redactSecrets } = require('../secret-redaction');
 
 const PROXY_FETCH_MAX_BYTES = 50 * 1024 * 1024;
 const MAX_REDIRECTS = 10;
@@ -62,7 +65,7 @@ function registerProxyFetchIpc({
 }) {
   ipcMain.handle('proxy-fetch', async (_event, url, options = {}) => {
     const method = options.method || 'GET';
-    log('=== Proxy Fetch ===', method, url);
+    log('=== Proxy Fetch ===', method, redactSecrets(url));
 
     const problem = proxyFetchHostProblem(url);
     if (problem) return { success: false, error: problem };
@@ -93,7 +96,7 @@ function registerProxyFetchIpc({
       if (!response.ok) {
         const bytes = await readBytesCapped(response, PROXY_FETCH_MAX_BYTES, tooLarge);
         const errorText = new TextDecoder('utf-8').decode(bytes);
-        log('Proxy fetch failed with status:', response.status, errorText.substring(0, 500));
+        log('Proxy fetch failed with status:', response.status, redactSecrets(errorText.substring(0, 500)));
         return { success: false, status: response.status, error: `HTTP ${response.status}`, text: errorText, finalUrl };
       }
 
@@ -112,7 +115,7 @@ function registerProxyFetchIpc({
       // With Node's reason ("fetch failed (ECONNRESET: …)"), so a failed
       // scrobble's queued error says why (fetchErrorText).
       const text = fetchErrorText(error);
-      log('Proxy fetch error:', text);
+      log('Proxy fetch error:', redactSecrets(text));
       return { success: false, error: text };
     }
   });
