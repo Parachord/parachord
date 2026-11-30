@@ -103,8 +103,11 @@ describe('the manifest', () => {
     // The mobile apps and older desktops draw every configurable field as a
     // text box, so the switch must not be one.
     expect(m.settings.configurable.reportPlays).toBeUndefined();
-    // Nothing it relies on is missing from an older app: it just does nothing there.
-    expect(m.manifest.minAppVersion.desktop).toBeUndefined();
+    // Reporting itself needs no newer app: it just does nothing on an older one.
+    // The floor is 0.6.0's list contract (parachord#1258): resolve hands the app
+    // its results now, and an app that can't rank a list loses every match, so
+    // the floors name the releases that can.
+    expect(m.manifest.minAppVersion).toEqual({ desktop: '0.9.15', android: '0.9.14', ios: '0.3.1' });
   });
 });
 

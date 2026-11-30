@@ -1,4 +1,4 @@
-// Source of truth for plugins/subsonic.axe v0.3.2
+// Source of truth for plugins/subsonic.axe v0.6.0
 // Imported from the .axe by `node scripts/build-axes.js --import`.
 // Edit here, bump manifest.version in manifest.json, then run `node scripts/build-axes.js`.
 // The functions materialize fully isolated (resolver-loader.js uses
@@ -301,6 +301,25 @@ module.exports = {
           year: s.year || null,
           trackNumber: s.track || null,
         };
+        // The recording's MusicBrainz id, when the server publishes one: the
+        // identity tier compares it verbatim (case-insensitively) and settles
+        // two recordings of one song that share artist and title, which no name
+        // rule can. OpenSubsonic spells the field `musicBrainzId` (deprecated in
+        // the spec but what Navidrome and others fill) or `mbzRecordingId`; a
+        // UUID only, because a release or artist id here would be compared as a
+        // recording id and never match, and a malformed one would mismatch
+        // silently.
+        var rawMbid = '';
+        var mbidKeys = ['mbzRecordingId', 'musicBrainzId', 'recordingMbid'];
+        for (var k = 0; k < mbidKeys.length && !rawMbid; k++) {
+          var candidate = s[mbidKeys[k]];
+          if (typeof candidate === 'string') rawMbid = candidate;
+        }
+        var mbid = (rawMbid || '').trim().toLowerCase();
+        if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(mbid)) {
+          track.mbid = mbid;
+          track.recordingMbid = mbid;
+        }
         // ISRC per the cross-cutting resolver result shape: upper-case,
         // trimmed, format-validated. OpenSubsonic servers return a string or
         // an array (Navidrome: array, usually empty).
@@ -319,83 +338,33 @@ module.exports = {
     }
   },
   resolve: async function (artist, track, album, config) {
-    // Returns the first result the platform's gate would accept. No fallback to a
-    // fuzzy top hit: the 0.6 confidence floor drops a single-axis match anyway, so
-    // returning one only pollutes the source cache.
-    // The platform's gate (validateResolvedTrack in
-    // sync-providers/confidence-scoring.js), copied because an .axe function can't
-    // import it. A result dropped here never reaches that gate, so this has to
-    // accept what it accepts: tests/resolver/plugin-credit-match.test.js holds the
-    // two together over the shared credit vectors. No property-escape literal, which
-    // would stop the whole function parsing on an engine without them: the guarded
-    // constructor falls back to ASCII, so a non-Latin name misses instead.
-    var MARKS = /[̀-ͯ]/g;
-    var NON_ALNUM = /[^a-z0-9]/g;
-    try {
-      MARKS = new RegExp('\\p{M}', 'gu');
-      NON_ALNUM = new RegExp('[^\\p{L}\\p{N}]', 'gu');
-    } catch (e) {}
-    var fold = function (s) {
-      s = (s || '').toString().toLowerCase();
-      if (typeof s.normalize === 'function') s = s.normalize('NFKD');
-      return s.replace(MARKS, '');
-    };
-    var norm = function (s) {
-      return fold(s).replace(NON_ALNUM, '');
-    };
-    var contains = function (a, b) {
-      return !!a && !!b && (a.indexOf(b) !== -1 || b.indexOf(a) !== -1);
-    };
-    // The words need a space on both sides, so "Little Feat" and "Malcolm X" stay
-    // whole. The brackets on a title credit are required: "ft" can be title text.
+    // The server's results, unfiltered: which one is the track is the app's
+    // choice now (parachord#1258 step 2), made by the shared matcher in
+    // sync-providers/resolve-answer.js and track-match.js. The host is the one
+    // that can prefer the album asked for, and it has to: a studio cut and a
+    // live album's copy of one song share an artist and a title exactly, so this
+    // function had no way to tell them apart and the server's order decided
+    // (Katatonia's "Leaders" played from Live Consternation while The Great
+    // Cold Distance sat on the same library).
+    //
+    // What stays here is how to ask THIS server, which is service-specific.
+    // Navidrome requires every word of a query (its FTS and legacy backends both
+    // AND them, after dropping punctuation), so a word only this request's
+    // credit has would find nothing: "A and B" misses a library tagged "A & B".
+    // Search by the names alone, in the spelling we were given rather than a
+    // folded one. A CJK query that finds nothing is re-asked inside search().
+    // No property-escape literal, which would stop the whole function parsing on
+    // an engine without them; there is no RegExp here at all now.
     var ARTIST_JOIN = /,|&| (?:and|x) | [(\[]?(?:feat\.?|ft\.?|featuring) /i;
     var TITLE_CREDIT = / *[(\[] *(?:feat|ft|featuring)[. ][^)\]]*[)\]] *$/i;
-    var creditedNames = function (credit) {
-      var parts = fold(credit).split(ARTIST_JOIN);
-      var names = [];
-      for (var p = 0; p < parts.length; p++) {
-        var name = norm(parts[p]);
-        if (name && names.indexOf(name) === -1) names.push(name);
-      }
-      return names;
-    };
-    var isSubset = function (a, b) {
-      if (a.length === 0) return false;
-      for (var n = 0; n < a.length; n++) {
-        if (b.indexOf(a[n]) === -1) return false;
-      }
-      return true;
-    };
-    var artistsMatch = function (a, b) {
-      if (contains(norm(a), norm(b))) return true;
-      var namesA = creditedNames(a);
-      var namesB = creditedNames(b);
-      return isSubset(namesA, namesB) || isSubset(namesB, namesA);
-    };
-    var titlesMatch = function (a, b) {
-      if (contains(norm(a), norm(b))) return true;
-      var bare = norm(fold(a).replace(TITLE_CREDIT, ''));
-      return !!bare && bare === norm(fold(b).replace(TITLE_CREDIT, ''));
-    };
-    var matches = function (r) {
-      return !!r && !!r.artist && !!r.title && artistsMatch(r.artist, artist) && titlesMatch(r.title, track);
-    };
-    // Navidrome requires every word of the query (its FTS and legacy backends both
-    // AND them, after dropping punctuation), so a word only this request's credit
-    // has would find nothing: "A and B" misses a library tagged "A & B". Search by
-    // the names alone, in the spelling we were given rather than the folded one.
-    var artistTerms = (artist || '').toString().split(ARTIST_JOIN).join(' ').replace(/[()[\]]/g, ' ');
+    var artistTerms = (artist || '').toString().split(ARTIST_JOIN).join(' ').replace(/[()\[\]]/g, ' ');
     var bareTrack = (track || '').toString().replace(TITLE_CREDIT, '');
-    var query = (artistTerms + ' ' + (norm(bareTrack) ? bareTrack : track || ''))
+    var query = (artistTerms + ' ' + (bareTrack.trim() ? bareTrack : track || ''))
       .replace(/\s+/g, ' ')
       .trim();
-    if (!query) return null;
+    if (!query) return [];
     var results = await this.search(query, config);
-    if (!results || results.length === 0) return null;
-    for (var i = 0; i < results.length; i++) {
-      if (matches(results[i])) return results[i];
-    }
-    return null;
+    return results || [];
   },
   // Album search for the catalog fallback (docs/architecture/plugins.md,
   // "searchAlbums"). search3 with albums only. Each result's url is

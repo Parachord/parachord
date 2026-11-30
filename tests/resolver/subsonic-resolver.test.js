@@ -94,7 +94,7 @@ beforeEach(() => {
 describe('subsonic .axe structure', () => {
   test('manifest identifies the resolver', () => {
     expect(axe.manifest.id).toBe('subsonic');
-    expect(axe.manifest.version).toBe('0.5.0');
+    expect(axe.manifest.version).toBe('0.6.0');
   });
 
   test('declares streaming capabilities with userpass auth', () => {
@@ -108,7 +108,7 @@ describe('subsonic .axe structure', () => {
     // older mobile apps than the floors stay hidden from it.
     expect(axe.capabilities.mobile).toBe(true);
     expect(axe.capabilities.html5Stream).toBe(true);
-    expect(axe.manifest.minAppVersion).toEqual({ android: '0.9.11', ios: '0.3.0' });
+    expect(axe.manifest.minAppVersion).toEqual({ desktop: '0.9.15', android: '0.9.14', ios: '0.3.1' });
     expect(axe.settings.authType).toBe('userpass');
     expect(axe.settings.configurable.username.type).toBe('text');
     expect(axe.settings.configurable.password.type).toBe('password');
@@ -328,8 +328,8 @@ describe('subsonic search re-asks a CJK query as its letter runs after a miss', 
     const resolver = instantiate(axe);
     const row = { id: 'jp-2', title: '恐喝～kyokatsu～', artist: 'マキシマムザホルモン', album: '恐喝～kyokatsu～', duration: 200 };
     global.fetch = navidromeCjk([row]);
-    const hit = await resolver.resolve('マキシマムザホルモン', '恐喝〜kyokatsu〜', '恐喝〜kyokatsu〜', CONFIG);
-    expect(hit && hit.title).toBe('恐喝～kyokatsu～');
+    const hits = await resolver.resolve('マキシマムザホルモン', '恐喝〜kyokatsu〜', '恐喝〜kyokatsu〜', CONFIG);
+    expect(hits.map((t) => t.title)).toEqual(['恐喝～kyokatsu～']);
     expect(askedQueries()).toEqual(['マキシマムザホルモン 恐喝〜kyokatsu〜', 'マキシマムザホルモン 恐喝 kyokatsu']);
   });
 
@@ -337,16 +337,16 @@ describe('subsonic search re-asks a CJK query as its letter runs after a miss', 
     const resolver = instantiate(axe);
     const row = { id: 'jp-1', title: 'ぶっ生き返す!!', artist: 'マキシマムザホルモン', album: 'ぶっ生き返す!!', duration: 200 };
     global.fetch = navidromeCjk([row]);
-    const hit = await resolver.resolve('マキシマムザホルモン', 'ぶっ生き返す！！', 'ぶっ生き返す！！', CONFIG);
-    expect(hit && hit.title).toBe('ぶっ生き返す!!');
+    const hits = await resolver.resolve('マキシマムザホルモン', 'ぶっ生き返す！！', 'ぶっ生き返す！！', CONFIG);
+    expect(hits.map((t) => t.title)).toEqual(['ぶっ生き返す!!']);
   });
 
   test('a library tagged exactly like the request is found on the first ask (no re-ask)', async () => {
     const resolver = instantiate(axe);
     const row = { id: 'jp-1', title: 'ぶっ生き返す!!', artist: 'マキシマムザホルモン', album: 'ぶっ生き返す!!', duration: 200 };
     global.fetch = navidromeCjk([row]);
-    const hit = await resolver.resolve('マキシマムザホルモン', 'ぶっ生き返す!!', 'ぶっ生き返す!!', CONFIG);
-    expect(hit && hit.title).toBe('ぶっ生き返す!!');
+    const hits = await resolver.resolve('マキシマムザホルモン', 'ぶっ生き返す!!', 'ぶっ生き返す!!', CONFIG);
+    expect(hits.map((t) => t.title)).toEqual(['ぶっ生き返す!!']);
     expect(askedQueries()).toEqual(['マキシマムザホルモン ぶっ生き返す!!']);
   });
 
@@ -394,33 +394,34 @@ describe('subsonic search re-asks a CJK query as its letter runs after a miss', 
     const resolver = instantiate(axe);
     const row = { id: 'jp-1', title: "Let's 五線譜！！", artist: 'バンド', album: "Let's 五線譜！！", duration: 200 };
     global.fetch = navidromeCjk([row]);
-    const hit = await resolver.resolve('バンド', "Let's 五線譜!!", null, CONFIG);
-    expect(hit && hit.title).toBe("Let's 五線譜！！");
+    const hits = await resolver.resolve('バンド', "Let's 五線譜!!", null, CONFIG);
+    expect(hits.map((t) => t.title)).toEqual(["Let's 五線譜！！"]);
     expect(askedQueries()).toEqual(["バンド Let's 五線譜!!", 'バンド Let s 五線譜']);
   });
 });
 
+// 0.6.0 hands the whole list to the app, which picks (parachord#1258 step 2).
+// The picking tests live in subsonic-resolve-list.test.js.
 describe('subsonic resolve', () => {
-  test('returns the containment match on both axes', async () => {
+  test('returns every result, unfiltered, in the server’s order', async () => {
     const resolver = instantiate(axe);
     const other = { ...SONG, id: 'other', title: 'Packt Like Sardines in a Crushd Tin Box' };
     mockFetch(() => okResponse([other, SONG]));
-    const hit = await resolver.resolve('Radiohead', 'Pyramid Song', 'Amnesiac', CONFIG);
-    expect(hit.subsonicId).toBe(SONG.id);
+    const answer = await resolver.resolve('Radiohead', 'Pyramid Song', 'Amnesiac', CONFIG);
+    expect(answer.map((t) => t.subsonicId)).toEqual(['other', SONG.id]);
   });
 
-  test('single-axis match returns null (the 0.6 floor would drop it anyway)', async () => {
+  test('a single-axis match is the app’s to floor, not the plug-in’s to drop', async () => {
     const resolver = instantiate(axe);
     mockFetch(() => okResponse([SONG]));
-    const miss = await resolver.resolve('Nirvana', 'Pyramid Song', null, CONFIG);
-    expect(miss).toBeNull();
+    const answer = await resolver.resolve('Nirvana', 'Pyramid Song', null, CONFIG);
+    expect(answer).toHaveLength(1);
   });
 
-  test('no results returns null', async () => {
+  test('no results is an empty list', async () => {
     const resolver = instantiate(axe);
     mockFetch(() => okResponse([]));
-    const miss = await resolver.resolve('Radiohead', 'Nothing', null, CONFIG);
-    expect(miss).toBeNull();
+    expect(await resolver.resolve('Radiohead', 'Nothing', null, CONFIG)).toEqual([]);
   });
 });
 
