@@ -247,6 +247,12 @@ describe('pickTrackMatch: the album breaks a tie', () => {
     expect(pickTrackMatch([live, deluxe], 'Ed Sheeran', 'Eraser', { album: '÷' })).toBe(deluxe);
   });
 
+  test('a recording MBID decides whatever case either side tagged it in', () => {
+    const tagged = { artist: 'Katatonia', title: 'Leaders', album: 'The Great Cold Distance', mbid: 'ABC-123' };
+    const other = { artist: 'Katatonia', title: 'Leaders', album: 'Live Consternation', mbid: 'def-456' };
+    expect(pickTrackMatch([other, tagged], 'Katatonia', 'Leaders', { mbid: 'abc-123' })).toBe(tagged);
+  });
+
   test('the same preference inside the containment tiers', () => {
     const liveCut = { artist: 'Katatonia', title: 'Leaders (Live)', album: 'Live Consternation' };
     const studioCut = { artist: 'Katatonia', title: 'Leaders (Album Version)', album: 'The Great Cold Distance' };

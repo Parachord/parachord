@@ -52,9 +52,15 @@ function albumRank(result, targetAlbum) {
 function pickTrackMatch(results, targetArtist, targetTitle, { mbid, isrc, album } = {}) {
   if (!results || results.length === 0) return null;
   // Tier 1: exact MusicBrainz recording MBID — a definitive identity match
-  // that's immune to artist/title formatting differences.
+  // that's immune to artist/title formatting differences. Case-insensitive on
+  // both sides, as calculateConfidence compares the same ids: a service that
+  // upper-cases its tag (or a caller that does) is still the same recording.
   if (mbid) {
-    const m = results.find(r => (r.mbid || r.recordingMbid) && (r.mbid === mbid || r.recordingMbid === mbid));
+    const wantedMbid = String(mbid).trim().toLowerCase();
+    const m = results.find(r => {
+      const found = String(r.mbid || r.recordingMbid || '').trim().toLowerCase();
+      return !!found && found === wantedMbid;
+    });
     if (m) return m;
   }
   // Tier 2: exact ISRC — also a definitive recording-identity match.
