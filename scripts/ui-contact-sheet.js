@@ -68,6 +68,62 @@ const RECIPES = {
   },
 };
 
+// Playlists here twice (#1716): the Playlists page's Review list, then each
+// copy's page notice and its Keep as one dialog. Seed a profile with pairs of
+// every shape (a re-imported mirror, a replaced mirror, unlinked, waiting on
+// unsent edits, songs only in the copy).
+RECIPES['playlist-twins'] = {
+  open: `(async () => {
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+    const skip = [...document.querySelectorAll('button')].find(b => /skip (tutorial|tour)/i.test(b.textContent));
+    if (skip) { skip.click(); await sleep(800); }
+    [...document.querySelectorAll('nav button, nav a')].find(b => b.textContent.trim() === 'Playlists').click();
+    await sleep(2000);
+  })()`,
+  variants: `(async () => {
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+    [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Review').click();
+    await sleep(800);
+    const d = [...document.querySelectorAll('[role=dialog]')].pop();
+    const names = [...d.querySelectorAll('button')].map(b => b.querySelector('div > div')?.textContent.trim()).filter(Boolean);
+    d.querySelector('[aria-label=Close]')?.click();
+    await sleep(500);
+    return ['review', ...names.flatMap(n => [n + ' · notice', n + ' · keep as one'])];
+  })()`,
+  show: (name) => `(async () => {
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+    const nav = [...document.querySelectorAll('nav button, nav a')].find(b => b.textContent.trim() === 'Playlists');
+    nav.click(); await sleep(1200);
+    [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Review').click();
+    await sleep(800);
+    if (${JSON.stringify(name)} === 'review') return true;
+    const [title, part] = ${JSON.stringify(name)}.split(' · ');
+    const d = [...document.querySelectorAll('[role=dialog]')].pop();
+    [...d.querySelectorAll('button')].find(b => b.querySelector('div > div')?.textContent.trim() === title).click();
+    await sleep(2500);
+    if (part === 'keep as one') {
+      const keep = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Keep as one…');
+      if (!keep || keep.disabled) return false;
+      keep.click(); await sleep(800);
+    }
+    return true;
+  })()`,
+  target: `(() => {
+    const d = [...document.querySelectorAll('[role=dialog]')].pop();
+    if (d) return d;
+    const t = [...document.querySelectorAll('div,p,span')].find(x => x.children.length === 0 && /^Same playlist as/.test(x.textContent.trim()));
+    let el = t;
+    while (el && !el.querySelector('button')) el = el.parentElement;
+    return el;
+  })()`,
+  close: `(async () => {
+    const d = [...document.querySelectorAll('[role=dialog]')].pop();
+    d?.querySelector('[aria-label=Close]')?.click();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await new Promise(r => setTimeout(r, 600));
+  })()`,
+};
+
 function args() {
   const a = process.argv.slice(2);
   const opt = { recipe: a[0], port: 9333, out: null, themes: ['light', 'dark'] };

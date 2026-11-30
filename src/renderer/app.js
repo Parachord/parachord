@@ -1296,6 +1296,11 @@ const { pushLocalPlaylistsDefault, selectionExcludes, uncheckedIds } = require('
 const { createBlockedByRules, pushFailureBreaker, canClearLocallyModified } = require('../../sync-engine/playlist-push-candidate');
 // What a copy of a link-imported playlist names as its source (#1710).
 const { copySourceFor } = require('./lib/copy-source');
+// A playlist here twice, once from each service (#1716).
+const { findPlaylistTwins } = require('../../sync-engine/playlist-twins');
+const { twinView, twinsSummary } = require('./lib/playlist-twins-view');
+const { tracksOnlyIn } = require('./lib/playlist-duplicates');
+const { PlaylistTwinDialog, PlaylistTwinsReview } = require('./components/playlist-twins');
 const { registerBuiltInLoveProviders, loveSyncRows } = require('./lib/love-providers');
 const { saveServicePlaylist: saveServicePlaylistLink } = require('./lib/save-service-playlist');
 const { loveTombstoneEntries } = LoveImport;
@@ -34789,11 +34794,130 @@ useEffect(() => {
     showToast(updatedPlaylist.localOnly ? 'Playlist set to local only' : 'Playlist will sync to services');
   };
 
+  // A playlist here twice, once from each service (#1716): the pairs come
+  // from the source rule (sync-engine/playlist-twins.js). The copy's page
+  // shows a notice, the Playlists page a count with Review, and Keep as one
+  // keeps the source: the copy is removed here (nothing on any service), its
+  // remote becomes the source's mirror unless it already is, and the songs
+  // only in the copy are added first if the person chooses. It waits while
+  // either has unsent edits. Keep both is remembered per pair.
+  const [twinSyncProviders, setTwinSyncProviders] = useState([]);
+  const [twinsKeptBoth, setTwinsKeptBoth] = useState([]);
+  const [twinDialogKey, setTwinDialogKey] = useState(null);
+  const [twinBusy, setTwinBusy] = useState(false);
+  const [twinsReviewOpen, setTwinsReviewOpen] = useState(false);
+  useEffect(() => {
+    let live = true;
+    syncProviderList().then((list) => { if (live) setTwinSyncProviders(list || []); });
+    Promise.resolve(window.electron?.store?.get('playlist_twins_kept_both'))
+      .then((kept) => { if (live && Array.isArray(kept)) setTwinsKeptBoth(kept); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, []);
+  const playlistsById = useMemo(() => new Map((playlists || []).map(p => [p.id, p])), [playlists]);
+  const playlistTwins = useMemo(
+    () => findPlaylistTwins(playlists, twinSyncProviders, { keptBoth: twinsKeptBoth }),
+    [playlists, twinSyncProviders, twinsKeptBoth]
+  );
+  // A sync service's own name (sync:get-providers), else its plug-in's: the
+  // sync providers aren't plug-ins, so pluginName alone read "Listenbrainz"
+  // until one was installed.
+  const twinServiceName = (id) => twinSyncProviders.find(p => p.id === id)?.displayName || pluginName(id);
+  const twinViewOf = (twin) => {
+    if (!twin) return null;
+    const keep = playlistsById.get(twin.keepId);
+    const drop = playlistsById.get(twin.dropId);
+    return twinView(twin, playlistsById, twinServiceName, keep && drop ? tracksOnlyIn(drop.tracks, keep.tracks) : []);
+  };
+  const selectedTwin = useMemo(
+    () => (selectedPlaylist ? playlistTwins.find(t => t.dropId === selectedPlaylist.id) || null : null),
+    [playlistTwins, selectedPlaylist?.id]
+  );
+  const selectedTwinView = useMemo(() => twinViewOf(selectedTwin), [selectedTwin, playlistsById, twinSyncProviders]);
+  const twinDialogTwin = twinDialogKey ? playlistTwins.find(t => t.key === twinDialogKey) || null : null;
+  const twinDialogView = useMemo(() => twinViewOf(twinDialogTwin), [twinDialogTwin, playlistsById, twinSyncProviders]);
+  const twinsReviewRows = useMemo(() => playlistTwins
+    .map((t) => { const v = twinView(t, playlistsById, twinServiceName); return v ? { key: t.key, dropId: t.dropId, ...v.row } : null; })
+    .filter(Boolean), [playlistTwins, playlistsById, twinSyncProviders]);
+  const twinsNotice = useMemo(() => twinsSummary(twinsReviewRows.length), [twinsReviewRows.length]);
+
+  const keepTwinBoth = async (twin) => {
+    if (!twin) return;
+    const next = [...new Set([...twinsKeptBoth, twin.key])];
+    setTwinsKeptBoth(next);
+    try {
+      await window.electron.store.set('playlist_twins_kept_both', next);
+    } catch (err) {
+      console.error('[Twins] Could not save Keep both:', err);
+    }
+  };
+  const keepSelectedTwinBoth = () => keepTwinBoth(selectedTwin);
+  const openSelectedTwinDialog = () => { if (selectedTwin) setTwinDialogKey(selectedTwin.key); };
+  const closeTwinDialog = () => { if (!twinBusy) setTwinDialogKey(null); };
+  const openTwinsReview = () => setTwinsReviewOpen(true);
+  const closeTwinsReview = () => setTwinsReviewOpen(false);
+  const openTwinFromReview = (dropId) => { setTwinsReviewOpen(false); loadPlaylist(dropId); };
+
+  const keepTwinAsOne = async (addExtras) => {
+    const twin = twinDialogTwin;
+    const keep = twin && playlistsById.get(twin.keepId);
+    const drop = twin && playlistsById.get(twin.dropId);
+    if (!twin || !keep || !drop || keep.locallyModified || drop.locallyModified) {
+      setTwinDialogKey(null);
+      return;
+    }
+    setTwinBusy(true);
+    try {
+      const now = Date.now();
+      let updated = keep;
+      const extras = addExtras ? tracksOnlyIn(drop.tracks, keep.tracks) : [];
+      if (extras.length) {
+        updated = { ...updated, tracks: [...(keep.tracks || []), ...extras], lastModified: now, locallyModified: true };
+      }
+      if (twin.shape !== 'shared-remote') {
+        // The copy's remote becomes the source's mirror, with the source's
+        // tracks (sent on the next sync), replacing a deleted one if any.
+        updated = {
+          ...updated,
+          syncedTo: {
+            ...(keep.syncedTo || {}),
+            [twin.providerId]: { externalId: twin.externalId, snapshotId: drop.syncedFrom?.snapshotId || null, syncedAt: now, unresolvedTracks: [], pendingAction: null },
+          },
+          lastModified: now,
+          locallyModified: true,
+        };
+        await window.electron.syncLinks.set(keep.id, twin.providerId, twin.externalId);
+      }
+      // The copy's own links go with it, so no name match reads its remotes as taken (#1717).
+      const links = (await window.electron.syncLinks.getAll().catch(() => ({}))) || {};
+      for (const providerId of new Set([...Object.keys(links[drop.id] || {}), ...Object.keys(drop.syncedTo || {})])) {
+        await window.electron.syncLinks.remove(drop.id, providerId).catch(() => {});
+      }
+      if (updated !== keep) {
+        setPlaylists(prev => prev.map(p => (p.id === updated.id ? updated : p)));
+        await savePlaylistToStore(updated);
+      }
+      const wasOpen = selectedPlaylist?.id === drop.id;
+      await deletePlaylistLocally(drop);
+      setTwinDialogKey(null);
+      if (wasOpen) loadPlaylist(updated.id);
+      showToast(`Kept “${keep.title}” as one`, 'success');
+    } catch (err) {
+      console.error('[Twins] Keep as one failed:', err);
+      showToast(errorText(err, 'Couldn’t keep these as one. Try again after the next sync.'), 'error');
+    } finally {
+      setTwinBusy(false);
+    }
+  };
+  const twinDialogHandlers = useStableHandlers({ keepTwinAsOne, closeTwinDialog });
+  const twinsReviewHandlers = useStableHandlers({ openTwinFromReview, closeTwinsReview });
+
   const playlistViewPageHandlers = useStableHandlers({
     addToQueue, copyParachordLink, deletePlaylistLocally, fetchArtistData,
     getPlaylistMirrorTargets, handleExportPlaylist, handlePlay, handlePlaylistDragEnd,
     linkUpdateMode, markPlaylistAsLocallyModified, moveInEditedPlaylist, navigateTo,
     refreshHostedPlaylist, savePlaylistToStore, saveServicePlaylist, setPlaylistUpdateMode, setQueueWithContext,
+    keepSelectedTwinBoth, openSelectedTwinDialog,
     showConfirmDialog, openPluginSettings, setPlaylistLocalOnly, startPlaylistSync, stopPlaylistSync,
   });
 
@@ -35317,6 +35441,7 @@ useEffect(() => {
   // match PLAYLISTS_PAGE_HANDLERS in playlists-page.js).
   const playlistsPageHandlers = useStableHandlers({
     copyParachordLink, handlePlaylistDrop, linkUpdateMode, loadPlaylist, playlistCardActions, playlistCardDrag, playlistTracksWithIds, refreshHostedPlaylist,
+    openTwinsReview,
   });
 
   // Stable function props for the memo'd PluginSettingsDialog (keys must
@@ -35769,7 +35894,7 @@ useEffect(() => {
 
       // Main content area - Playlist Page (new design matching album page layout)
       : activeView === 'playlist-view' && selectedPlaylist ? React.createElement(PlaylistViewPage, {
-          activeResolvers: playbackResolvers, allPlaylistCovers, allResolvers, currentTrack, draggedPlaylistTrack, editedPlaylistData, emptyPlaylistId, handlePlaylistTracksScrollRef, isPlaying, nwayEngineMode, playbackContext, playlistSyncInfo, playlistCoverArt, playlistDropTarget, playlistEditMode, playlistObserverRef, playlistScrollContainerReady, playlistScrollContainerRef, playlistTrackRowRefs, playlistTracks, playlistTracksScrollRef, publishCollectionSmartLink, refreshingPlaylist, resolverOrder, selectedPlaylist, setAddToPlaylistPanel, setDraggedPlaylistTrack, setDraggingTrackForPlaylist, setEditedPlaylistData, setPlaylistCoverArt, setPlaylistDropTarget, setPlaylistEditMode, setPlaylistScrollContainerReady, setPlaylistTracks, setPlaylists, setRefreshingPlaylist, setSelectedPlaylist, setSelectedPlaylistsForAdd, setSyncDeleteDialog, setTrackLoading, showToast, trackSources, lookingSources,
+          activeResolvers: playbackResolvers, allPlaylistCovers, allResolvers, currentTrack, draggedPlaylistTrack, editedPlaylistData, emptyPlaylistId, handlePlaylistTracksScrollRef, isPlaying, nwayEngineMode, playbackContext, playlistSyncInfo, playlistCoverArt, playlistDropTarget, playlistEditMode, playlistObserverRef, playlistScrollContainerReady, playlistScrollContainerRef, playlistTrackRowRefs, playlistTracks, playlistTracksScrollRef, publishCollectionSmartLink, refreshingPlaylist, resolverOrder, selectedPlaylist, twinNotice: selectedTwinView, setAddToPlaylistPanel, setDraggedPlaylistTrack, setDraggingTrackForPlaylist, setEditedPlaylistData, setPlaylistCoverArt, setPlaylistDropTarget, setPlaylistEditMode, setPlaylistScrollContainerReady, setPlaylistTracks, setPlaylists, setRefreshingPlaylist, setSelectedPlaylist, setSelectedPlaylistsForAdd, setSyncDeleteDialog, setTrackLoading, showToast, trackSources, lookingSources,
           ...playlistViewPageHandlers
         })
 
@@ -35797,6 +35922,7 @@ useEffect(() => {
         setRefreshingPlaylist,
         setShowUrlImportDialog,
         sortPlaylists,
+        twinsNotice,
         ...playlistsPageHandlers
       })
 
@@ -36538,6 +36664,15 @@ useEffect(() => {
     // Synced Playlist Delete Dialog
     // The standard dialog (components/modal.js). Three choices: the
     // destructive one is red, the safe one primary, Cancel secondary.
+    /* A playlist here twice (#1716, components/playlist-twins.js). */
+    twinDialogView && React.createElement(PlaylistTwinDialog, {
+      view: twinDialogView, busy: twinBusy,
+      onKeep: twinDialogHandlers.keepTwinAsOne, onClose: twinDialogHandlers.closeTwinDialog,
+    }),
+    twinsReviewOpen && React.createElement(PlaylistTwinsReview, {
+      rows: twinsReviewRows,
+      onOpen: twinsReviewHandlers.openTwinFromReview, onClose: twinsReviewHandlers.closeTwinsReview,
+    }),
     /* SyncDeleteDialog (components/sync-delete-dialog.js), a memo'd dialog. */ syncDeleteDialog.show && React.createElement(SyncDeleteDialog, {
       setSyncDeleteDialog,
       syncDeleteDialog,

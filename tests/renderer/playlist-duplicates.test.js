@@ -100,3 +100,25 @@ describe('the words, the same on every app', () => {
     expect(duplicateCopy.remove).toBe('Remove duplicates');
   });
 });
+
+describe('tracksOnlyIn (#1716)', () => {
+  const { tracksOnlyIn } = require('../../src/renderer/lib/playlist-duplicates');
+  const t = (artist, title, extra = {}) => ({ artist, title, ...extra });
+
+  test('the other copy\'s songs that this one lacks, once each, in their order', () => {
+    const base = [t('A', 'One'), t('B', 'Two')];
+    const other = [t('C', 'Three'), t('a', 'one'), t('D', 'Four'), t('C', 'Three')];
+    expect(tracksOnlyIn(other, base)).toEqual([t('C', 'Three'), t('D', 'Four')]);
+  });
+
+  test('the same recording under another name still counts as the same song', () => {
+    const base = [t('A', 'One', { isrc: 'USAAA0000001' })];
+    expect(tracksOnlyIn([t('A', 'One (2011 Remaster)', { isrc: 'USAAA0000001' })], base)).toEqual([]);
+  });
+
+  test('nothing extra, or nothing in', () => {
+    expect(tracksOnlyIn([t('A', 'One')], [t('A', 'One')])).toEqual([]);
+    expect(tracksOnlyIn(null, null)).toEqual([]);
+    expect(tracksOnlyIn([t('A', 'One')], null)).toEqual([t('A', 'One')]);
+  });
+});

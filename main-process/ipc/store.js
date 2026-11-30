@@ -39,6 +39,8 @@ const ALLOWED_STORE_KEYS = new Set([
   'selected_chat_provider', 'show_discovery_badges',
   'skip_external_prompt', 'skip_unsaved_friend_warning', 'skip_unplayable_prompt',
   'suppressed_sync_playlists',
+  // Pairs of playlists the person kept apart (#1716, sync-engine/playlist-twins.js twinKey).
+  'playlist_twins_kept_both',
   'theme_preference',
   'tutorial_completed', 'uninstalled_resolvers', 'whats_new_dismissed_version', 'home_setup_dismissed', 'home_getting_started',
   'cached_announcements', 'dismissed_announcement_ids',
