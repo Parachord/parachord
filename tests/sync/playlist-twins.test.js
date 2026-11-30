@@ -1,5 +1,5 @@
 /**
- * sync-engine/playlist-twins.js: a playlist here twice, once from each service
+ * sync-engine/playlist-twins.js: duplicate playlists, one copy from each service
  * (#1716). The rule picks which copy stays; the shape says what keeping one
  * does to the links.
  */

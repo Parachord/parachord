@@ -145,7 +145,7 @@ collapsedContent: null
           },
           onScroll: handlePlaylistsScroll
         },
-          // Playlists here twice, once from each service (#1716): one notice
+          // Duplicate playlists, one copy from each service (#1716): one notice
           // for all of them, Review lists each (components/playlist-twins.js).
           twinsNotice && React.createElement('div', { className: 'mb-6' },
             React.createElement(NoticeBanner, {

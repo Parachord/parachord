@@ -1,4 +1,4 @@
-// sync-engine/playlist-twins.js: a playlist here twice, once from each service
+// sync-engine/playlist-twins.js: duplicate playlists, one copy from each service
 // (parachord#1716).
 //
 // Before #1709 a copy another client made came in as a playlist of its own, and

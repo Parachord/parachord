@@ -1296,7 +1296,7 @@ const { pushLocalPlaylistsDefault, selectionExcludes, uncheckedIds } = require('
 const { createBlockedByRules, pushFailureBreaker, canClearLocallyModified } = require('../../sync-engine/playlist-push-candidate');
 // What a copy of a link-imported playlist names as its source (#1710).
 const { copySourceFor } = require('./lib/copy-source');
-// A playlist here twice, once from each service (#1716).
+// Duplicate playlists, one copy from each service (#1716).
 const { findPlaylistTwins } = require('../../sync-engine/playlist-twins');
 const { twinView, twinsSummary } = require('./lib/playlist-twins-view');
 const { tracksOnlyIn } = require('./lib/playlist-duplicates');
@@ -34794,7 +34794,7 @@ useEffect(() => {
     showToast(updatedPlaylist.localOnly ? 'Playlist set to local only' : 'Playlist will sync to services');
   };
 
-  // A playlist here twice, once from each service (#1716): the pairs come
+  // Duplicate playlists, one copy from each service (#1716): the pairs come
   // from the source rule (sync-engine/playlist-twins.js). The copy's page
   // shows a notice, the Playlists page a count with Review, and Keep as one
   // keeps the source: the copy is removed here (nothing on any service), its
@@ -36664,7 +36664,7 @@ useEffect(() => {
     // Synced Playlist Delete Dialog
     // The standard dialog (components/modal.js). Three choices: the
     // destructive one is red, the safe one primary, Cancel secondary.
-    /* A playlist here twice (#1716, components/playlist-twins.js). */
+    /* Duplicate playlists (#1716, components/playlist-twins.js). */
     twinDialogView && React.createElement(PlaylistTwinDialog, {
       view: twinDialogView, busy: twinBusy,
       onKeep: twinDialogHandlers.keepTwinAsOne, onClose: twinDialogHandlers.closeTwinDialog,

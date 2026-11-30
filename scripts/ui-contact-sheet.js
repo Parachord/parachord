@@ -68,7 +68,7 @@ const RECIPES = {
   },
 };
 
-// Playlists here twice (#1716): the Playlists page's Review list, then each
+// Duplicate playlists (#1716): the Playlists page's Review list, then each
 // copy's page notice and its Keep as one dialog. Seed a profile with pairs of
 // every shape (a re-imported mirror, a replaced mirror, unlinked, waiting on
 // unsent edits, songs only in the copy).
@@ -111,7 +111,7 @@ RECIPES['playlist-twins'] = {
   target: `(() => {
     const d = [...document.querySelectorAll('[role=dialog]')].pop();
     if (d) return d;
-    const t = [...document.querySelectorAll('div,p,span')].find(x => x.children.length === 0 && /^Same playlist as/.test(x.textContent.trim()));
+    const t = [...document.querySelectorAll('div,p,span')].find(x => x.children.length === 0 && /^Duplicate of “/.test(x.textContent.trim()));
     let el = t;
     while (el && !el.querySelector('button')) el = el.parentElement;
     return el;

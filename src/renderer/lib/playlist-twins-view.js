@@ -1,5 +1,5 @@
-// src/renderer/lib/playlist-twins-view.js: the words and state for a playlist
-// that's here twice (#1716; the pairs come from sync-engine/playlist-twins.js).
+// src/renderer/lib/playlist-twins-view.js: the words and state for a duplicate
+// playlist, one copy from each service (#1716; the pairs come from sync-engine/playlist-twins.js).
 //
 // The copy's page shows a notice naming the playlist that stays; Keep as one
 // opens a dialog that says what happens and lists the songs only in the copy,
@@ -36,7 +36,7 @@ function twinView(twin, playlistsById, nameOf, extras = []) {
     drop,
     waiting,
     banner: {
-      title: `Same playlist as “${keep.title}”`,
+      title: `Duplicate of “${keep.title}”`,
       text: waiting
         ? 'Keep as one is available after the next sync sends your changes.'
         : `This copy came from ${dropService}. “${keep.title}” comes from ${keepService} and ${linked ? `already syncs to this ${dropService} playlist` : `can sync to this ${dropService} playlist instead`}.`,
@@ -65,8 +65,8 @@ function twinView(twin, playlistsById, nameOf, extras = []) {
 function twinsSummary(count) {
   if (!count) return null;
   return {
-    title: `${countOf(count, 'playlist')} ${count === 1 ? 'is' : 'are'} here twice`,
-    text: 'Once from each service. Review them to keep each as one.',
+    title: countOf(count, 'duplicate playlist'),
+    text: 'Each is a second copy of a playlist from another service. Review them to keep each as one.',
   };
 }
 

@@ -1,5 +1,5 @@
 /**
- * src/renderer/lib/playlist-twins-view.js: what a playlist that's here twice
+ * src/renderer/lib/playlist-twins-view.js: what a duplicate playlist
  * says, and when Keep as one waits (#1716).
  */
 
@@ -15,7 +15,7 @@ const twin = (shape = 'shared-remote') => ({ keepId: 'k', dropId: 'd', providerI
 describe('twinView', () => {
   test('a re-imported mirror: it already syncs there, and nothing is deleted', () => {
     const v = twinView(twin(), byId(keep, drop), nameOf);
-    expect(v.banner.title).toBe('Same playlist as “Mia”');
+    expect(v.banner.title).toBe('Duplicate of “Mia”');
     expect(v.banner.text).toBe('This copy came from ListenBrainz. “Mia” comes from Apple Music and already syncs to this ListenBrainz playlist.');
     expect(v.dialog.description).toBe('This copy is removed here. Nothing is deleted on ListenBrainz: “Mia” keeps syncing to that playlist.');
     expect(v.dialog.keepWith).toBe('Keep as one');
@@ -66,8 +66,8 @@ describe('twinView', () => {
 
 describe('twinsSummary', () => {
   test('one, many, none', () => {
-    expect(twinsSummary(1).title).toBe('1 playlist is here twice');
-    expect(twinsSummary(14).title).toBe('14 playlists are here twice');
+    expect(twinsSummary(1).title).toBe('1 duplicate playlist');
+    expect(twinsSummary(14).title).toBe('14 duplicate playlists');
     expect(twinsSummary(0)).toBeNull();
   });
 });

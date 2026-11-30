@@ -1,5 +1,5 @@
-// src/renderer/components/playlist-twins.js: the dialogs for a playlist that's
-// here twice (#1716). The words and state come from lib/playlist-twins-view.js;
+// src/renderer/components/playlist-twins.js: the dialogs for duplicate playlists,
+// one copy from each service (#1716). The words and state come from lib/playlist-twins-view.js;
 // the pairs from sync-engine/playlist-twins.js.
 //
 // PlaylistTwinDialog: Keep as one, saying what happens and listing the songs
@@ -46,7 +46,7 @@ const PlaylistTwinsReview = React.memo(function PlaylistTwinsReview({ rows, onOp
   const e = React.createElement;
   return e(Modal, {
     size: 'md',
-    title: 'Playlists here twice',
+    title: 'Duplicate playlists',
     description: 'Each is a second copy of a playlist from another service. Open one to keep it as one, or keep both.',
     icon: e(Icons.Copy, { className: 'w-5 h-5 text-ink-secondary' }),
     onClose,
