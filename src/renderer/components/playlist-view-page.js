@@ -513,8 +513,8 @@ const PlaylistViewPage = React.memo(function PlaylistViewPage(props) {
                   React.createElement(Button, { variant: 'destructive', size: 'sm', onClick: async () => {
                       // Delete locally too (remote already gone) — via the helper
                       // so a hosted XSPF is cleared from BOTH stores.
+                      // Leaves this page for Playlists (deletePlaylistLocally).
                       await deletePlaylistLocally(playlist);
-                      setSelectedPlaylist(null);
                     } }, 'Delete locally too'),
                   React.createElement(Button, { variant: 'secondary', size: 'sm', onClick: async () => {
                       // Keep local, stop syncing to this provider. Through the
@@ -1063,13 +1063,8 @@ const tracksWithIds = (playlistTracks || []).map(track => ({
                       setSyncDeleteDialog({ show: true, playlist: selectedPlaylist });
                     } else {
                       if (await window.confirmAsync({ title: `Delete “${selectedPlaylist.title}”?`, message: 'This playlist will be deleted. This can’t be undone.', confirmLabel: 'Delete', destructive: true })) {
+                        // Leaves this page for Playlists (deletePlaylistLocally).
                         await deletePlaylistLocally(selectedPlaylist);
-                        setPlaylistEditMode(false);
-                        setEditedPlaylistData(null);
-                        setSelectedPlaylist(null);
-                        setPlaylistTracks([]);
-                        setPlaylistCoverArt([]);
-                        navigateTo('playlists');
                       }
                     }
                   },
