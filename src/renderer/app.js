@@ -3605,6 +3605,9 @@ const Parachord = () => {
   const [playlistsLoading, setPlaylistsLoading] = useState(true); // Loading state for playlists
   const [selectedPlaylist, setSelectedPlaylist] = useState(null);
   const selectedPlaylistRef = useRef(null); // Ref for accessing in callbacks without stale closures
+  // The latest navigateTo, for callbacks registered once (deletePlaylistLocally
+  // from the right-click menu listener): their own copy compares against an old activeView.
+  const navigateToRef = useRef(null);
   // The latest navigateBack and active view, for async code that outlives the
   // render it started in (a playlist lookup that fails after the view opened:
   // the click-time navigateBack would read the history from before it).
@@ -5889,6 +5892,18 @@ const Parachord = () => {
     setPlaylists(prev => prev.filter(p => p.id !== playlist.id));
     delete playlistCoverCache.current[playlist.id];
     setAllPlaylistCovers(prev => { const u = { ...prev }; delete u[playlist.id]; return u; });
+    // Deleting the playlist that's open goes back to Playlists, however it was
+    // deleted. The right-click menu's Delete and "Delete locally too" left its
+    // page open, empty. Refs, not this render's closure: the right-click
+    // listener is registered once and holds an old copy of this function.
+    if (selectedPlaylistRef.current?.id === playlist.id) {
+      setPlaylistEditMode(false);
+      setEditedPlaylistData(null);
+      setSelectedPlaylist(null);
+      setPlaylistTracks([]);
+      setPlaylistCoverArt([]);
+      navigateToRef.current?.('playlists');
+    }
   };
 
   const handleDeleteSyncedPlaylist = async (action) => {
@@ -5924,15 +5939,8 @@ const Parachord = () => {
       }
     }
 
+    // Leaves its page for Playlists when it's the open one.
     await deletePlaylistLocally(playlist);
-
-    // Exit edit mode and navigate back
-    setPlaylistEditMode(false);
-    setEditedPlaylistData(null);
-    setSelectedPlaylist(null);
-    setPlaylistTracks([]);
-    setPlaylistCoverArt([]);
-    navigateTo('playlists');
   };
 
   const [refreshingPlaylist, setRefreshingPlaylist] = useState(null); // Track which playlist is refreshing
@@ -10741,12 +10749,7 @@ const Parachord = () => {
       // Use the shared helper so a hosted XSPF is removed from BOTH stores
       // (else the load+merge re-imports it).
       const target = (playlistsRef.current || []).find(p => p.id === playlistId) || { id: playlistId };
-      await deletePlaylistLocally(target);
-      if (selectedPlaylistRef.current?.id === playlistId) {
-        setSelectedPlaylist(null);
-        setPlaylistTracks([]);
-        navigateTo('playlists');
-      }
+      await deletePlaylistLocally(target); // leaves its page when it's the open one
       return { success: true };
     }
   });
@@ -32004,6 +32007,7 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
       }
     }
   };
+  navigateToRef.current = navigateTo;
 
   // Build a parachord:// deep link for the current page and tab
   const getParachordLink = () => {
