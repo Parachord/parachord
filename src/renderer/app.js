@@ -1297,7 +1297,7 @@ const { createBlockedByRules, pushFailureBreaker, canClearLocallyModified } = re
 // What a copy of a link-imported playlist names as its source (#1710).
 const { copySourceFor } = require('./lib/copy-source');
 // Duplicate playlists, one copy from each service (#1716).
-const { findPlaylistTwins } = require('../../sync-engine/playlist-twins');
+const { findPlaylistTwins, mergedPlaylist } = require('../../sync-engine/playlist-twins');
 const { twinView, twinsSummary } = require('./lib/playlist-twins-view');
 const { tracksOnlyIn } = require('./lib/playlist-duplicates');
 const { PlaylistTwinDialog, PlaylistTwinsReview } = require('./components/playlist-twins');
@@ -34908,24 +34908,11 @@ useEffect(() => {
     }
     setTwinBusy(true);
     try {
-      const now = Date.now();
-      let updated = keep;
+      // The source's record as Merge saves it (sync-engine/playlist-twins.js):
+      // songs added are an edit; linking the copy's remote is not.
       const extras = addExtras ? tracksOnlyIn(drop.tracks, keep.tracks) : [];
-      if (extras.length) {
-        updated = { ...updated, tracks: [...(keep.tracks || []), ...extras], lastModified: now, locallyModified: true };
-      }
+      const updated = mergedPlaylist(keep, drop, twin, { extras });
       if (twin.shape !== 'shared-remote') {
-        // The copy's remote becomes the source's mirror, with the source's
-        // tracks (sent on the next sync), replacing a deleted one if any.
-        updated = {
-          ...updated,
-          syncedTo: {
-            ...(keep.syncedTo || {}),
-            [twin.providerId]: { externalId: twin.externalId, snapshotId: drop.syncedFrom?.snapshotId || null, syncedAt: now, unresolvedTracks: [], pendingAction: null },
-          },
-          lastModified: now,
-          locallyModified: true,
-        };
         await window.electron.syncLinks.set(keep.id, twin.providerId, twin.externalId);
       }
       // The copy's own links go with it, so no name match reads its remotes as taken (#1717).

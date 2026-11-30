@@ -86,3 +86,43 @@ describe('findPlaylistTwins', () => {
     expect(findPlaylistTwins([am(), lb()], null)).toEqual([]);
   });
 });
+
+// What Merge saves for the playlist that stays. Only songs added are an edit:
+// a merge that only links the copy's remote must not read as "You changed
+// this playlist", including on a record saved before the tracks fingerprint,
+// where the banner falls back to lastModified.
+describe('mergedPlaylist', () => {
+  const { mergedPlaylist } = require('../../sync-engine/playlist-twins');
+  const { syncBannerState } = require('../../src/renderer/lib/playlist-sync-banner');
+  const NOW = 5000;
+  const legacyKeep = {
+    id: 'spotify-s', title: 'Mia', source: 'spotify-sync', lastModified: 1000,
+    tracks: [{ artist: 'A', title: 'One' }],
+    syncedFrom: { resolver: 'spotify', externalId: 's' }, // no tracksFingerprint: the old reading
+    syncSources: { spotify: { syncedAt: 2000 } },
+    syncedTo: { listenbrainz: { externalId: 'r0', pendingAction: 'remote-deleted' } },
+  };
+  const drop = { id: 'listenbrainz-r1', syncedFrom: { resolver: 'listenbrainz', externalId: 'r1', snapshotId: 'snap' } };
+  const twin = (shape) => ({ keepId: 'spotify-s', dropId: 'listenbrainz-r1', providerId: 'listenbrainz', externalId: 'r1', shape });
+
+  test('a re-imported mirror with nothing to add changes nothing', () => {
+    const keep = { ...legacyKeep, syncedTo: { listenbrainz: { externalId: 'r1' } } };
+    expect(mergedPlaylist(keep, drop, twin('shared-remote'), { now: NOW })).toBe(keep);
+  });
+
+  test('linking the copy\'s remote: the mirror is replaced and sent on, but it isn\'t an edit', () => {
+    const merged = mergedPlaylist(legacyKeep, drop, twin('replaced-mirror'), { now: NOW });
+    expect(merged.syncedTo.listenbrainz).toEqual({ externalId: 'r1', snapshotId: 'snap', syncedAt: NOW, unresolvedTracks: [], pendingAction: null });
+    expect(merged.locallyModified).toBe(true); // the push loop sends the tracks to the new mirror
+    expect(merged.lastModified).toBe(1000);
+    expect(syncBannerState(merged)).toBeNull();
+  });
+
+  test('songs added are an edit, and say so', () => {
+    const extras = [{ artist: 'B', title: 'Two' }];
+    const merged = mergedPlaylist(legacyKeep, drop, twin('replaced-mirror'), { extras, now: NOW });
+    expect(merged.tracks).toEqual([...legacyKeep.tracks, ...extras]);
+    expect(merged.lastModified).toBe(NOW);
+    expect(syncBannerState(merged)).toMatchObject({ state: 'push' });
+  });
+});
