@@ -139,6 +139,32 @@ describe('runNwayReconcileCycle', () => {
     expect(store.getPlaylist('pl-1').locallyModified).toBe(false); // cleared
   });
 
+  // Keep local only (#1729): N-way never touched a local-only playlist's
+  // copies' flag, so its edits kept going out. The cycle skips it before
+  // fetching or writing anything, and its baseline stays for Resume.
+  test('an armed run makes no provider calls for a playlist kept local only, and keeps its baseline', async () => {
+    const { sp, states, store, boundProviders, remoteLists } = setup();
+    store.savePlaylist({ ...store.getPlaylist('pl-1'), localOnly: true });
+    const out = await runNwayReconcileCycle({
+      states,
+      getPlaylist: store.getPlaylist,
+      getMirrors: () => ({ spotify: 'ext-sp' }),
+      boundProviders,
+      remoteLists,
+      cache: createHydrationCache(),
+      effects: makeStoreEffects(store),
+      now: 3000,
+      dryRun: false,
+      log: { info() {}, warn() {} },
+    });
+    expect(out.results).toEqual([]);
+    expect(sp.fetchCount).toBe(0);
+    expect(sp.addCalls).toEqual([]);
+    expect(sp.remote.map((t) => t.recordingMbid)).toEqual(['m0', 'm1']);
+    expect(store.getState('pl-1').baseline.tracks.length).toBe(2);
+    expect(store.getPlaylist('pl-1').locallyModified).toBe(true);
+  });
+
   test('per-playlist isolation — one playlist throwing does not abort the others', async () => {
     // ONE shared provider whose A1 fetch THROWS only for pl-bad's externalId.
     const sp = makeFakeProvider('spotify', 'ByNativeId');
@@ -175,5 +201,32 @@ describe('runNwayReconcileCycle', () => {
     // pl-good still converged despite pl-bad throwing.
     expect(new Set(sp.remote.map((t) => t.recordingMbid))).toEqual(new Set(['m0', 'm1', 'added']));
     expect(store.getState('pl-good').baseline.tracks.length).toBe(3);
+  });
+});
+
+describe('nwayReconcilable (#1729)', () => {
+  const { nwayReconcilable } = require('../../sync-engine/nway-reconcile-driver');
+  const states = { a: {}, b: {}, gone: {}, c: {} };
+  const playlists = new Map([
+    ['a', { id: 'a', syncedTo: { spotify: { externalId: 's' } } }],
+    ['b', { id: 'b', localOnly: true, syncedTo: { applemusic: { externalId: 'm' } } }],
+    ['c', { id: 'c', syncedFrom: { resolver: 'listenbrainz', externalId: 'l' } }],
+  ]);
+  const mirrorsOf = (id) => {
+    const p = playlists.get(id) || {};
+    const m = {};
+    if (p.syncedFrom) m[p.syncedFrom.resolver] = p.syncedFrom.externalId;
+    for (const [k, v] of Object.entries(p.syncedTo || {})) m[k] = v.externalId;
+    return m;
+  };
+
+  test('the playlists to run: tracked, still here, and not kept local only', () => {
+    expect(nwayReconcilable(states, (id) => playlists.get(id) || null)).toEqual(['a', 'c']);
+  });
+
+  test('so the providers asked for tokens and lists are only those playlists\' (a local-only playlist\'s alone are left out)', () => {
+    const ids = nwayReconcilable(states, (id) => playlists.get(id) || null);
+    const providers = new Set(ids.flatMap((id) => Object.keys(mirrorsOf(id))));
+    expect([...providers].sort()).toEqual(['listenbrainz', 'spotify']);
   });
 });
