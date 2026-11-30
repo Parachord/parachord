@@ -400,6 +400,9 @@ Mobile must mirror:
 - **The ranks:** Spotify 1, Apple Music 2, ListenBrainz 3; a provider with none comes after, then by id.
 - **The marker's exact text**, written and parsed alike, HTML-unescaped on the way in.
 - **The name key:** `name.trim().lowercase()`.
+- **The marker on every copy it creates**, from `copyDescription` (`sync-engine/playlist-copies.js`): the source's sync provider and its link; for a playlist imported from a plug-in's link (Plex, Subsonic) with no sync-provider source, the plug-in's manifest `name` and its `sourceUrl` only when that is an `http(s)` link (`src/renderer/lib/copy-source.js`, #1710). A sync-provider source always wins.
+- **A pulled copy is linked, not imported** (`findCopyOwner`): one unlinked remote you own that the rule calls a copy of exactly one local playlist becomes that playlist's mirror. When the playlist's channel override leaves the service out, the copy is neither linked nor imported (#1713; mobile#890).
+- **Desktop marks; it doesn't swap.** Desktop created every mirror it holds, so instead of flipping a source by the service order it writes the marker into its existing Spotify and ListenBrainz copies (`copiesToMark`, at most 10 a sync, #1711). Apple Music takes a description only at creation (`playlistRules.descriptionFixedAtCreate`), so its old copies stay unmarked and a disagreement there is only logged. Mobile's repair keeps the swap, because its sources were picked by pull order.
 
 What breaks if a client drifts: the two clients keep different sources for one playlist. Each reads the other's push as a remote change, edits flow from the copy back over the original, and an add-only Apple Music copy collects whatever the wrong direction sends.
 
