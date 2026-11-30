@@ -1318,7 +1318,7 @@ const TRACK_SOURCES_SAVE_DELAY_MS = 15 * 1000;
 const TRACK_SOURCES_SAVE_MAX_WAIT_MS = 60 * 1000;
 const { createFriendPollBackoff } = require('./lib/friend-poll-backoff');
 const { createBrokenArtRetry } = require('./lib/broken-art');
-const { cachedCoversToSeed, coverAttemptKey, coverFetchOrder } = require('./lib/playlist-cover-queue');
+const { cachedCoversToSeed, coverAttemptKey, coverFetchOrder, coverIsStale } = require('./lib/playlist-cover-queue');
 const { holdPreviousPlaybarArt, trackArtKey, playbarShowsTrack } = require('./lib/playbar-art');
 const { claimMediaSessionActions } = require('./lib/media-session-guard');
 const { playStartPending } = require('./lib/play-state');
@@ -31693,7 +31693,11 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
   const getPlaylistCovers = async (playlistId, tracks) => {
     // Check cache first - only use cache if we have all 4 covers
     const cached = playlistCoverCache.current[playlistId];
-    if (cached && cached.covers.length >= 4 && Date.now() - cached.timestamp < CACHE_TTL.playlistCover) {
+    // Not one built before the tracks last changed (a pull's new tracks too,
+    // lib/playlist-cover-queue.js coverIsStale): Daily Brew kept yesterday's
+    // mosaic. The playlist comes from the ref, so every caller gets this.
+    const stale = coverIsStale(cached, (playlistsRef.current || []).find(p => p.id === playlistId));
+    if (cached && !stale && cached.covers.length >= 4 && Date.now() - cached.timestamp < CACHE_TTL.playlistCover) {
       return cached.covers;
     }
     // If cache has fewer than 4 covers, always try to get more - artist images may be
