@@ -6030,6 +6030,9 @@ const Parachord = () => {
   const handlePlayRef = useRef(null);
   const startSpinoffRef = useRef(null); // Ref to startSpinoff for use in protocol handler
   const getResolverConfigRef = useRef(null);
+  // A plug-in's own settings save (this.host.saveConfig, #1727), for the
+  // loader's supplier, which is built once.
+  const savePluginConfigPatchRef = useRef(null);
   // Friend function refs (for use in early useEffects before functions are defined)
   const navigateToFriendRef = useRef(null);
   const followListenerRef = useRef(null);
@@ -8641,7 +8644,11 @@ const Parachord = () => {
       // this supplier (the plug-in host contract, #1561): the core plus the
       // bridges its manifest declares.
       resolverLoader.current = new ResolverLoader({
-        host: desktopPluginHostSupplier(window, (id) => (getResolverConfigRef.current ? getResolverConfigRef.current(id) : {})),
+        host: desktopPluginHostSupplier(
+          window,
+          (id) => (getResolverConfigRef.current ? getResolverConfigRef.current(id) : {}),
+          (id, patch) => (savePluginConfigPatchRef.current ? savePluginConfigPatchRef.current(id, patch) : Promise.reject(new Error('Settings aren’t ready yet')))
+        ),
       });
 
       // Kick off all independent IPC calls in parallel
@@ -34106,6 +34113,23 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
       console.log(`💾 Saved ${serviceId} config`);
     }
   };
+
+  // A plug-in saving its own settings (this.host.saveConfig, #1727): its
+  // patch merged into what's STORED for it, read fresh (a plug-in calls this
+  // from async work, so never this render's copy), by the loader's one rule
+  // (ResolverLoader.mergeConfigPatch). Never the effective config that
+  // getResolverConfig answers, which can hold keys the app adds. The next
+  // getConfig reads the saved settings.
+  const savePluginConfigPatch = async (pluginId, patch) => {
+    if (!window.electron?.store) throw new Error('Settings can’t be saved here');
+    const stored = (await window.electron.store.get('meta_service_configs')) || {};
+    const entry = ResolverLoader.mergeConfigPatch(stored[pluginId], patch);
+    await window.electron.store.set('meta_service_configs', { ...stored, [pluginId]: entry });
+    setMetaServiceConfigs(prev => ({ ...prev, [pluginId]: entry }));
+    delete resolverConfigCache.current[pluginId];
+    return entry;
+  };
+  savePluginConfigPatchRef.current = savePluginConfigPatch;
 
   const clearMetaServiceConfig = async (serviceId) => {
     const newConfigs = { ...metaServiceConfigs };

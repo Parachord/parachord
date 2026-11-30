@@ -135,6 +135,49 @@ class ResolverLoader {
    * shared Widevine player) is still the live object. Frozen: a plugin can't
    * add to it or swap a bridge out. null when the loader has no supplier.
    */
+  // A plug-in's settings patch for this.host.saveConfig, checked once here so
+  // every host takes the same thing: a plain object that survives JSON as it
+  // is (no functions, NaN, dates or class instances), at most 64 KB, with no
+  // prototype keys. Answers a deep copy, so the plug-in can't change what
+  // the host is saving after the call.
+  static checkConfigPatch(patch) {
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.getPrototypeOf(patch) !== Object.prototype) {
+      throw new Error('saveConfig takes a plain object');
+    }
+    let text;
+    try { text = JSON.stringify(patch); } catch (_e) { throw new Error('saveConfig takes settings that can be saved as JSON'); }
+    if (text.length > 65536) throw new Error('saveConfig settings are too large');
+    const copy = JSON.parse(text);
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const walk = (value) => {
+      if (typeof value === 'function' || (typeof value === 'number' && !Number.isFinite(value))) return false;
+      if (value && typeof value === 'object') {
+        if (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype) return false;
+        for (const key of Object.keys(value)) {
+          if (key === '__proto__' || key === 'constructor' || key === 'prototype') return false;
+          if (!walk(value[key])) return false;
+        }
+      }
+      return true;
+    };
+    if (!walk(patch) || Object.prototype.hasOwnProperty.call(patch, '__proto__') || !same(copy, patch)) {
+      throw new Error('saveConfig takes settings that can be saved as JSON');
+    }
+    return copy;
+  }
+
+  // The one merge rule every host uses for saveConfig: each key in the patch
+  // replaces the stored one, a key set to null is removed, and a key left
+  // undefined (dropped by JSON anyway) leaves the stored one alone.
+  static mergeConfigPatch(stored, patch) {
+    const out = stored && typeof stored === 'object' && !Array.isArray(stored) ? { ...stored } : {};
+    for (const [key, value] of Object.entries(patch || {})) {
+      if (value === null) delete out[key];
+      else if (value !== undefined) out[key] = value;
+    }
+    return out;
+  }
+
   static buildPluginHost(supplier, axe) {
     if (!supplier) return null;
     const id = axe && axe.manifest && axe.manifest.id;
@@ -154,6 +197,15 @@ class ResolverLoader {
         }
         if (typeof supplier.openExternal !== 'function') throw new Error('This app can\u2019t open links');
         return supplier.openExternal(url);
+      },
+      // The plug-in saves its own settings (#1727: a sign-in the plug-in runs
+      // itself keeps its token there). The host merges the patch into what's
+      // stored for this plug-in by mergeConfigPatch and answers the result.
+      saveConfig: async (patch) => {
+        const copy = ResolverLoader.checkConfigPatch(patch);
+        if (typeof supplier.saveConfig !== 'function') throw new Error('This app can\u2019t save a plug-in\u2019s settings');
+        const saved = await supplier.saveConfig(id, copy);
+        return saved && typeof saved === 'object' ? saved : {};
       },
     };
     const supplied = supplier.bridges && typeof supplier.bridges === 'object' ? supplier.bridges : {};

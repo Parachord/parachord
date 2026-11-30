@@ -44,10 +44,10 @@ describe('Amazon Music on a host with the contract (no window.electron)', () => 
   test('the loader hands it webSession, and widevine only when the host has one', () => {
     const ws = phoneBridge();
     const withoutPlayer = loadWithHost({ webSession: () => ws });
-    expect(Object.keys(withoutPlayer.host).sort()).toEqual(['appVersion', 'getConfig', 'openExternal', 'platform', 'webSession']);
+    expect(Object.keys(withoutPlayer.host).sort()).toEqual(['appVersion', 'getConfig', 'openExternal', 'platform', 'saveConfig', 'webSession']);
     const withPlayer = loadWithHost({ webSession: () => ws, widevine: () => ({ stop() {} }), localFiles: () => ({}) });
     // localFiles is supplied but undeclared, so the plugin never sees it.
-    expect(Object.keys(withPlayer.host).sort()).toEqual(['appVersion', 'getConfig', 'openExternal', 'platform', 'webSession', 'widevine']);
+    expect(Object.keys(withPlayer.host).sort()).toEqual(['appVersion', 'getConfig', 'openExternal', 'platform', 'saveConfig', 'webSession', 'widevine']);
   });
 
   test('search runs over this.host.webSession', async () => {
