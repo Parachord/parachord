@@ -44,12 +44,12 @@ const SECRET_JSON_FIELDS = Object.freeze([
   'authToken', 'accessToken',
 ]);
 
-const escape = (s) => s.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
 
 // A name only counts after ? or & (a fragment's "#?…&code=" too), so
 // "artist=" or "format=" never match "t=" or "s=".
-const QUERY_SECRET = new RegExp(`([?&](?:${SECRET_QUERY_PARAMS.map(escape).join('|')})=)[^&\\s\\]"'#]+`, 'gi');
-const JSON_SECRET = new RegExp(`("(?:${SECRET_JSON_FIELDS.map(escape).join('|')})"\\s*:\\s*")[^"]*`, 'gi');
+const QUERY_SECRET = new RegExp(`([?&](?:${SECRET_QUERY_PARAMS.map(escapeRegExp).join('|')})=)[^&\\s\\]"'#]+`, 'gi');
+const JSON_SECRET = new RegExp(`("(?:${SECRET_JSON_FIELDS.map(escapeRegExp).join('|')})"\\s*:\\s*")[^"]*`, 'gi');
 const BEARER = /(Bearer\s+)[A-Za-z0-9._-]+/gi;
 const KEY_LITERAL = /\b(sk-(?:ant-)?)[A-Za-z0-9_-]{8,}|\bAIza[A-Za-z0-9_-]{20,}/g;
 
