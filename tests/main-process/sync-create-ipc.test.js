@@ -16,7 +16,7 @@ function makeStore(initial = {}) {
   return { data, get: (k) => data[k], set: (k, v) => { data[k] = v; } };
 }
 
-function makeHarness({ provider, channelOverride, legacy = true, token = 'TOKEN', playlistsCapability = true, lbInvolved = false, localPlaylists = [], allProviders = [] } = {}) {
+function makeHarness({ provider, channelOverride, legacy = true, token = 'TOKEN', playlistsCapability = true, lbInvolved = false, localPlaylists = [], allProviders = [], suppressed = {} } = {}) {
   const store = makeStore();
   const syncLinks = createSyncLinks({ store });
 
@@ -75,6 +75,7 @@ function makeHarness({ provider, channelOverride, legacy = true, token = 'TOKEN'
     syncLinks,
     getLocalPlaylist: (id) => localPlaylists.find((p) => p.id === id) || null,
     getLocalPlaylists: () => localPlaylists,
+    getSuppressedPlaylists: () => suppressed,
   });
   return { handlers, syncLinks, store, calls };
 }
@@ -219,6 +220,21 @@ describe('sync:create-playlist — the three-layer dedup', () => {
       const result = await handlers.get('sync:create-playlist')(null, 'listenbrainz', 'Mia', null, TRACKS, 'listenbrainz-lb-1');
       expect(result).toMatchObject({ success: true, externalId: 'lb-1', linkedToExisting: true });
     });
+  });
+
+  // A remote whose playlist was deleted here, kept on the service (Stop
+  // syncing suppresses it), belongs to that deleted playlist: a same-named
+  // playlist creates its own copy instead of taking it over.
+  test('name-match skips a suppressed remote and creates a new one', async () => {
+    const { handlers, calls, syncLinks } = makeHarness({
+      provider: { fetchPlaylists: async () => ({ playlists: [{ externalId: 'lb-old', name: 'Mia', isOwnedByUser: true, trackCount: 9 }] }) },
+      suppressed: { listenbrainz: ['lb-old'] },
+    });
+    const result = await handlers.get('sync:create-playlist')(null, 'listenbrainz', 'Mia', null, TRACKS, 'applemusic-am-2');
+    expect(result).toMatchObject({ success: true, externalId: 'NEW-1' });
+    expect(calls.updatePlaylistTracks.map(c => c.externalId)).not.toContain('lb-old');
+    expect(calls.createPlaylist).toHaveLength(1);
+    expect(syncLinks.getSyncLinks()['applemusic-am-2'].listenbrainz.externalId).toBe('NEW-1');
   });
 
   test('Layer 3 / #950: an imported playlist never re-exports onto a same-named followed remote', async () => {

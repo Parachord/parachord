@@ -6221,6 +6221,9 @@ function relinkOrphansFor(providerId, ownedRemote) {
   // orphan's to take, the same guard as the create gateway's name-match
   // (#1716). An orphan has no link to this provider, so none of these are its own.
   const claimed = remotesClaimedElsewhere(providerId, null, localPlaylists, links);
+  // Nor is a remote whose playlist was deleted here and kept on the service
+  // (Stop syncing suppresses it): it belongs to that deleted playlist.
+  for (const id of ((store.get('suppressed_sync_playlists') || {})[providerId] || [])) claimed.add(String(id));
 
   for (const [key, orphanList] of orphansByName) {
     const remoteMatches = (remoteByName.get(key) || []).filter(r => !claimed.has(String(r.externalId)));
@@ -6965,6 +6968,7 @@ registerSyncCreateIpc({
   SyncEngine,
   getLocalPlaylist: (id) => store.getPlaylist(id),
   getLocalPlaylists: () => store.get('local_playlists') || [],
+  getSuppressedPlaylists: () => store.get('suppressed_sync_playlists') || {},
   legacyPlaylistSyncEnabled,
   getChannelOverride,
   resolveProviderToken: async (providerId) => {
