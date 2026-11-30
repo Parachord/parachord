@@ -50,4 +50,21 @@ function stopSyncingTargets(playlist, links) {
   return out;
 }
 
-module.exports = { PROVIDER_LABEL, getPlaylistMirrorTargets, pushMirrors, stopSyncingTargets };
+// The services whose sync selection still ticks one of `targets`, each with
+// that id removed (a new settings object; the rest untouched). Suppressing a
+// deleted playlist isn't enough on its own: saving a service's settings lifts
+// the suppression of every ticked id (#911, so ticking brings a playlist back),
+// and the Sync menu's switch saves them, so a deleted Apple Music playlist left
+// ticked was imported again after the next save.
+function unselectTargets(settingsByProvider, targets) {
+  const changed = {};
+  for (const { providerId, externalId } of targets || []) {
+    const current = changed[providerId] || (settingsByProvider && settingsByProvider[providerId]);
+    const ids = current && current.selectedPlaylistIds;
+    if (!Array.isArray(ids) || !ids.map(String).includes(String(externalId))) continue;
+    changed[providerId] = { ...current, selectedPlaylistIds: ids.filter(id => String(id) !== String(externalId)) };
+  }
+  return changed;
+}
+
+module.exports = { PROVIDER_LABEL, getPlaylistMirrorTargets, pushMirrors, stopSyncingTargets, unselectTargets };

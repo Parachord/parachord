@@ -89,3 +89,31 @@ describe('stopSyncingTargets: what deleting a playlist here keeps from coming ba
     expect(stopSyncingTargets(null, null)).toEqual([]);
   });
 });
+
+describe('unselectTargets: a deleted playlist is unticked in each service\'s sync selection', () => {
+  const { unselectTargets } = require('../../src/renderer/lib/playlist-mirrors');
+  // Saving a service's settings lifts the suppression of every ticked id
+  // (#911), so a deleted playlist left ticked came back on the next save.
+  const settings = {
+    applemusic: { enabled: true, syncPlaylists: true, selectedPlaylistIds: ['p.1', 'p.2', 'p.3'] },
+    spotify: { enabled: true, selectedPlaylistIds: ['s1'] },
+    listenbrainz: { enabled: true },
+  };
+
+  test('only the services that had one ticked change, and only that id goes', () => {
+    const changed = unselectTargets(settings, [
+      { providerId: 'applemusic', externalId: 'p.2' },
+      { providerId: 'listenbrainz', externalId: 'lb-1' },
+      { providerId: 'spotify', externalId: 'not-ticked' },
+    ]);
+    expect(changed).toEqual({
+      applemusic: { enabled: true, syncPlaylists: true, selectedPlaylistIds: ['p.1', 'p.3'] },
+    });
+    expect(settings.applemusic.selectedPlaylistIds).toEqual(['p.1', 'p.2', 'p.3']);
+  });
+
+  test('nothing ticked, nothing changes', () => {
+    expect(unselectTargets(settings, [])).toEqual({});
+    expect(unselectTargets(null, [{ providerId: 'spotify', externalId: 's1' }])).toEqual({});
+  });
+});

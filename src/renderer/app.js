@@ -2081,7 +2081,7 @@ const { PluginSettingsDialog } = require('./components/plugin-settings-dialog');
 // A meta service's entry in metaServices, from its .axe (lib/meta-service.js).
 const { metaServiceFromAxe } = require('./lib/meta-service');
 const { servicesWithCapability, hasScrobblerConnected: hasScrobblerConnectedTo } = require('./lib/ai-services');
-const { PROVIDER_LABEL, getPlaylistMirrorTargets, stopSyncingTargets } = require('./lib/playlist-mirrors');
+const { PROVIDER_LABEL, getPlaylistMirrorTargets, stopSyncingTargets, unselectTargets } = require('./lib/playlist-mirrors');
 // A playlist's own cover in XSPF (#1410): read from a document's playlist-level
 // <image> only when it's a public http(s) URL, and written back out on export.
 const { playlistImageUrl, playlistImageXml, withPlaylistImage } = require('./lib/xspf-image');
@@ -5922,8 +5922,22 @@ const Parachord = () => {
     // there. Then drop its saved links, which would otherwise mark those
     // remotes as another playlist's (remotesClaimedElsewhere, #1717).
     const links = (await window.electron.syncLinks?.getAll?.().catch(() => ({}))) || {};
-    for (const t of stopSyncingTargets(playlist, links)) {
+    const stopTargets = stopSyncingTargets(playlist, links);
+    for (const t of stopTargets) {
       await window.electron.playlists.suppressSync(t.providerId, t.externalId);
+    }
+    // And untick them in each service's sync selection: saving a service's
+    // settings lifts the suppression of every ticked id (#911), and the Sync
+    // menu's switch saves them, so a deleted Apple Music playlist left ticked
+    // came back after the next save. The ref first, so a save in the same tick
+    // can't write the old selection back.
+    const unselected = unselectTargets(resolverSyncSettingsRef.current, stopTargets);
+    if (Object.keys(unselected).length) {
+      resolverSyncSettingsRef.current = { ...resolverSyncSettingsRef.current, ...unselected };
+      setResolverSyncSettings(prev => ({ ...prev, ...unselected }));
+      for (const [providerId, next] of Object.entries(unselected)) {
+        await window.electron.syncSettings.setProvider(providerId, next).catch((err) => console.error(`[Sync] Could not untick a deleted playlist in ${providerId}'s settings:`, err));
+      }
     }
     for (const providerId of Object.keys(links[playlist.id] || {})) {
       await window.electron.syncLinks.remove(playlist.id, providerId).catch(() => {});
