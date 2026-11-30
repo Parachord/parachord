@@ -1345,7 +1345,10 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
                   __lane: 'priority'
                 };
                 let bestMatch = null;
-                if (resolver.search && typeof resolver.search === 'function') {
+                // Same route as the first attempt: a plug-in that picks its
+                // own result (capabilities.resolvePicks) is asked once more
+                // through resolve, never re-picked by the shared matcher.
+                if (resolver.search && typeof resolver.search === 'function' && !resolver.capabilities?.resolvePicks) {
                   const query = `${canonicalArtist} ${canonicalTitle}`;
                   const results = await resolver.search(query, config);
                   if (results && results.length > 0) {

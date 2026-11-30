@@ -22322,7 +22322,7 @@ ${trackListXml}
           const answer = await resolver.resolve(artistName, track.title, track.album || null, config);
           const result = pickResolveAnswer(answer, { artist: artistName, title: track.title, album: track.album || null, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) });
           if (!result && answer && !Array.isArray(answer)) {
-            console.warn(`  ⚠️ ${resolver.name}: Rejecting "${answer.title}" by "${answer.artist}" — does not match "${track.title}" by "${track.artist}"`);
+            console.warn(`  ⚠️ ${resolver.name}: Rejecting "${answer.title}" by "${answer.artist}" — does not match "${track.title}" by "${artistName}"`);
           }
 
           if (signal?.aborted) return;
@@ -22592,24 +22592,33 @@ ${trackListXml}
           console.log(`  🚫 ${resolver.name}: Result blocklisted, searching for alternative...`);
           result = null;
 
-          // Fall back to search() to find a non-blocklisted alternative
-          if (resolver.search) {
-            try {
-              const searchResults = await resolver.search(`${artistName} ${track.title}`, config);
-              if (signal?.aborted) return;
-              if (Array.isArray(searchResults)) {
-                const unblocked = searchResults.filter(r => !blockedIds.includes(getSourceId(r)));
-                result = pickTrackMatch(unblocked, artistName, track.title, {
-                  album: track.album || null, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track),
-                }) || null;
-                if (result) {
-                  console.log(`  🔄 ${resolver.name}: Found alternative via search`);
-                }
-              }
-            } catch (searchError) {
-              if (searchError.name !== 'AbortError') {
-                console.error(`  ⚠️ ${resolver.name} search fallback error:`, searchError);
-              }
+          // Find a non-blocklisted alternative, by whichever route this plug-in
+          // picks with: search() + the shared matcher, unless the plug-in picks
+          // itself (capabilities.resolvePicks — Bandcamp's streamability check,
+          // SoundCloud's uploader rule), where only its resolve() knows.
+          const alternativeTarget = {
+            artist: artistName, title: track.title, album: track.album || null,
+            mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track),
+          };
+          const pickUnblocked = (list) => pickTrackMatch(
+            (Array.isArray(list) ? list : []).filter(r => !blockedIds.includes(getSourceId(r))),
+            artistName, track.title, alternativeTarget,
+          ) || null;
+          try {
+            if (resolver.search && !resolver.capabilities?.resolvePicks) {
+              result = pickUnblocked(await resolver.search(`${artistName} ${track.title}`, config));
+            } else if (resolver.resolve) {
+              const answer = await resolver.resolve(artistName, track.title, track.album || null, config);
+              const picked = pickResolveAnswer(answer, alternativeTarget);
+              result = picked && !blockedIds.includes(getSourceId(picked)) ? picked : pickUnblocked(answer);
+            }
+            if (signal?.aborted) return;
+            if (result) {
+              console.log(`  🔄 ${resolver.name}: Found alternative via ${resolver.capabilities?.resolvePicks ? 'resolve' : 'search'}`);
+            }
+          } catch (searchError) {
+            if (searchError.name !== 'AbortError') {
+              console.error(`  ⚠️ ${resolver.name} alternative lookup error:`, searchError);
             }
           }
         }

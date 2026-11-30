@@ -10,7 +10,7 @@
 // Lives here rather than in src/ because tools/dj-tools.js needs it and the main
 // process loads that file, while package.json leaves src/ out of the packaged app.
 
-const { normalizeStr, validateResolvedTrack } = require('./confidence-scoring');
+const { normalizeStr, validateResolvedTrack, sameArtistCredit } = require('./confidence-scoring');
 const { isOtherVersion } = require('./track-variants');
 const { normalizeAlbumTitle } = require('./album-title');
 
@@ -36,6 +36,12 @@ function withoutRemasterLabel(title) {
   return foldForLabel(title).replace(REMASTER_LABEL, '');
 }
 
+// The exact tier's artist half: the same normalized name, or the same credit
+// however it is joined.
+function sameCreditAs(resultArtist, targetArtist, normTargetArtist) {
+  return normalizeStr(resultArtist) === normTargetArtist || sameArtistCredit(resultArtist, targetArtist);
+}
+
 // How well a hit's album matches the one asked for, folded the way the album
 // page folds one (edition suffixes aside): 0 the same album, 1 unknown (a side
 // names none, so it neither wins nor loses), 2 a different album. Unknown sits
@@ -46,7 +52,13 @@ function albumRank(result, targetAlbum) {
   if (!targetAlbum) return 1;
   const found = normalizeAlbumTitle((result && result.album) || '');
   if (!found) return 1;
-  return found === targetAlbum ? 0 : 2;
+  if (found === targetAlbum) return 0;
+  // A near-equal album ranks with the equal one: a library tags "Great Cold
+  // Distance" where the request says "The Great Cold Distance", and without
+  // this the correctly tagged copy would rank below an UNTAGGED copy of the
+  // same recording, which is the one case a bare "no album" should not win.
+  const withoutArticle = (title) => title.replace(/^the/, '');
+  return withoutArticle(found) === withoutArticle(targetAlbum) ? 0 : 2;
 }
 
 function pickTrackMatch(results, targetArtist, targetTitle, { mbid, isrc, album } = {}) {
@@ -89,11 +101,16 @@ function pickTrackMatch(results, targetArtist, targetTitle, { mbid, isrc, album 
   // for a request of "The Great Cold Distance") and the track still has to
   // resolve.
   const targetAlbum = album ? normalizeAlbumTitle(album) : '';
+  // The artist half is the same *credit*, however the joiner spells it: a request
+  // for "Erykah Badu and The Alchemist" is the joint row, not the solo "Erykah
+  // Badu" row that containment would accept and that ranked above it
+  // (parachord#1258 step 1 review). A shared name is not the same credit.
   let best = null;
   let bestRank = 3;
   for (const r of results) {
     const title = targetLabelled ? r.title : withoutRemasterLabel(r.title);
-    if (normalizeStr(r.artist) !== normTargetArtist || normalizeStr(title) !== normTargetTitle) continue;
+    if (!sameCreditAs(r.artist, targetArtist, normTargetArtist)) continue;
+    if (normalizeStr(title) !== normTargetTitle) continue;
     const rank = albumRank(r, targetAlbum);
     if (rank < bestRank) {
       best = r;

@@ -6,13 +6,15 @@
 // package.json leaves src/ out of the packaged app — so it cannot reach into
 // src/renderer/lib. Same reason confidence-scoring.js lives here.
 //
-// The rule, unchanged: NFKD-fold and lower-case; drop an edition or format
+// The rule, unchanged: NFKD-fold and lower-case; drop a BRACKETED edition
 // suffix a service appends and the user's request usually lacks ("(Deluxe)",
-// "- Remastered", "[Expanded]", "- Single"); spell "&" as "and"; drop
-// punctuation and spaces. A title with no letters or digits at all ("÷", "+",
-// "×") folds to nothing and is then compared as written, so it can match
-// itself (the album page could not open Ed Sheeran's "÷ (Deluxe)" while main
-// opened it).
+// "[Expanded]", "(Remastered)"), and a trailing "- Single"/"- EP"/"- LP"; spell
+// "&" as "and"; drop punctuation and spaces. A dash-form edition label is NOT
+// dropped ("Help! - Remastered" folds to "helpremastered"): only the bracketed
+// ones and those three format words are. A title with no letters or digits at
+// all ("÷", "+", "×") folds to nothing and is then compared as written, so it
+// can match itself (the album page could not open Ed Sheeran's "÷ (Deluxe)"
+// while main opened it).
 
 const stripMarks = (s) => {
   let out = String(s || '');

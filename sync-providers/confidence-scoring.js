@@ -81,6 +81,19 @@ function _artistsMatch(a, b) {
   return _isSubset(namesA, namesB) || _isSubset(namesB, namesA);
 }
 
+// Is this the *same* credit, however the joiner spells it? Both sides list the
+// same names: "Erykah Badu and The Alchemist" is "Erykah Badu, The Alchemist",
+// while "Erykah Badu" alone is not (it shares a name, which is containment's
+// business, not identity's). The track matcher's exact tier uses this where it
+// used plain string equality, so a credit joined differently is still the same
+// artist's track and beats a solo or partial credit ranked above it
+// (parachord#1258 step 1 review; mirrored by mobile's selectBestMatch).
+function sameArtistCredit(a, b) {
+  const namesA = _creditedNames(a);
+  const namesB = _creditedNames(b);
+  return namesA.size > 0 && _isSubset(namesA, namesB) && _isSubset(namesB, namesA);
+}
+
 // A credit in brackets at the very end of a title: "Song (feat. A)", "Song [ft.
 // A]". Runs on _foldStr output. Brackets are required: a bare "ft" or "feat" can
 // be part of the title.
@@ -205,7 +218,7 @@ function pickConfidentMatch(originalTrack, candidates) {
 // canonical desktop source. The old app.js inline copies are gone (they were
 // hand-synced byte-copies; one had already drifted).
 if (typeof window !== 'undefined') {
-  window.ConfidenceScoring = { normalizeStr, validateResolvedTrack, calculateConfidence, MIN_CONFIDENCE_THRESHOLD, pickConfidentMatch, pickIsrc };
+  window.ConfidenceScoring = { normalizeStr, validateResolvedTrack, calculateConfidence, MIN_CONFIDENCE_THRESHOLD, pickConfidentMatch, pickIsrc, sameArtistCredit };
 }
 
 // Guarded: the renderer has no `module`, and an unguarded assignment threw
@@ -217,6 +230,7 @@ if (typeof module !== 'undefined' && module.exports) {
     calculateConfidence,
     MIN_CONFIDENCE_THRESHOLD,
     pickConfidentMatch,
+    sameArtistCredit,
     // The ISRC walk (top-level, else any source): exported for the paths that
     // run outside src/ (tools/), which cannot reach lib/track-isrc.js.
     pickIsrc,

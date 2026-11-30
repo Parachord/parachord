@@ -147,8 +147,11 @@ describe('the packaged app can load the matcher', () => {
   // in dev and jest, then crashes the packaged app at launch.
   test.each([
     'tools/dj-tools.js',
+    'tools/queue-add.js',
     'sync-providers/track-match.js',
     'sync-providers/track-variants.js',
+    'sync-providers/album-title.js',
+    'sync-providers/resolve-answer.js',
   ])('%s requires nothing under src/', (file) => {
     const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
     expect(source).not.toMatch(/require\(['"][^'"]*\bsrc\//);
@@ -254,8 +257,31 @@ describe('pickTrackMatch: the album breaks a tie', () => {
   });
 
   test('the same preference inside the containment tiers', () => {
-    const liveCut = { artist: 'Katatonia', title: 'Leaders (Live)', album: 'Live Consternation' };
-    const studioCut = { artist: 'Katatonia', title: 'Leaders (Album Version)', album: 'The Great Cold Distance' };
-    expect(pickTrackMatch([liveCut, studioCut], 'Katatonia', 'Leaders', { album: 'The Great Cold Distance' })).toBe(studioCut);
+    // No version word on either side, or isOtherVersion would drop one and the
+    // test would pass without the album mattering.
+    const otherPart = { artist: 'Katatonia', title: 'Leaders - Part 2', album: 'Live Consternation' };
+    const wantedPart = { artist: 'Katatonia', title: 'Leaders - Part 1', album: 'The Great Cold Distance' };
+    expect(pickTrackMatch([otherPart, wantedPart], 'Katatonia', 'Leaders', { album: 'The Great Cold Distance' })).toBe(wantedPart);
+  });
+
+  test('a near-equal album ranks with the equal one, so an untagged copy never wins', () => {
+    const untagged = { artist: 'Katatonia', title: 'Leaders' };
+    const taggedShorter = { artist: 'Katatonia', title: 'Leaders', album: 'Great Cold Distance' };
+    expect(pickTrackMatch([untagged, taggedShorter], 'Katatonia', 'Leaders', { album: 'The Great Cold Distance' }))
+      .toBe(taggedShorter);
+  });
+
+  test('a joint credit is the same artist however it is joined', () => {
+    // containment alone accepts the solo row (it shares the first name), and it
+    // used to rank above the joint one (parachord#1258 step 1 review).
+    const solo = { artist: 'Erykah Badu', title: 'Breezy' };
+    const joint = { artist: 'Erykah Badu, The Alchemist', title: 'Breezy' };
+    for (const asked of ['Erykah Badu and The Alchemist', 'Erykah Badu & The Alchemist', 'Erykah Badu, The Alchemist']) {
+      expect(pickTrackMatch([solo, joint], asked, 'Breezy')).toBe(joint);
+      expect(pickTrackMatch([joint, solo], asked, 'Breezy')).toBe(joint);
+    }
+    // A different collaboration is not the one asked for.
+    const otherJoint = { artist: 'Erykah Badu & Madlib', title: 'Breezy' };
+    expect(pickTrackMatch([solo, otherJoint], 'Erykah Badu and The Alchemist', 'Breezy')).toBe(solo);
   });
 });

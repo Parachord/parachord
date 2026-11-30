@@ -201,7 +201,15 @@ The corollary: **don't make the JS-fallback or auth-failed kill-switch session-p
 
 ### Android Parity Requirements (artist credit matching)
 
-`selectBestMatch` must also break ties the way desktop's `pickTrackMatch` now does: prefer a hit whose album agrees with the request's (`normalizeAlbumTitle`: edition suffixes aside, blank on either side meaning "no opinion", never a rejection), or one client plays a live recording where the other plays the studio cut — same artist, same title, 0.95 either way (parachord/parachord-mobile#719). `scoreConfidence` and `selectBestMatch` must apply the same artist and title rules as desktop's `validateResolvedTrack`, described under "Match Confidence + Selection Floor" in [playback.md](playback.md). Every row of `ARTIST_CREDIT_VECTORS` in `tests/helpers/artist-credit-vectors.js` must return the same score, in both directions. If mobile drifts, one client plays a source the other refuses for the same track, and the sync hydration paths mint an id on one client that the other won't.
+`selectBestMatch` must rank a list exactly the way desktop's `pickTrackMatch` does (`sync-providers/track-match.js`), or one client plays a live recording where the other plays the studio cut — same artist, same title, 0.95 either way. The order, in full (parachord/parachord-mobile#719):
+
+1. A result carrying the request's recording MBID, compared **lower-cased** on both sides (then ISRC). Identity beats every name rule.
+2. The exact tier: the same normalized title, and the artist either a plain normalized match or **the same credit however it is joined** (`sameArtistCredit`, `sync-providers/confidence-scoring.js`: the same set of credited names in any order — a request for "A and B" matches a result credited "A, B", and does *not* match a solo "A").
+3. A containment match that is not another version (`isOtherVersion`), then any containment match.
+4. In tiers 2 and 3 tie-break on the album, three ways, in this order: (a) the album asked for, or a near-equal one (a leading "The" aside, `normalizeAlbumTitle` for edition suffixes); (b) a result naming **no** album (a plug-in that omits it neither wins nor loses); (c) a result naming another album. Never a rejection on the album alone: a library tags an album its own way and the track still has to resolve.
+5. Below that, the plug-in's own order (what it returned first).
+
+Absent on both sides is "no opinion"; a result with no album ranks in (b), so it never beats (a) and never loses to (c). `scoreConfidence` and `selectBestMatch` must apply the same artist and title rules as desktop's `validateResolvedTrack`, described under "Match Confidence + Selection Floor" in [playback.md](playback.md). Every row of `ARTIST_CREDIT_VECTORS` in `tests/helpers/artist-credit-vectors.js` must return the same score, in both directions. If mobile drifts, one client plays a source the other refuses for the same track, and the sync hydration paths mint an id on one client that the other won't.
 
 ### Android Parity Requirements (recommendations provider capability)
 

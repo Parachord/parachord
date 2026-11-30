@@ -90,19 +90,27 @@ describe('pickResolveAnswer', () => {
         for (const entry of fs.readdirSync(path.join(ROOT, d), { withFileTypes: true })) {
           const rel = path.join(d, entry.name);
           if (entry.isDirectory()) walk(rel);
-          else if (/\.js$/.test(entry.name)) files.push(path.join(ROOT, rel));
+          else if (/\.js$/.test(entry.name) && !/\.generated\.js$/.test(entry.name)) files.push(path.join(ROOT, rel));
         }
       };
       walk(dir);
     }
-    const CALL = /(?:\b(resolver|plugin|prov|res)\.resolve|\[(?:'|")resolve(?:'|")\])\(/;
+    // Any `<receiver>.resolve(...)` — a short alias like `r.resolve(...)` would
+    // slip past a name list — minus the receivers that are something else in the
+    // renderer: a Promise, a deferred/job/waiter, a path, or a `*.current` ref.
+    const CALL = /\b([\w$]+(?:\.[\w$]+)*)\.resolve\(|\[(?:'|")resolve(?:'|")\]\(/;
+    const NOT_A_RESOLVER = /^(?:Promise|ask|job|waiter|w|path|deferred|_deferred)$/;
+    const isOtherResolve = (receiver) => NOT_A_RESOLVER.test(receiver) || /\.current$/.test(receiver);
     const unwrapped = [];
     let seen = 0;
     for (const file of files) {
       const lines = fs.readFileSync(file, 'utf8').split('\n');
       const calls = [];
       lines.forEach((line, i) => {
-        if (CALL.test(line) && !/^\s*\*/.test(line)) calls.push(i);
+        const hit = line.match(CALL);
+        if (!hit || /^\s*\*/.test(line)) return;
+        if (hit[1] && isOtherResolve(hit[1])) return;
+        calls.push(i);
       });
       seen += calls.length;
       calls.forEach((at, n) => {
@@ -115,5 +123,22 @@ describe('pickResolveAnswer', () => {
     }
     expect(seen).toBeGreaterThan(5);
     expect(unwrapped).toEqual([]);
+  });
+
+  test('the detector sees a short alias, and ignores another kind of resolve', () => {
+    const CALL = /\b([\w$]+(?:\.[\w$]+)*)\.resolve\(|\[(?:'|")resolve(?:'|")\]\(/;
+    const NOT_A_RESOLVER = /^(?:Promise|ask|job|waiter|w|path|deferred|_deferred)$/;
+    const sees = (line) => {
+      const hit = line.match(CALL);
+      if (!hit) return false;
+      if (hit[1] && (NOT_A_RESOLVER.test(hit[1]) || /\.current$/.test(hit[1]))) return false;
+      return true;
+    };
+    expect(sees('const r = await conflict.resolve(artist, title, album, config);')).toBe(true);
+    expect(sees("result = await resolver['resolve'](a, b, c, cfg);")).toBe(true);
+    expect(sees('return Promise.resolve(null);')).toBe(false);
+    expect(sees('const p = path.resolve(file);')).toBe(false);
+    expect(sees('for (const w of waiters) w.resolve();')).toBe(false);
+    expect(sees('playReadyRef.current.resolve();')).toBe(false);
   });
 });
