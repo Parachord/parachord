@@ -7017,10 +7017,11 @@ const Parachord = () => {
         if (hasAnswer(track, resolver)) return;
         try {
           const config = await getResolverConfig(resolver.id);
-          const result = pickResolveAnswer(
-            await resolver.resolve(track.artist, track.title, track.album, config),
-            { artist: track.artist, title: track.title, album: track.album, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) },
-          );
+          const answer = await resolver.resolve(track.artist, track.title, track.album, config);
+          const result = pickResolveAnswer(answer, { artist: track.artist, title: track.title, album: track.album, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) });
+          if (!result && answer && !Array.isArray(answer)) {
+            console.warn(`  ⚠️ ${resolver.name}: Rejecting "${answer.title}" by "${answer.artist}" — does not match "${track.title}" by "${track.artist}"`);
+          }
           if (!result) renewStaleMiss(track, resolver);
           if (result) {
             // Score before stamping. Wrong-artist matches collapse to 0.50
@@ -7055,10 +7056,11 @@ const Parachord = () => {
           if (answeredCount(track) >= enabledResolvers.length) continue;
           try {
             const config = await getResolverConfig(resolver.id);
-            const result = pickResolveAnswer(
-              await resolver.resolve(track.artist, track.title, track.album, config),
-              { artist: track.artist, title: track.title, album: track.album, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) },
-            );
+            const answer = await resolver.resolve(track.artist, track.title, track.album, config);
+            const result = pickResolveAnswer(answer, { artist: track.artist, title: track.title, album: track.album, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) });
+            if (!result && answer && !Array.isArray(answer)) {
+              console.warn(`  ⚠️ ${resolver.name}: Rejecting "${answer.title}" by "${answer.artist}" — does not match "${track.title}" by "${track.artist}"`);
+            }
             if (!result) renewStaleMiss(track, resolver);
             if (result) {
               const confidence = calculateConfidence(track, result);
@@ -7174,10 +7176,11 @@ const Parachord = () => {
       const resolvePromises = enabledResolvers.map(async (resolver) => {
         try {
           const config = await getResolverConfig(resolver.id);
-          const result = pickResolveAnswer(
-            await resolver.resolve(trackMeta.artist, trackMeta.title, trackMeta.album, config),
-            { artist: trackMeta.artist, title: trackMeta.title, album: trackMeta.album, mbid: trackMeta.mbid || trackMeta.recordingMbid, isrc: pickTrackIsrc(trackMeta) },
-          );
+          const answer = await resolver.resolve(trackMeta.artist, trackMeta.title, trackMeta.album, config);
+          const result = pickResolveAnswer(answer, { artist: trackMeta.artist, title: trackMeta.title, album: trackMeta.album, mbid: trackMeta.mbid || trackMeta.recordingMbid, isrc: pickTrackIsrc(trackMeta) });
+          if (!result && answer && !Array.isArray(answer)) {
+            console.warn(`  ⚠️ ${resolver.name}: Rejecting "${answer.title}" by "${answer.artist}" — does not match "${trackMeta.title}" by "${trackMeta.artist}"`);
+          }
           if (result) {
             const confidence = calculateConfidence(trackMeta, result);
             if (confidence < MIN_CONFIDENCE_THRESHOLD) {
@@ -17781,10 +17784,11 @@ ${trackListXml}
 
       try {
         const config = await getResolverConfig(resolver.id);
-        const result = pickResolveAnswer(
-          await resolver.resolve(track.artist, track.title, track.album, config),
-          { artist: track.artist, title: track.title, album: track.album, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) },
-        );
+        const answer = await resolver.resolve(track.artist, track.title, track.album, config);
+        const result = pickResolveAnswer(answer, { artist: track.artist, title: track.title, album: track.album, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) });
+        if (!result && answer && !Array.isArray(answer)) {
+          console.warn(`  ⚠️ ${resolver.name}: Rejecting "${answer.title}" by "${answer.artist}" — does not match "${track.title}" by "${track.artist}"`);
+        }
 
         if (result) {
           const confidence = calculateConfidence(track, result);
@@ -21876,10 +21880,11 @@ ${trackListXml}
 
       try {
         const config = await getResolverConfig(resolver.id);
-        const result = pickResolveAnswer(
-          await resolver.resolve(artistName, track.title, track.album || null, config),
-          { artist: artistName, title: track.title, album: track.album || null, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) },
-        );
+        const answer = await resolver.resolve(artistName, track.title, track.album || null, config);
+        const result = pickResolveAnswer(answer, { artist: artistName, title: track.title, album: track.album || null, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) });
+        if (!result && answer && !Array.isArray(answer)) {
+          console.warn(`  ⚠️ ${resolver.name}: Rejecting "${answer.title}" by "${answer.artist}" — does not match "${track.title}" by "${track.artist}"`);
+        }
 
         if (result) {
           // Use the canonical (artistName, track.title) we asked for as the
@@ -22311,10 +22316,11 @@ ${trackListXml}
           if (signal?.aborted) return;
 
           console.log(`  🔎 Trying ${resolver.id}...`);
-          const result = pickResolveAnswer(
-            await resolver.resolve(artistName, track.title, track.album || null, config),
-            { artist: artistName, title: track.title, album: track.album || null, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) },
-          );
+          const answer = await resolver.resolve(artistName, track.title, track.album || null, config);
+          const result = pickResolveAnswer(answer, { artist: artistName, title: track.title, album: track.album || null, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) });
+          if (!result && answer && !Array.isArray(answer)) {
+            console.warn(`  ⚠️ ${resolver.name}: Rejecting "${answer.title}" by "${answer.artist}" — does not match "${track.title}" by "${track.artist}"`);
+          }
 
           if (signal?.aborted) return;
 
@@ -22413,10 +22419,11 @@ ${trackListXml}
             result = pickResolveAnswer(hinted, resolveTarget);
             console.log(`  📎 Using sourceUrl hint for ${resolver.name}: ${track.sourceUrl}`);
           } else {
-            result = pickResolveAnswer(
-              await resolver.resolve(artistName, track.title, track.album || null, config),
-              resolveTarget,
-            );
+            const answer = await resolver.resolve(artistName, track.title, track.album || null, config);
+            result = pickResolveAnswer(answer, resolveTarget);
+            if (!result && answer && !Array.isArray(answer)) {
+              console.warn(`  ⚠️ ${resolver.name}: Rejecting "${answer.title}" by "${answer.artist}" — does not match "${track.title}" by "${artistName}"`);
+            }
           }
 
           // Check abort before processing result
@@ -22556,10 +22563,11 @@ ${trackListXml}
           result = pickResolveAnswer(hinted, resolveTarget);
           console.log(`  📎 Using sourceUrl hint for ${resolver.name}: ${track.sourceUrl}`);
         } else {
-          result = pickResolveAnswer(
-            await resolver.resolve(artistName, track.title, track.album || null, config),
-            resolveTarget,
-          );
+          const answer = await resolver.resolve(artistName, track.title, track.album || null, config);
+          result = pickResolveAnswer(answer, resolveTarget);
+          if (!result && answer && !Array.isArray(answer)) {
+            console.warn(`  ⚠️ ${resolver.name}: Rejecting "${answer.title}" by "${answer.artist}" — does not match "${track.title}" by "${artistName}"`);
+          }
         }
 
         // Check abort before processing result
@@ -22577,7 +22585,10 @@ ${trackListXml}
               const searchResults = await resolver.search(`${artistName} ${track.title}`, config);
               if (signal?.aborted) return;
               if (Array.isArray(searchResults)) {
-                result = searchResults.find(r => !blockedIds.includes(getSourceId(r))) || null;
+                const unblocked = searchResults.filter(r => !blockedIds.includes(getSourceId(r)));
+                result = pickTrackMatch(unblocked, artistName, track.title, {
+                  album: track.album || null, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track),
+                }) || null;
                 if (result) {
                   console.log(`  🔄 ${resolver.name}: Found alternative via search`);
                 }
@@ -29395,7 +29406,7 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
         const config = await getResolverConfig(resolverId);
         const resolved = pickResolveAnswer(
           await resolver.resolve(track.artist, track.name, null, config),
-          { artist: track.artist, title: track.name, album: track.album, mbid: track.mbid || track.recordingMbid },
+          { artist: track.artist, title: track.name, album: track.album, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) },
         );
 
         if (resolved) {

@@ -232,9 +232,19 @@ describe('pickTrackMatch: the album breaks a tie', () => {
     expect(pickTrackMatch([live, deluxe], 'Katatonia', 'Leaders', { album: 'The Great Cold Distance' })).toBe(deluxe);
   });
 
-  test('a hit with no album is not held against it', () => {
+  test('a hit with no album sits between the two: after one that agrees, before one that disagrees', () => {
     const noAlbum = { artist: 'Katatonia', title: 'Leaders' };
+    // After: a plug-in that omits the album (YouTube, some Subsonic views) must
+    // not beat a hit naming the album asked for.
+    expect(pickTrackMatch([noAlbum, studio], 'Katatonia', 'Leaders', { album: 'The Great Cold Distance' })).toBe(studio);
+    // Before: it is still a candidate once nothing agrees.
     expect(pickTrackMatch([live, noAlbum], 'Katatonia', 'Leaders', { album: 'The Great Cold Distance' })).toBe(noAlbum);
+  });
+
+  test('a symbol-only album is compared as written, so its own edition still wins', () => {
+    const deluxe = { artist: 'Ed Sheeran', title: 'Eraser', album: '÷ (Deluxe)' };
+    const live = { artist: 'Ed Sheeran', title: 'Eraser', album: 'Live at Wembley' };
+    expect(pickTrackMatch([live, deluxe], 'Ed Sheeran', 'Eraser', { album: '÷' })).toBe(deluxe);
   });
 
   test('the same preference inside the containment tiers', () => {

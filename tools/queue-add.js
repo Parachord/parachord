@@ -36,7 +36,11 @@ async function runQueueAdd(args, context) {
         targetArtist: track.artist,
         targetTitle: track.title
       });
-      const match = pickTrackMatch(results, track.artist, track.title);
+      const match = pickTrackMatch(results, track.artist, track.title, {
+        album: track.album,
+        mbid: track.mbid || track.recordingMbid,
+        isrc: track.isrc,
+      });
       if (match) {
         await context.playTrack(match);
         startedPlaying = true;

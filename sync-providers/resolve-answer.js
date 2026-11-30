@@ -8,11 +8,16 @@
 // track uses it: the pick then lives in one place instead of being re-decided
 // per call site.
 //
-// A single track is the plug-in having picked already: the platform's gate
-// (validateResolvedTrack) has the last word, exactly as before. A list is
-// ranked here with pickTrackMatch, and the plug-in's own order is the
-// tie-break among hits its scorer cannot separate (same artist and title, same
-// or an unknown album), so a service's relevance still counts.
+// Both shapes go through the same rule, pickTrackMatch: it is the one matcher
+// every other app-side pick uses, and its tiers already encode the platform's
+// gate. A single track is the plug-in having picked already, so it is the only
+// candidate; ranking a one-item list of it is what keeps the identity tier
+// (a matching ISRC or recording MBID is the same recording whatever the names
+// say — a "Various Artists / Track 1" rip against a real credit) working on
+// this path, which validateResolvedTrack alone would have dropped. A list is
+// ranked the same way, and the plug-in's own order is the tie-break among hits
+// its scorer cannot separate (same artist and title, same or an unknown
+// album), so a service's relevance still counts.
 //
 // This does not score anything: the caller computes confidence on the pick and
 // applies MIN_CONFIDENCE_THRESHOLD as it always did, so a list and a single
@@ -23,7 +28,6 @@
 // reference the mobile hosts port (`selectBestMatch`).
 
 const { pickTrackMatch } = require('./track-match');
-const { validateResolvedTrack } = require('./confidence-scoring');
 
 // `target` names the track that was asked for: { artist, title, album?, mbid?,
 // isrc? }. Returns the track to use, or null when the answer holds none that
@@ -32,11 +36,9 @@ const { validateResolvedTrack } = require('./confidence-scoring');
 // miss, and a plug-in that failed must have thrown instead.
 function pickResolveAnswer(answer, target = {}) {
   const { artist, title, album, mbid, isrc } = target || {};
-  if (Array.isArray(answer)) {
-    return pickTrackMatch(answer, artist, title, { mbid, isrc, album });
-  }
-  if (!answer || typeof answer !== 'object') return null;
-  return validateResolvedTrack(answer, artist, title) ? answer : null;
+  const candidates = Array.isArray(answer) ? answer : null;
+  if (!candidates && (!answer || typeof answer !== 'object')) return null;
+  return pickTrackMatch(candidates || [answer], artist, title, { mbid, isrc, album });
 }
 
 module.exports = { pickResolveAnswer };

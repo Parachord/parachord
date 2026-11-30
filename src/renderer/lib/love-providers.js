@@ -141,7 +141,11 @@ async function findLoveSource(plugin, track, config) {
   if (own) return own;
   if (typeof plugin.search !== 'function' || !track || !track.artist || !track.title) return null;
   const results = await plugin.search(`${track.artist} ${track.title}`, config);
-  return pickTrackMatch(Array.isArray(results) ? results : [], track.artist, track.title, { mbid: track.mbid, isrc: track.isrc }) || null;
+  return pickTrackMatch(Array.isArray(results) ? results : [], track.artist, track.title, {
+    album: track.album,
+    mbid: track.mbid || track.recordingMbid,
+    isrc: track.isrc,
+  }) || null;
 }
 
 // A plug-in implementing the contract in its own .axe. Signed in is its own

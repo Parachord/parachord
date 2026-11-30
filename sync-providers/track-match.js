@@ -36,13 +36,17 @@ function withoutRemasterLabel(title) {
   return foldForLabel(title).replace(REMASTER_LABEL, '');
 }
 
-// Which album a hit belongs to, folded the way the album page folds one
-// (edition suffixes aside). Blank is "no opinion", never "a different album".
-function albumAgrees(result, targetAlbum) {
-  const target = normalizeAlbumTitle(targetAlbum || '');
-  if (!target) return true;
+// How well a hit's album matches the one asked for, folded the way the album
+// page folds one (edition suffixes aside): 0 the same album, 1 unknown (a side
+// names none, so it neither wins nor loses), 2 a different album. Unknown sits
+// between the two on purpose: a plug-in that leaves `album` off a live cut must
+// not beat a hit that names the right album, and it must still be playable
+// after the hits that agree, because a library tags an album its own way.
+function albumRank(result, targetAlbum) {
+  if (!targetAlbum) return 1;
   const found = normalizeAlbumTitle((result && result.album) || '');
-  return !found || found === target;
+  if (!found) return 1;
+  return found === targetAlbum ? 0 : 2;
 }
 
 function pickTrackMatch(results, targetArtist, targetTitle, { mbid, isrc, album } = {}) {
@@ -73,37 +77,43 @@ function pickTrackMatch(results, targetArtist, targetTitle, { mbid, isrc, album 
   // album's copy of it, both tagged without a "(Live)"), so the name alone
   // cannot tell them apart and the plug-in's order decided which one played
   // (Katatonia's "Leaders" played live from Live Consternation while the studio
-  // album sat on the same server). A hit whose album matches is preferred; a
-  // hit naming another album is not rejected for that alone, since a library
-  // tags an album its own way ("Great Cold Distance" for a request of "The
-  // Great Cold Distance") and the track still has to resolve.
-  const exact = [];
+  // album sat on the same server). A hit whose album matches is preferred, then
+  // one that names no album at all, then one naming another album — never a
+  // rejection, since a library tags an album its own way ("Great Cold Distance"
+  // for a request of "The Great Cold Distance") and the track still has to
+  // resolve.
+  const targetAlbum = album ? normalizeAlbumTitle(album) : '';
+  let best = null;
+  let bestRank = 3;
   for (const r of results) {
     const title = targetLabelled ? r.title : withoutRemasterLabel(r.title);
-    if (normalizeStr(r.artist) === normTargetArtist && normalizeStr(title) === normTargetTitle) {
-      if (albumAgrees(r, album)) return r;
-      exact.push(r);
+    if (normalizeStr(r.artist) !== normTargetArtist || normalizeStr(title) !== normTargetTitle) continue;
+    const rank = albumRank(r, targetAlbum);
+    if (rank < bestRank) {
+      best = r;
+      bestRank = rank;
+      if (rank === 0) break;
     }
   }
-  if (exact.length > 0) return exact[0];
+  if (best) return best;
   // Tier 4: a contains match that is not another version (a cover, remix or
   // live cut the target title doesn't name). Tier 5: any contains match, so
   // "Song - Remastered"-style catalog titles and variant-only results still
-  // resolve. The album breaks a tie in both — the same preference as tier 3,
-  // and still never a rejection: a hit naming another album is tried after the
-  // ones that agree.
-  for (const wantAlbum of album ? [true, false] : [false]) {
+  // resolve. The album breaks a tie in both, in the same order as tier 3 —
+  // agreeing first, then a hit that names no album, then one that names another
+  // — and still never a rejection.
+  for (const wantRank of [0, 1, 2]) {
     for (const r of results) {
-      if ((!wantAlbum || albumAgrees(r, album)) &&
+      if (albumRank(r, targetAlbum) === wantRank &&
           !isOtherVersion(r, targetArtist, targetTitle) &&
           validateResolvedTrack(r, targetArtist, targetTitle)) {
         return r;
       }
     }
   }
-  for (const wantAlbum of album ? [true, false] : [false]) {
+  for (const wantRank of [0, 1, 2]) {
     for (const r of results) {
-      if ((!wantAlbum || albumAgrees(r, album)) && validateResolvedTrack(r, targetArtist, targetTitle)) {
+      if (albumRank(r, targetAlbum) === wantRank && validateResolvedTrack(r, targetArtist, targetTitle)) {
         return r;
       }
     }
