@@ -101,3 +101,13 @@ describe('main.js logs URLs through it', () => {
     expect(src).toContain(line);
   });
 });
+
+// Settings › About's "Copy Diagnostic Log" is the renderer's log as pasted
+// into bug reports: redacted as it's copied, and in the in-app view.
+test('the renderer\'s diagnostic log is redacted when it is copied or shown', () => {
+  const app = require('fs').readFileSync(require('path').join(__dirname, '../../src/renderer/app.js'), 'utf8');
+  const head = app.slice(0, app.indexOf("window.getDiagnosticLog = ") + 200);
+  expect(head).toContain("const { redactSecrets } = require('../../main-process/secret-redaction');");
+  expect(head).toContain("const text = redactSecrets(header + lines.join('\\n'));");
+  expect(head).toMatch(/window\.getDiagnosticLog = \(\) => buffer\.map\(e => \(\{ \.\.\.e, args: e\.args\.map\(a => \(typeof a === 'string' \? redactSecrets\(a\) : a\)\) \}\)\);/);
+});

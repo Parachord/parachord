@@ -17,6 +17,8 @@
 // IMPORTANT: this block runs BEFORE any other code can call console.log,
 // so every subsequent console call is captured. Don't move it.
 (() => {
+  // Credentials out of what's copied (main-process/secret-redaction.js, #1737).
+  const { redactSecrets } = require('../../main-process/secret-redaction');
   const MAX_ENTRIES = 2000;
   const buffer = [];
   // Snapshot the originals BEFORE we overwrite them. Order matters: any
@@ -71,7 +73,10 @@
       ``.padEnd(60, '-'),
       ``,
     ].join('\n');
-    const text = header + lines.join('\n');
+    // Redacted as it's copied (#1737): this is what goes into bug reports,
+    // and log lines can hold a URL with a key or token in it. Done here, not
+    // per call, so logging costs nothing extra.
+    const text = redactSecrets(header + lines.join('\n'));
     try {
       await navigator.clipboard.writeText(text);
     } catch (err) {
@@ -81,7 +86,7 @@
   };
 
   // Expose getter (no clipboard side-effect) for in-app rendering.
-  window.getDiagnosticLog = () => buffer.slice();
+  window.getDiagnosticLog = () => buffer.map(e => ({ ...e, args: e.args.map(a => (typeof a === 'string' ? redactSecrets(a) : a)) }));
 })();
 
 const { useState, useEffect, useRef, useCallback, useMemo } = React;

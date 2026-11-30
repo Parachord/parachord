@@ -55,5 +55,6 @@ The main process logs to stdout, which people see when Parachord runs from a ter
 - **The protocol handlers:** every incoming `parachord://` link, an OAuth redirect's `code` and `state` included.
 - **The extension's URL messages.**
 - **The marketplace download URL.**
+- **The renderer's diagnostic log:** Settings › About's **Copy Diagnostic Log** (`window.copyDiagnosticLog`, #769) is redacted as it's copied, and `getDiagnosticLog` redacts the lines it returns for the in-app view. Nothing is done per log call, so logging costs nothing extra.
 
 It is a port of mobile's `SecretRedaction` (parachord-mobile#910), with the same lists and its test vectors (`tests/main-process/secret-redaction.test.js`), so change both together. What a caller gets back is never redacted; only the log line is. A new log line that prints a URL uses it too.
