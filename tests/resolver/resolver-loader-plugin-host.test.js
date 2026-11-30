@@ -23,7 +23,7 @@ const axe = (requires, implementation = {}) => ({
   implementation: { readHost: 'function () { return this.host; }', ...implementation },
 });
 
-const CORE = ['appVersion', 'getConfig', 'openExternal', 'platform'];
+const CORE = ['appVersion', 'getConfig', 'openExternal', 'platform', 'saveConfig'];
 
 describe('this.host', () => {
   test('a plugin that declares nothing gets the core only, even when the host has bridges', () => {
@@ -133,5 +133,42 @@ describe('this.host', () => {
     const callers = { getConfig: async () => ({}) };
     await loader.initResolver('probe', {}, callers);
     expect(loader.getResolver('probe').seen).toBe(callers);
+  });
+});
+
+// saveConfig(patch): a plug-in saves its own settings (#1727: Plex's sign-in
+// keeps its token there). Bound to the plug-in's id; the host merges the
+// patch into what's stored, by the loader's one rule.
+describe('this.host.saveConfig', () => {
+  const load = (over) => new ResolverLoader({ host: supplier(over) }).createResolverInstance(axe());
+
+  test('hands the host its own id and a copy of the patch, and answers the saved settings', async () => {
+    const saveConfig = jest.fn(async (id, patch) => ({ saved: id, ...patch }));
+    const r = load({ saveConfig });
+    const patch = { authToken: 't', username: 'me' };
+    await expect(r.host.saveConfig(patch)).resolves.toEqual({ saved: 'probe', authToken: 't', username: 'me' });
+    expect(saveConfig).toHaveBeenCalledWith('probe', { authToken: 't', username: 'me' });
+    expect(saveConfig.mock.calls[0][1]).not.toBe(patch);
+  });
+
+  test('refuses anything but a plain, JSON-safe object of a sane size', async () => {
+    const saveConfig = jest.fn(async () => ({}));
+    const r = load({ saveConfig });
+    for (const bad of [null, 'x', 5, [], new Date(), { f: () => 1 }, { n: NaN }, { big: 'x'.repeat(70000) }]) {
+      await expect(r.host.saveConfig(bad)).rejects.toThrow();
+    }
+    await expect(r.host.saveConfig(JSON.parse('{"__proto__":{"polluted":true}}'))).rejects.toThrow();
+    expect(saveConfig).not.toHaveBeenCalled();
+  });
+
+  test('a host that can\'t save says so', async () => {
+    const r = load({ saveConfig: undefined });
+    await expect(r.host.saveConfig({ a: 1 })).rejects.toThrow(/can’t save/);
+  });
+
+  test('mergeConfigPatch: keys set, null removes, undefined leaves alone, nothing else touched', () => {
+    expect(ResolverLoader.mergeConfigPatch({ a: 1, b: 2, c: 3 }, { a: 9, b: null, c: undefined, d: { x: 1 } }))
+      .toEqual({ a: 9, c: 3, d: { x: 1 } });
+    expect(ResolverLoader.mergeConfigPatch(undefined, { a: 1 })).toEqual({ a: 1 });
   });
 });

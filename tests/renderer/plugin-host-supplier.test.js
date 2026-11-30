@@ -35,9 +35,27 @@ describe('desktopPluginHostSupplier', () => {
     expect(desktopPluginHostSupplier({}).appVersion()).toBeNull();
   });
 
+  test('saveConfig goes to the save callback with the plug-in\'s id', async () => {
+    const save = jest.fn(async (id, patch) => ({ id, ...patch }));
+    const s = desktopPluginHostSupplier({}, () => ({}), save);
+    await expect(s.saveConfig('plex', { authToken: 't' })).resolves.toEqual({ id: 'plex', authToken: 't' });
+    expect(save).toHaveBeenCalledWith('plex', { authToken: 't' });
+    expect(desktopPluginHostSupplier({}, () => ({})).saveConfig).toBeUndefined();
+  });
+
   test('app.js builds the loader with it', () => {
     const app = fs.readFileSync(path.join(__dirname, '../../src/renderer/app.js'), 'utf8');
-    expect(app).toMatch(/new ResolverLoader\(\{\s*host: desktopPluginHostSupplier\(window,/);
+    expect(app).toMatch(/new ResolverLoader\(\{\s*host: desktopPluginHostSupplier\(\s*window,/);
     expect(app).not.toMatch(/new ResolverLoader\(\)/);
   });
+});
+
+test('app.js gives the supplier a save that merges into the stored settings, never the effective ones', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../../src/renderer/app.js'), 'utf8');
+  expect(src).toMatch(/savePluginConfigPatchRef\.current \? savePluginConfigPatchRef\.current\(id, patch\)/);
+  const fn = src.slice(src.indexOf('const savePluginConfigPatch = async'), src.indexOf('savePluginConfigPatchRef.current = savePluginConfigPatch;'));
+  expect(fn).toMatch(/window\.electron\.store\.get\('meta_service_configs'\)/);
+  expect(fn).toMatch(/ResolverLoader\.mergeConfigPatch\(stored\[pluginId\], patch\)/);
+  expect(fn).toMatch(/delete resolverConfigCache\.current\[pluginId\]/);
+  expect(fn).not.toMatch(/getResolverConfig/);
 });
