@@ -2,16 +2,16 @@
   "manifest": {
     "id": "plex",
     "name": "Plex",
-    "version": "0.4.0",
+    "version": "0.5.0",
     "author": "JP Hastings-Spital (@jphastings)",
-    "description": "Search and stream music from your Plex Media Servers. Sign in with your Plex account, then pick which music libraries to include.",
+    "description": "Search and stream music from your Plex Media Servers. Sign in with your Plex account; every music library is used until you choose which.",
     "icon": "▶",
     "color": "#E5A00D",
     "requirement": "Needs a Plex Media Server with a music library. Sign in with your Plex account.",
     "homepage": "https://plex.tv",
     "email": "jp@byjp.me",
     "minAppVersion": {
-      "desktop": "0.9.13"
+      "desktop": "0.9.15"
     }
   },
   "capabilities": {
@@ -20,13 +20,18 @@
     "stream": true,
     "browse": false,
     "urlLookup": true,
-    "mobile": false,
     "html5Stream": true,
     "lovedTracks": true,
     "library": true,
-    "playlists": true
+    "playlists": true,
+    "status": true
   },
-  "loves": { "contract": 1, "verb": "Like", "needs": "serviceId", "canImport": true },
+  "loves": {
+    "contract": 1,
+    "verb": "Like",
+    "needs": "serviceId",
+    "canImport": true
+  },
   "urlPatterns": [
     "app.plex.tv/desktop*",
     "app.plex.tv/web*"
@@ -34,6 +39,7 @@
   "settings": {
     "requiresAuth": true,
     "authType": "custom",
-    "configurable": {}
+    "configurable": {},
+    "signInPromptHint": "Plex opens in your browser. Approve Parachord there, then come back."
   }
 }
