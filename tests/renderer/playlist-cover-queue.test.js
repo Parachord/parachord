@@ -62,3 +62,28 @@ describe('app.js cover effect (source pins)', () => {
     expect(app).not.toContain('for (const playlist of playlists) {\n        // Skip if we already have covers for this playlist');
   });
 });
+
+// Daily Brew (2026-11-30): a pull rebuilt its tracks every day, but its full
+// mosaic was cached for 30 days by id alone, so the cards kept yesterday's
+// covers. A mosaic built before the tracks last changed is stale.
+describe('a mosaic built before the tracks changed is fetched again', () => {
+  const { coverIsStale } = require('../../src/renderer/lib/playlist-cover-queue');
+  const full = (timestamp) => ({ covers: ['a', 'b', 'c', 'd'], timestamp });
+
+  test('coverIsStale: older than the tracks is stale; newer, or no stamp, is not', () => {
+    expect(coverIsStale(full(100), { tracksChangedAt: 200 })).toBe(true);
+    expect(coverIsStale(full(300), { tracksChangedAt: 200 })).toBe(false);
+    expect(coverIsStale(full(100), {})).toBe(false);
+    expect(coverIsStale(null, { tracksChangedAt: 200 })).toBe(false);
+    expect(coverIsStale({ covers: ['a'] }, { tracksChangedAt: 200 })).toBe(false); // no build time: unknown, kept
+  });
+
+  test('coverFetchOrder takes a full mosaic again once its tracks changed', () => {
+    const playlists = [
+      { id: 'daily', tracks: [{}], tracksChangedAt: 200 },
+      { id: 'steady', tracks: [{}], tracksChangedAt: 50 },
+    ];
+    const cache = { daily: full(100), steady: full(100) };
+    expect(q.coverFetchOrder(playlists, cache, new Set()).map(p => p.id)).toEqual(['daily']);
+  });
+});

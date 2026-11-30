@@ -37,13 +37,23 @@ function coverAttemptKey(p) {
 // The playlists to fetch covers for, freshest first (ties keep list order).
 // Leaves out a playlist whose cache entry already has a full mosaic, and one
 // already tried for its current tracks (`tried`, a Set of coverAttemptKey).
+// A cached mosaic built before the playlist's tracks last changed
+// (tracksChangedAt, which the store stamps on every write that changes them,
+// a pull's included). It was cached by id alone for 30 days, so a playlist a
+// service rebuilds every day (Daily Brew) kept yesterday's covers.
+function coverIsStale(entry, playlist) {
+  const changedAt = playlist && Number(playlist.tracksChangedAt);
+  const builtAt = entry && Number(entry.timestamp);
+  return !!(changedAt && builtAt && builtAt < changedAt);
+}
+
 function coverFetchOrder(playlists, cache, tried) {
   return (playlists || [])
     .map((p, i) => ({ p, i }))
     .filter(({ p }) => {
       if (!p || p.id == null) return false;
       const entry = cache && cache[p.id];
-      if (entry && Array.isArray(entry.covers) && entry.covers.length >= FULL_MOSAIC) return false;
+      if (entry && Array.isArray(entry.covers) && entry.covers.length >= FULL_MOSAIC && !coverIsStale(entry, p)) return false;
       return !(tried && tried.has(coverAttemptKey(p)));
     })
     .map((x) => ({ ...x, f: playlistFreshness(x.p) }))
@@ -51,4 +61,4 @@ function coverFetchOrder(playlists, cache, tried) {
     .map((x) => x.p);
 }
 
-module.exports = { cachedCoversToSeed, coverAttemptKey, coverFetchOrder };
+module.exports = { cachedCoversToSeed, coverAttemptKey, coverFetchOrder, coverIsStale };
