@@ -100,7 +100,7 @@ describe('isOtherVersion (renderer)', () => {
     expect(isOtherVersion({ artist, title }, targetArtist, targetTitle)).toBe(expected);
   });
 
-    // The plug-ins that still pick their own result keep a copy of this list;
+  // The plug-ins that still pick their own result keep a copy of this list;
   // Subsonic never had one, and Amazon Music's went with its picker in 1.26.0
   // (parachord#1258 step 2).
   test.each(['bandcamp', 'soundcloud'])('the %s plugin keeps the same word list and slash check (plugin functions cannot require renderer modules)', (id) => {

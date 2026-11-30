@@ -186,6 +186,10 @@ describe('search and resolve on Prime', () => {
     // short by design — the plug-in no longer narrows it further.
     expect(Array.isArray(found)).toBe(true);
     expect(found[0]).toMatchObject({ amazonAsin: 'B000000002', title: 'Around the World', artist: 'Daft Punk' });
+    // The point of the test: on Prime every row is one the account owns — the
+    // plug-in no longer narrows the list, the search already did.
+    const owned = new Set(['B000000001', 'B000000002', 'B000000003']);
+    expect(found.every((row) => owned.has(row.amazonAsin))).toBe(true);
     expect(searchLoads()).toHaveLength(0);
     // The walk asked for page 2 with the first page's token.
     expect(replays.map((b) => b.variables.afterCursor)).toEqual([undefined, 'tok-2']);

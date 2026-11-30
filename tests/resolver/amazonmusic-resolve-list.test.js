@@ -152,6 +152,63 @@ describe('amazonmusic resolve hands its results to the app', () => {
       .toBe('STUDIO');
   });
 
+  // The picking rules that used to live in this plug-in's PASS-1/2/3 ranking
+  // (and in plugin-credit-match.test.js), now asserted against the picker that
+  // owns them, over Amazon's own rows.
+  const pickAmong = async (rows, artist, title, album = null) => {
+    serve(rows);
+    return pickResolveAnswer(await resolve(artist, title, album), { artist, title, album });
+  };
+
+  test('a live or remixed version never beats the exact title', async () => {
+    const hit = await pickAmong([
+      { asin: 'L', artist: 'Daft Punk', title: 'Around the World (Live 2007)' },
+      { asin: 'R', artist: 'Daft Punk', title: 'Around the World (Remix)' },
+      { asin: 'E', artist: 'Daft Punk', title: 'Around the World' },
+    ], 'Daft Punk', 'Around the World');
+    expect(hit.amazonAsin).toBe('E');
+  });
+
+  test('without an exact match, a non-variant containment match beats a variant', async () => {
+    const hit = await pickAmong([
+      { asin: 'K', artist: 'Daft Punk', title: 'Around the World (Karaoke Version)' },
+      { asin: 'M', artist: 'Daft Punk', title: 'Around the World - Remastered' },
+    ], 'Daft Punk', 'Around the World');
+    expect(hit.amazonAsin).toBe('M');
+  });
+
+  test('a variant is still used when it is the only containment match', async () => {
+    const hit = await pickAmong([
+      { asin: 'L', artist: 'Daft Punk', title: 'Around the World (Live)' },
+    ], 'Daft Punk', 'Around the World');
+    expect(hit.amazonAsin).toBe('L');
+  });
+
+  test('a version word the request names is not held against a result', async () => {
+    expect((await pickAmong([
+      { asin: 'S', artist: 'Oasis', title: 'Live Forever' },
+    ], 'Oasis', 'Live Forever')).amazonAsin).toBe('S');
+    // Asked for the live cut, both rows are candidates and the asked-for one wins.
+    expect((await pickAmong([
+      { asin: 'P', artist: 'Daft Punk', title: 'Around the World' },
+      { asin: 'L', artist: 'Daft Punk', title: 'Around the World (Live)' },
+    ], 'Daft Punk', 'Around the World (Live)')).amazonAsin).toBe('L');
+  });
+
+  test('a joint credit is the same artist however it is joined', async () => {
+    const hit = await pickAmong([
+      { asin: 'SOLO', artist: 'Erykah Badu', title: 'Breezy' },
+      { asin: 'JOINT', artist: 'Erykah Badu & The Alchemist', title: 'Breezy' },
+    ], 'Erykah Badu and The Alchemist', 'Breezy');
+    expect(hit.amazonAsin).toBe('JOINT');
+  });
+
+  test('a non-Latin title stays intact through the pick', async () => {
+    serve([{ asin: 'B9', title: 'На рахунок три', artist: 'Tember Blanche', album: 'На рахунок три' }]);
+    expect(pickResolveAnswer(await resolve('Tember Blanche', 'На рахунок три'),
+      { artist: 'Tember Blanche', title: 'На рахунок три' }).amazonAsin).toBe('B9');
+  });
+
   test('the search is still the quoted by-form over the songs page', async () => {
     const { load } = serve([STUDIO]);
     await resolve('Daft Punk', 'Around the World');
