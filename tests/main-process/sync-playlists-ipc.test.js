@@ -242,6 +242,18 @@ describe('a push keeps a copy\'s marker in its description (#1707)', () => {
     expect(details).toEqual([{ name: 'Road Trip', description: 'Songs. Synced by Parachord from Spotify \u00b7 https://open.spotify.com/playlist/abc' }]);
   });
 
+  test('a copy of a plug-in playlist keeps the marker the app named (#1710)', async () => {
+    const details = [];
+    const { handlers, store } = makeHarness({
+      allProviders: real,
+      storeData: LB_STORE,
+      provider: { updatePlaylistDetails: async (id, d) => { details.push(d); } },
+    });
+    store.getPlaylist = () => ({ id: 'plex-1', title: 'Mix', description: 'Mix.', source: 'plex-import' });
+    await handlers.get('sync:push-playlist')(null, 'listenbrainz', 'lb-1', [{ artist: 'A', title: 'T', mbid: 'm' }], { name: 'Mix', description: 'Mix.', localPlaylistId: 'plex-1', copySource: { serviceName: 'Subsonic', link: null } });
+    expect(details).toEqual([{ name: 'Mix', description: 'Mix. Synced by Parachord from Subsonic' }]);
+  });
+
   test('a push back to the source sends its text as is', async () => {
     const details = [];
     const { handlers, store } = makeHarness({

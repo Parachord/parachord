@@ -23,22 +23,33 @@ const rankOf = (provider) => provider?.playlistRules?.sourceRank;
 /**
  * The description a copy of `playlist` gets on `targetProviderId`: its own
  * text, then the marker naming its source, when the source is a playlist on
- * another sync provider. A playlist made here (no service source) keeps its
- * text as is, and so does a push back to the source itself.
+ * another sync provider. A playlist with no such source can still be named by
+ * `copySource`, which the app works out from the plug-in registry for a link
+ * import (src/renderer/lib/copy-source.js, #1710): a sync-provider source
+ * always wins over it. A playlist made here (neither) keeps its text as is,
+ * and so does a push back to the source itself.
  * @param {object} playlist - the local playlist record
  * @param {string} targetProviderId
  * @param {object[]} providers - the sync providers
+ * @param {{ serviceName: string, link?: string|null }|null} [copySource]
  * @returns {string}
  */
-function copyDescription(playlist, targetProviderId, providers) {
+function copyDescription(playlist, targetProviderId, providers, copySource = null) {
   const own = playlist?.description || '';
+  const target = byId(providers, targetProviderId);
   const sourceId = playlist?.syncedFrom?.resolver;
   const externalId = playlist?.syncedFrom?.externalId;
   const source = byId(providers, sourceId);
-  if (!source || !externalId || sourceId === targetProviderId) return own;
-  const target = byId(providers, targetProviderId);
-  const link = typeof source.playlistUrl === 'function' ? source.playlistUrl(externalId) : null;
-  const marker = markerLine({ serviceName: source.displayName || sourceId, link });
+  let marker = null;
+  if (source && externalId) {
+    if (sourceId === targetProviderId) return own;
+    const link = typeof source.playlistUrl === 'function' ? source.playlistUrl(externalId) : null;
+    marker = markerLine({ serviceName: source.displayName || sourceId, link });
+  } else if (copySource && typeof copySource.serviceName === 'string' && copySource.serviceName.trim()) {
+    const link = typeof copySource.link === 'string' && /^https?:\/\/\S+$/i.test(copySource.link.trim()) ? copySource.link.trim() : null;
+    marker = markerLine({ serviceName: copySource.serviceName.trim().slice(0, 100), link });
+  }
+  if (!marker) return own;
   return withMarker(own, marker, target?.playlistRules?.descriptionMaxLength);
 }
 
