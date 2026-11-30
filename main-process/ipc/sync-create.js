@@ -36,6 +36,7 @@ function registerSyncCreateIpc({
   syncLinks,
   getLocalPlaylist = () => null,
   getLocalPlaylists = () => [],
+  getSuppressedPlaylists = () => ({}),
 }) {
   const { getSyncLinks, setSyncLink, removeSyncLink } = syncLinks;
 
@@ -232,7 +233,11 @@ ipcMain.handle('sync:create-playlist', async (event, providerId, name, descripti
     }
     if (remote.length > 0) {
       const normalized = (name || '').trim().toLowerCase();
-      const sameName = remote.filter(p => p.isOwnedByUser && (p.name || '').trim().toLowerCase() === normalized);
+      // A remote whose playlist was deleted here and kept on the service is
+      // suppressed (Stop syncing): it belongs to that deleted playlist, so a
+      // same-named playlist makes its own copy rather than taking it over.
+      const suppressedIds = new Set(((getSuppressedPlaylists() || {})[providerId] || []).map(String));
+      const sameName = remote.filter(p => p.isOwnedByUser && (p.name || '').trim().toLowerCase() === normalized && !suppressedIds.has(String(p.externalId)));
       // A same-name playlist that's another local playlist's source or mirror
       // is that playlist's, never this one's copy: linking it pushed these
       // tracks over it and left one remote under two playlists (#1716). When
