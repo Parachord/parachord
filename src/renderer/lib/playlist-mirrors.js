@@ -28,4 +28,26 @@ function pushMirrors(playlist) {
   return Object.keys(playlist.syncedTo).filter((pid) => pid !== source && playlist.syncedTo[pid]);
 }
 
-module.exports = { PROVIDER_LABEL, getPlaylistMirrorTargets, pushMirrors };
+// Every remote a playlist has, for deleting it here: its source, its mirrors,
+// and any durable link (sync_playlist_links) that syncedTo lost, each once.
+// Stop syncing suppresses them all. Suppressing only the source let a mirror
+// come back: ListenBrainz's sync imports every playlist you have there, and a
+// mirror whose playlist is gone has nothing left to match, so it came in as a
+// new playlist on the next sync.
+function stopSyncingTargets(playlist, links) {
+  if (!playlist) return [];
+  const seen = new Set();
+  const out = [];
+  const add = (providerId, externalId) => {
+    if (!providerId || externalId === undefined || externalId === null || externalId === '') return;
+    const key = `${providerId}\u0000${externalId}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ providerId, externalId: String(externalId) });
+  };
+  for (const t of getPlaylistMirrorTargets(playlist)) add(t.providerId, t.externalId);
+  for (const [providerId, link] of Object.entries((links && links[playlist.id]) || {})) add(providerId, link && link.externalId);
+  return out;
+}
+
+module.exports = { PROVIDER_LABEL, getPlaylistMirrorTargets, pushMirrors, stopSyncingTargets };

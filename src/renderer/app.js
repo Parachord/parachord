@@ -2081,7 +2081,7 @@ const { PluginSettingsDialog } = require('./components/plugin-settings-dialog');
 // A meta service's entry in metaServices, from its .axe (lib/meta-service.js).
 const { metaServiceFromAxe } = require('./lib/meta-service');
 const { servicesWithCapability, hasScrobblerConnected: hasScrobblerConnectedTo } = require('./lib/ai-services');
-const { PROVIDER_LABEL, getPlaylistMirrorTargets } = require('./lib/playlist-mirrors');
+const { PROVIDER_LABEL, getPlaylistMirrorTargets, stopSyncingTargets } = require('./lib/playlist-mirrors');
 // A playlist's own cover in XSPF (#1410): read from a document's playlist-level
 // <image> only when it's a public http(s) URL, and written back out on export.
 const { playlistImageUrl, playlistImageXml, withPlaylistImage } = require('./lib/xspf-image');
@@ -5915,9 +5915,18 @@ const Parachord = () => {
 
     const targets = getPlaylistMirrorTargets(playlist);
 
-    // Suppress future re-sync of the source so it doesn't reimport.
-    if (playlist.syncedFrom?.resolver && playlist.syncedFrom?.externalId) {
-      await window.electron.playlists.suppressSync(playlist.syncedFrom.resolver, playlist.syncedFrom.externalId);
+    // Keep every remote it had from coming back: its source and its mirrors,
+    // and any saved link syncedTo lost (lib/playlist-mirrors.js
+    // stopSyncingTargets). Suppressing only the source let a ListenBrainz
+    // mirror return as a new playlist, since that sync imports every playlist
+    // there. Then drop its saved links, which would otherwise mark those
+    // remotes as another playlist's (remotesClaimedElsewhere, #1717).
+    const links = (await window.electron.syncLinks?.getAll?.().catch(() => ({}))) || {};
+    for (const t of stopSyncingTargets(playlist, links)) {
+      await window.electron.playlists.suppressSync(t.providerId, t.externalId);
+    }
+    for (const providerId of Object.keys(links[playlist.id] || {})) {
+      await window.electron.syncLinks.remove(playlist.id, providerId).catch(() => {});
     }
 
     // Delete from every mirror/source if requested (best-effort; surface the

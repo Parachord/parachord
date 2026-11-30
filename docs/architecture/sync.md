@@ -8,7 +8,7 @@
 - `syncSetupModal` (L5361): Multi-step wizard (options -> playlists -> syncing -> complete)
 - Providers: spotify, applemusic (primary); also librefm, listenbrainz for scrobbling
 - Settings loaded via `window.electron.syncSettings.load()`, saved per-provider via `.setProvider()`
-- `suppressSync(providerId, externalId)`: Prevents future auto-sync for a removed playlist
+- `suppressSync(providerId, externalId)`: Prevents future auto-sync for a removed playlist. Deleting a synced playlist here (the delete dialog's Stop syncing or Delete from … too) suppresses **every** remote it had, not only its source: its source, its mirrors and any durable link (`stopSyncingTargets` in `src/renderer/lib/playlist-mirrors.js`), then removes its durable links. Suppressing only the source let a ListenBrainz mirror come back as a new playlist, since that sync imports every playlist there and a mirror whose playlist is gone has nothing to match.
 
 ### Playlist Sync Data Model
 
