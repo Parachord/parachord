@@ -22425,7 +22425,8 @@ ${trackListXml}
             result = pickResolveAnswer(hinted, resolveTarget);
             if (result) console.log(`  📎 Using sourceUrl hint for ${resolver.name}: ${track.sourceUrl}`);
             else console.warn(`  ⚠️ ${resolver.name}: Rejecting the sourceUrl hint for "${track.title}"`);
-          } else {
+          }
+          if (!result) {
             const answer = await resolver.resolve(artistName, track.title, track.album || null, config);
             result = pickResolveAnswer(answer, resolveTarget);
             if (!result && answer && !Array.isArray(answer)) {
@@ -22573,7 +22574,8 @@ ${trackListXml}
           result = pickResolveAnswer(hinted, resolveTarget);
           if (result) console.log(`  📎 Using sourceUrl hint for ${resolver.name}: ${track.sourceUrl}`);
           else console.warn(`  ⚠️ ${resolver.name}: Rejecting the sourceUrl hint for "${track.title}"`);
-        } else {
+        }
+        if (!result) {
           const answer = await resolver.resolve(artistName, track.title, track.album || null, config);
           result = pickResolveAnswer(answer, resolveTarget);
           if (!result && answer && !Array.isArray(answer)) {

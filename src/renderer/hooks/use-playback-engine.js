@@ -189,7 +189,7 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
 
   // Confidence module side-load (dual-load in index.html / require in sync
   // providers); reading inside the hook body keeps it call-time safe.
-  const { MIN_CONFIDENCE_THRESHOLD } = window.ConfidenceScoring;
+  const { MIN_CONFIDENCE_THRESHOLD, calculateConfidence } = window.ConfidenceScoring;
 
   const {
     loadedResolversRef,
@@ -1276,10 +1276,14 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
             if (bestMatch) {
               freshSources[resolver.id] = {
                 ...bestMatch,
-                // Canonical "both-axis fuzzy validated" tier; matches
-                // calculateConfidence and tests/helpers/confidence-scoring.js.
-                // Resolver-supplied higher values (e.g. 1.0 direct-ID) are preserved.
-                confidence: bestMatch.confidence || 0.95,
+                // Canonical tiers: 1.0 for the identity tier (same ISRC or
+                // recording MBID), else the 0.95 "both-axis fuzzy validated"
+                // one matches calculateConfidence and
+                // tests/helpers/confidence-scoring.js. max() keeps a
+                // single-axis answer at 0.95, never lower, and a
+                // resolver-supplied higher value (a direct-ID 1.0) is kept.
+                confidence: bestMatch.confidence
+                  || Math.max(0.95, (calculateConfidence && calculateConfidence(trackOrSource, bestMatch)) || 0),
                 resolvedAt: Date.now()
               };
             }
