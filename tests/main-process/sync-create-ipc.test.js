@@ -237,6 +237,65 @@ describe('sync:create-playlist — the three-layer dedup', () => {
     expect(syncLinks.getSyncLinks()['applemusic-am-2'].listenbrainz.externalId).toBe('NEW-1');
   });
 
+  // A playlist pulled from this service is written back to its own source,
+  // never to another same-named playlist there, and never to a new one. The
+  // name match took the richest same-named Spotify playlist, which gave 16
+  // Spotify-sourced playlists a second Spotify playlist as a "mirror"
+  // (2026-11-30).
+  describe('a playlist from this service goes to its own source', () => {
+    const own = { id: 'spotify-s1', title: 'Rainy Day', source: 'spotify-sync', syncedFrom: { resolver: 'spotify', externalId: 's1' }, syncedTo: {} };
+
+    test('linked to its source, though a richer same-named playlist is there', async () => {
+      const { handlers, calls, syncLinks } = makeHarness({
+        provider: { fetchPlaylists: async () => ({ playlists: [
+          { externalId: 's2', name: 'Rainy Day', isOwnedByUser: true, trackCount: 40 },
+          { externalId: 's1', name: 'Rainy Day', isOwnedByUser: true, trackCount: 8 },
+        ] }) },
+        localPlaylists: [own],
+      });
+      const result = await handlers.get('sync:create-playlist')(null, 'spotify', 'Rainy Day', null, TRACKS, 'spotify-s1');
+      expect(result).toMatchObject({ success: true, externalId: 's1', linkedToExisting: true, linkSource: 'own-source' });
+      expect(calls.updatePlaylistTracks.map(c => c.externalId)).toEqual(['s1']);
+      expect(calls.createPlaylist).toEqual([]);
+      expect(syncLinks.getSyncLinks()['spotify-s1'].spotify.externalId).toBe('s1');
+    });
+
+    test('a saved link to another playlist there loses to the source', async () => {
+      const { handlers, calls, syncLinks } = makeHarness({
+        provider: { fetchPlaylists: async () => ({ playlists: [
+          { externalId: 's2', name: 'Rainy Day', isOwnedByUser: true, trackCount: 40 },
+          { externalId: 's1', name: 'Rainy Day', isOwnedByUser: true, trackCount: 8 },
+        ] }) },
+        localPlaylists: [own],
+      });
+      syncLinks.setSyncLink('spotify-s1', 'spotify', 's2');
+      const result = await handlers.get('sync:create-playlist')(null, 'spotify', 'Rainy Day', null, TRACKS, 'spotify-s1');
+      expect(result).toMatchObject({ success: true, externalId: 's1', linkSource: 'own-source' });
+      expect(calls.updatePlaylistTracks.map(c => c.externalId)).toEqual(['s1']);
+    });
+
+    test('a source that\'s gone from the service is never replaced by a new playlist', async () => {
+      const { handlers, calls } = makeHarness({
+        provider: { fetchPlaylists: async () => ({ playlists: [{ externalId: 's2', name: 'Rainy Day', isOwnedByUser: true, trackCount: 40 }] }) },
+        localPlaylists: [own],
+      });
+      const result = await handlers.get('sync:create-playlist')(null, 'spotify', 'Rainy Day', null, TRACKS, 'spotify-s1');
+      expect(result).toMatchObject({ success: false, skipped: 'source-missing' });
+      expect(calls.createPlaylist).toEqual([]);
+      expect(calls.updatePlaylistTracks).toEqual([]);
+    });
+
+    test('a failed list read is retried, never read as the source being gone', async () => {
+      const { handlers, calls } = makeHarness({
+        provider: { fetchPlaylists: async () => { throw new Error('503'); } },
+        localPlaylists: [own],
+      });
+      const result = await handlers.get('sync:create-playlist')(null, 'spotify', 'Rainy Day', null, TRACKS, 'spotify-s1');
+      expect(result).toMatchObject({ success: false, retryable: true });
+      expect(calls.createPlaylist).toEqual([]);
+    });
+  });
+
   test('Layer 3 / #950: an imported playlist never re-exports onto a same-named followed remote', async () => {
     const { handlers, calls } = makeHarness({
       // A listenbrainz-* local exporting to a streaming provider is opt-in

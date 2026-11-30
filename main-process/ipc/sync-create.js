@@ -166,6 +166,32 @@ ipcMain.handle('sync:create-playlist', async (event, providerId, name, descripti
     };
 
     // -----------------------------------------------------------------
+    // Step 0: a playlist pulled from this service goes to its own source.
+    //
+    // When the push loop finds no syncedTo entry for the playlist's own
+    // source service (a playlist with real edits to send back), it lands
+    // here. Its target is its source: never another playlist of the same
+    // name there (the name match below picks the richest, which gave 16
+    // Spotify-sourced playlists a second Spotify playlist as a "mirror",
+    // 2026-11-30), never a saved link to one, and never a new playlist. A
+    // source missing from a list that was read is reported, not replaced; a
+    // list that couldn't be read is retried.
+    // -----------------------------------------------------------------
+    const ownSource = localPlaylistId ? getLocalPlaylist(localPlaylistId)?.syncedFrom : null;
+    if (ownSource && ownSource.resolver === providerId && ownSource.externalId) {
+      const remote = await getRemotePlaylists();
+      if (remotePlaylistsFetchError) {
+        return { success: false, error: `Could not verify ${providerId} remote playlists: ${remotePlaylistsFetchError}. Will retry next cycle.`, retryable: true };
+      }
+      const source = remote.find(p => String(p.externalId) === String(ownSource.externalId));
+      if (!source) {
+        console.warn(`[Sync] "${name}"'s own ${providerId} source ${ownSource.externalId} isn't in its playlist list; not writing it anywhere else`);
+        return { success: false, error: 'source-missing', skipped: 'source-missing' };
+      }
+      return await linkToExisting(source, 'own-source');
+    }
+
+    // -----------------------------------------------------------------
     // Step 0a: ID-based link check (durable, rename-safe).
     //
     // The sync_playlist_links map is an independent source of truth that
