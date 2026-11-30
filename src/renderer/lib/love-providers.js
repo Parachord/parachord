@@ -43,7 +43,7 @@
 
 const LoveImport = require('./love-import');
 const { pickTrackMatch } = require('../../../sync-providers/track-match');
-const { MIN_CONFIDENCE_THRESHOLD } = require('../../../sync-providers/confidence-scoring');
+const { MIN_CONFIDENCE_THRESHOLD, pickIsrc } = require('../../../sync-providers/confidence-scoring');
 
 const LOVES_CONTRACT = 1;
 const NEEDS = new Set(['mbid', 'name', 'serviceId']);
@@ -144,7 +144,7 @@ async function findLoveSource(plugin, track, config) {
   return pickTrackMatch(Array.isArray(results) ? results : [], track.artist, track.title, {
     album: track.album,
     mbid: track.mbid || track.recordingMbid,
-    isrc: track.isrc,
+    isrc: pickIsrc(track),
   }) || null;
 }
 

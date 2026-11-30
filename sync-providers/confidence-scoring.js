@@ -205,7 +205,7 @@ function pickConfidentMatch(originalTrack, candidates) {
 // canonical desktop source. The old app.js inline copies are gone (they were
 // hand-synced byte-copies; one had already drifted).
 if (typeof window !== 'undefined') {
-  window.ConfidenceScoring = { normalizeStr, validateResolvedTrack, calculateConfidence, MIN_CONFIDENCE_THRESHOLD, pickConfidentMatch };
+  window.ConfidenceScoring = { normalizeStr, validateResolvedTrack, calculateConfidence, MIN_CONFIDENCE_THRESHOLD, pickConfidentMatch, pickIsrc };
 }
 
 // Guarded: the renderer has no `module`, and an unguarded assignment threw
@@ -217,5 +217,8 @@ if (typeof module !== 'undefined' && module.exports) {
     calculateConfidence,
     MIN_CONFIDENCE_THRESHOLD,
     pickConfidentMatch,
+    // The ISRC walk (top-level, else any source): exported for the paths that
+    // run outside src/ (tools/), which cannot reach lib/track-isrc.js.
+    pickIsrc,
   };
 }

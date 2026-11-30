@@ -21883,7 +21883,7 @@ ${trackListXml}
         const answer = await resolver.resolve(artistName, track.title, track.album || null, config);
         const result = pickResolveAnswer(answer, { artist: artistName, title: track.title, album: track.album || null, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) });
         if (!result && answer && !Array.isArray(answer)) {
-          console.warn(`  ⚠️ ${resolver.name}: Rejecting "${answer.title}" by "${answer.artist}" — does not match "${track.title}" by "${track.artist}"`);
+          console.warn(`  ⚠️ ${resolver.name}: Rejecting "${answer.title}" by "${answer.artist}" — does not match "${track.title}" by "${artistName}"`);
         }
 
         if (result) {
@@ -21893,7 +21893,10 @@ ${trackListXml}
           // collapse confidence to 0.5 even when the resolver returned the
           // correct match. See L9044 hash-fix commit for the related root
           // cause that compounded this with redundant re-resolves.
-          const confidence = calculateConfidence({ artist: artistName, title: track.title }, result);
+          const confidence = calculateConfidence(
+          { artist: artistName, title: track.title, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) },
+          result,
+        );
           if (confidence < MIN_CONFIDENCE_THRESHOLD) {
             console.warn(`  ⚠️ ${resolver.name}: Rejecting "${result.title}" by "${result.artist}" — does not match "${track.title}" by "${artistName}"`);
             answered[resolver.id] = null;
@@ -22325,7 +22328,10 @@ ${trackListXml}
           if (signal?.aborted) return;
 
           if (result) {
-            const confidence = calculateConfidence({ artist: artistName, title: track.title }, result);
+            const confidence = calculateConfidence(
+          { artist: artistName, title: track.title, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) },
+          result,
+        );
             if (confidence < MIN_CONFIDENCE_THRESHOLD) {
               console.warn(`  ⚠️ ${resolver.name}: Rejecting "${result.title}" by "${result.artist}" — does not match "${track.title}" by "${artistName}"`);
               // Store no-match sentinel so this resolver isn't re-queried (treats wrong-song as no-match)
@@ -22417,7 +22423,8 @@ ${trackListXml}
           const hinted = await sourceFromUrlHint(track, resolver, resolverLoaderRef.current, artistName, config);
           if (hinted) {
             result = pickResolveAnswer(hinted, resolveTarget);
-            console.log(`  📎 Using sourceUrl hint for ${resolver.name}: ${track.sourceUrl}`);
+            if (result) console.log(`  📎 Using sourceUrl hint for ${resolver.name}: ${track.sourceUrl}`);
+            else console.warn(`  ⚠️ ${resolver.name}: Rejecting the sourceUrl hint for "${track.title}"`);
           } else {
             const answer = await resolver.resolve(artistName, track.title, track.album || null, config);
             result = pickResolveAnswer(answer, resolveTarget);
@@ -22430,7 +22437,10 @@ ${trackListXml}
           if (signal?.aborted) return;
 
           if (result) {
-            const confidence = calculateConfidence({ artist: artistName, title: track.title }, result);
+            const confidence = calculateConfidence(
+          { artist: artistName, title: track.title, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) },
+          result,
+        );
             if (confidence < MIN_CONFIDENCE_THRESHOLD) {
               console.warn(`  ⚠️ ${resolver.name}: Rejecting "${result.title}" by "${result.artist}" — does not match "${track.title}" by "${artistName}"`);
               // An answer, so it isn't asked again (same as the other branches)
@@ -22561,7 +22571,8 @@ ${trackListXml}
         const hinted = await sourceFromUrlHint(track, resolver, resolverLoaderRef.current, artistName, config);
         if (hinted) {
           result = pickResolveAnswer(hinted, resolveTarget);
-          console.log(`  📎 Using sourceUrl hint for ${resolver.name}: ${track.sourceUrl}`);
+          if (result) console.log(`  📎 Using sourceUrl hint for ${resolver.name}: ${track.sourceUrl}`);
+          else console.warn(`  ⚠️ ${resolver.name}: Rejecting the sourceUrl hint for "${track.title}"`);
         } else {
           const answer = await resolver.resolve(artistName, track.title, track.album || null, config);
           result = pickResolveAnswer(answer, resolveTarget);
@@ -22606,7 +22617,10 @@ ${trackListXml}
           // asked the resolver for — not against track.artist, which can be
           // empty for synthesized release-page tracks and trigger a "doesn't
           // match itself" rejection.
-          const confidence = calculateConfidence({ artist: artistName, title: track.title }, result);
+          const confidence = calculateConfidence(
+          { artist: artistName, title: track.title, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) },
+          result,
+        );
           if (confidence < MIN_CONFIDENCE_THRESHOLD) {
             console.warn(`  ⚠️ ${resolver.name}: Rejecting "${result.title}" by "${result.artist}" — does not match "${track.title}" by "${artistName}"`);
             // Skip-attach below floor; no flush. A wrong song is an answer
@@ -29404,10 +29418,14 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
 
       try {
         const config = await getResolverConfig(resolverId);
-        const resolved = pickResolveAnswer(
-          await resolver.resolve(track.artist, track.name, null, config),
-          { artist: track.artist, title: track.name, album: track.album, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) },
-        );
+        const answer = await resolver.resolve(track.artist, track.name, null, config);
+        const resolved = pickResolveAnswer(answer, {
+          artist: track.artist, title: track.name, album: track.album,
+          mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track),
+        });
+        if (!resolved && answer && !Array.isArray(answer)) {
+          console.warn(`  ⚠️ ${resolver.name}: Rejecting "${answer.title}" by "${answer.artist}" — does not match "${track.name}" by "${track.artist}"`);
+        }
 
         if (resolved) {
           // Score the result the same way the rest of the resolution paths do.
@@ -29420,7 +29438,10 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
           // confidence value). All other resolution paths (resolveTrack,
           // resolveTracksInBackground, validateCachedSources) already do
           // this; resolveFriendTrack was the odd one out.
-          const confidence = calculateConfidence({ artist: track.artist, title: track.name }, resolved);
+          const confidence = calculateConfidence(
+            { artist: track.artist, title: track.name, mbid: track.mbid || track.recordingMbid, isrc: pickTrackIsrc(track) },
+            resolved,
+          );
           if (confidence < MIN_CONFIDENCE_THRESHOLD) {
             console.warn(`  ⚠️ ${resolver.name}: Rejecting friend-track match "${resolved.title}" by "${resolved.artist}" — does not match "${track.name}" by "${track.artist}"`);
             continue;

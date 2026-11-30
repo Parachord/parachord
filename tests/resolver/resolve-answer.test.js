@@ -80,8 +80,9 @@ describe('pickResolveAnswer', () => {
   });
 
   // The invariant this module exists for: no play path scores whatever a
-  // plug-in happened to hand back. A new resolve call on a renderer path has to
-  // go through the helper, or a list comes back and is handled as one object.
+  // plug-in happened to hand back. Every resolve call on a renderer path names
+  // its answer first and hands it to the helper on the next lines, so the check
+  // is: after each resolve line, before the next one, there is a helper call.
   test('every resolve call on a renderer path is wrapped in the helper', () => {
     const files = [];
     for (const dir of ['src/renderer', 'tools']) {
@@ -96,30 +97,23 @@ describe('pickResolveAnswer', () => {
     }
     const CALL = /(?:\b(resolver|plugin|prov|res)\.resolve|\[(?:'|")resolve(?:'|")\])\(/;
     const unwrapped = [];
+    let seen = 0;
     for (const file of files) {
       const lines = fs.readFileSync(file, 'utf8').split('\n');
+      const calls = [];
       lines.forEach((line, i) => {
-        if (!CALL.test(line) || /^\s*\*/.test(line)) return;
-        // The call may sit inside the helper's arguments (app.js) or be
-        // assigned first and handed over on the next line (the engine).
-        const around = lines.slice(Math.max(0, i - 6), i + 7).join('\n');
-        if (!/pickResolveAnswer\(/.test(around)) {
-          unwrapped.push(`${path.relative(ROOT, file)}:${i + 1}: ${line.trim()}`);
+        if (CALL.test(line) && !/^\s*\*/.test(line)) calls.push(i);
+      });
+      seen += calls.length;
+      calls.forEach((at, n) => {
+        const end = n + 1 < calls.length ? calls[n + 1] : lines.length;
+        const block = lines.slice(at + 1, Math.min(end, at + 8));
+        if (!block.some((l) => /pickResolveAnswer\(/.test(l))) {
+          unwrapped.push(`${path.relative(ROOT, file)}:${at + 1}: ${lines[at].trim()}`);
         }
       });
     }
+    expect(seen).toBeGreaterThan(5);
     expect(unwrapped).toEqual([]);
-  });
-
-  // One wrapper serves one call: a second resolve added inside the same block
-  // would otherwise ride on its neighbour's helper call.
-  test('the renderer holds at least one helper call per resolve call', () => {
-    const count = (file, re) => (fs.readFileSync(path.join(ROOT, file), 'utf8').match(re) || []).length;
-    const files = ['src/renderer/app.js', 'src/renderer/hooks/use-playback-engine.js'];
-    for (const file of files) {
-      expect({ file, helpers: count(file, /pickResolveAnswer\(/g) })
-        .toEqual(expect.objectContaining({ file }));
-      expect(count(file, /pickResolveAnswer\(/g)).toBeGreaterThanOrEqual(count(file, /\bresolver\.resolve\(/g));
-    }
   });
 });

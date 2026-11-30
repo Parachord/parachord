@@ -11,6 +11,7 @@
 
 const { runPlaybackControl } = require('./playback-control');
 const { pickTrackMatch } = require('../sync-providers/track-match');
+const { pickIsrc } = require('../sync-providers/confidence-scoring');
 
 /**
  * @typedef {Object} ToolContext
@@ -315,7 +316,7 @@ const queueAddTool = {
       const match = pickTrackMatch(results, firstTrack.artist, firstTrack.title, {
         album: firstTrack.album,
         mbid: firstTrack.mbid || firstTrack.recordingMbid,
-        isrc: firstTrack.isrc,
+        isrc: pickIsrc(firstTrack),
       });
       if (match) {
         await context.playTrack(match);
