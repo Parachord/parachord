@@ -2,7 +2,7 @@
 // one copy from each service (#1716). The words and state come from lib/playlist-twins-view.js;
 // the pairs from sync-engine/playlist-twins.js.
 //
-// PlaylistTwinDialog: Keep as one, saying what happens and listing the songs
+// PlaylistTwinDialog: Merge, saying what happens and listing the songs
 // only in the copy, which can be added first (the source's tracks win; nothing
 // is merged without the person seeing it).
 // PlaylistTwinsReview: every pair at once, from the Playlists page's notice;
@@ -47,7 +47,7 @@ const PlaylistTwinsReview = React.memo(function PlaylistTwinsReview({ rows, onOp
   return e(Modal, {
     size: 'md',
     title: 'Duplicate playlists',
-    description: 'Each is a second copy of a playlist from another service. Open one to keep it as one, or keep both.',
+    description: 'Each is a second copy of a playlist from another service. Open one to merge it or keep both.',
     icon: e(Icons.Copy, { className: 'w-5 h-5 text-ink-secondary' }),
     onClose,
     footer: [e(Button, { key: 'done', variant: 'primary', onClick: onClose }, 'Done')],

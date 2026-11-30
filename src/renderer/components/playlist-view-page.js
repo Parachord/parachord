@@ -717,7 +717,7 @@ const PlaylistViewPage = React.memo(function PlaylistViewPage(props) {
           })(),
 
           // Here twice, once from each service (#1716): this is the copy of
-          // a playlist from another service. Keep as one opens the dialog
+          // a playlist from another service. Merge… opens the dialog
           // (components/playlist-twins.js); it waits while edits are unsent.
           !playlistEditMode && twinNotice && React.createElement(NoticeBanner, {
             tone: 'info',
@@ -726,7 +726,7 @@ const PlaylistViewPage = React.memo(function PlaylistViewPage(props) {
             text: twinNotice.banner.text,
             actions: [
               React.createElement(Button, { key: 'both', variant: 'text', size: 'sm', onClick: keepSelectedTwinBoth }, 'Keep both'),
-              React.createElement(Button, { key: 'one', variant: 'primary', size: 'sm', onClick: openSelectedTwinDialog, disabled: twinNotice.waiting }, 'Keep as one…'),
+              React.createElement(Button, { key: 'one', variant: 'primary', size: 'sm', onClick: openSelectedTwinDialog, disabled: twinNotice.waiting }, 'Merge…'),
             ],
           }),
 

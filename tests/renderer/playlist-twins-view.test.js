@@ -1,6 +1,6 @@
 /**
  * src/renderer/lib/playlist-twins-view.js: what a duplicate playlist
- * says, and when Keep as one waits (#1716).
+ * says, and when merging waits (#1716).
  */
 
 const { twinView, twinsSummary, EXTRAS_SHOWN } = require('../../src/renderer/lib/playlist-twins-view');
@@ -18,7 +18,8 @@ describe('twinView', () => {
     expect(v.banner.title).toBe('Duplicate of “Mia”');
     expect(v.banner.text).toBe('This copy came from ListenBrainz. “Mia” comes from Apple Music and already syncs to this ListenBrainz playlist.');
     expect(v.dialog.description).toBe('This copy is removed here. Nothing is deleted on ListenBrainz: “Mia” keeps syncing to that playlist.');
-    expect(v.dialog.keepWith).toBe('Keep as one');
+    expect(v.dialog.keepWith).toBe('Merge');
+    expect(v.dialog.title).toBe('Merge into “Mia”?');
     expect(v.dialog.keepWithout).toBe('');
     expect(v.waiting).toBe(false);
   });
@@ -52,7 +53,7 @@ describe('twinView', () => {
     expect(twinView(twin(), byId({ ...keep, locallyModified: true }, drop), nameOf).waiting).toBe(true);
     const v = twinView(twin(), byId(keep, { ...drop, locallyModified: true }), nameOf);
     expect(v.waiting).toBe(true);
-    expect(v.banner.text).toBe('Keep as one is available after the next sync sends your changes.');
+    expect(v.banner.text).toBe('You can merge them after the next sync sends your changes.');
   });
 
   test('the review list row', () => {

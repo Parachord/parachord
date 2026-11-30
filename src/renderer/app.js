@@ -34796,7 +34796,7 @@ useEffect(() => {
 
   // Duplicate playlists, one copy from each service (#1716): the pairs come
   // from the source rule (sync-engine/playlist-twins.js). The copy's page
-  // shows a notice, the Playlists page a count with Review, and Keep as one
+  // shows a notice, the Playlists page a count with Review, and Merge
   // keeps the source: the copy is removed here (nothing on any service), its
   // remote becomes the source's mirror unless it already is, and the songs
   // only in the copy are added first if the person chooses. It waits while
@@ -34901,10 +34901,10 @@ useEffect(() => {
       await deletePlaylistLocally(drop);
       setTwinDialogKey(null);
       if (wasOpen) loadPlaylist(updated.id);
-      showToast(`Kept “${keep.title}” as one`, 'success');
+      showToast(`Merged into “${keep.title}”`, 'success');
     } catch (err) {
-      console.error('[Twins] Keep as one failed:', err);
-      showToast(errorText(err, 'Couldn’t keep these as one. Try again after the next sync.'), 'error');
+      console.error('[Twins] Merge failed:', err);
+      showToast(errorText(err, 'Couldn’t merge these playlists. Try again after the next sync.'), 'error');
     } finally {
       setTwinBusy(false);
     }

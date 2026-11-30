@@ -69,7 +69,7 @@ const RECIPES = {
 };
 
 // Duplicate playlists (#1716): the Playlists page's Review list, then each
-// copy's page notice and its Keep as one dialog. Seed a profile with pairs of
+// copy's page notice and its Merge dialog. Seed a profile with pairs of
 // every shape (a re-imported mirror, a replaced mirror, unlinked, waiting on
 // unsent edits, songs only in the copy).
 RECIPES['playlist-twins'] = {
@@ -88,7 +88,7 @@ RECIPES['playlist-twins'] = {
     const names = [...d.querySelectorAll('button')].map(b => b.querySelector('div > div')?.textContent.trim()).filter(Boolean);
     d.querySelector('[aria-label=Close]')?.click();
     await sleep(500);
-    return ['review', ...names.flatMap(n => [n + ' · notice', n + ' · keep as one'])];
+    return ['review', ...names.flatMap(n => [n + ' · notice', n + ' · merge'])];
   })()`,
   show: (name) => `(async () => {
     const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -101,8 +101,8 @@ RECIPES['playlist-twins'] = {
     const d = [...document.querySelectorAll('[role=dialog]')].pop();
     [...d.querySelectorAll('button')].find(b => b.querySelector('div > div')?.textContent.trim() === title).click();
     await sleep(2500);
-    if (part === 'keep as one') {
-      const keep = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Keep as one…');
+    if (part === 'merge') {
+      const keep = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Merge…');
       if (!keep || keep.disabled) return false;
       keep.click(); await sleep(800);
     }

@@ -4,8 +4,8 @@
 // Before #1709 a copy another client made came in as a playlist of its own, and
 // before #1717 a push could link a playlist's mirror to a playlist already
 // imported as its own. Either way the person has two playlists here for what is
-// one playlist to them. This finds those pairs; the playlist page offers to keep
-// them as one, and nothing is merged without asking.
+// one playlist to them. This finds those pairs; the playlist page offers to merge
+// them, and nothing is merged without asking.
 //
 // The source rule (playlist-source-rule.js) decides which stays: per name, one
 // source, and each playlist from another sync provider is its copy. A pair's
