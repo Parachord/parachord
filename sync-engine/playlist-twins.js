@@ -85,4 +85,36 @@ function findPlaylistTwins(playlists, providers, { keptBoth = [] } = {}) {
   return twins;
 }
 
-module.exports = { findPlaylistTwins, twinKey };
+/**
+ * The playlist that stays, as Merge saves it. Songs added from the copy are an
+ * edit (tracks, lastModified, locallyModified). Linking the copy's remote as
+ * its mirror isn't: the mirror entry is replaced and locallyModified is set so
+ * the push loop sends the tracks there, but lastModified stays, or a record
+ * saved before the tracks fingerprint (where the playlist page's banner falls
+ * back to "edited since the last sync") read as "You changed this playlist".
+ * The same object back when nothing changes.
+ *
+ * @param {object} keep - the playlist that stays
+ * @param {object} drop - the copy being removed
+ * @param {object} twin - from findPlaylistTwins
+ * @param {{ extras?: object[], now?: number }} [options] - songs to add (tracksOnlyIn)
+ */
+function mergedPlaylist(keep, drop, twin, { extras = [], now = Date.now() } = {}) {
+  let next = keep;
+  if (extras.length) {
+    next = { ...next, tracks: [...(keep.tracks || []), ...extras], lastModified: now, locallyModified: true };
+  }
+  if (twin.shape !== 'shared-remote') {
+    next = {
+      ...next,
+      syncedTo: {
+        ...(keep.syncedTo || {}),
+        [twin.providerId]: { externalId: twin.externalId, snapshotId: (drop && drop.syncedFrom && drop.syncedFrom.snapshotId) || null, syncedAt: now, unresolvedTracks: [], pendingAction: null },
+      },
+      locallyModified: true,
+    };
+  }
+  return next;
+}
+
+module.exports = { findPlaylistTwins, twinKey, mergedPlaylist };
