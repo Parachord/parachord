@@ -22,7 +22,7 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..', '..');
 const SRC = path.join(ROOT, 'plugins-src');
 const BASELINE = path.join(__dirname, 'host-globals-baseline.json');
-const CORE = new Set(['appVersion', 'platform', 'getConfig', 'openExternal']);
+const CORE = new Set(['appVersion', 'platform', 'getConfig', 'saveConfig', 'openExternal']);
 
 const HOST_GLOBAL = /\bwindow\.(?:electron\b|__parachord\w*|scrobbleManager\b|achordion\b|iTunesRateLimiter\b|resolveMbidForLove\b|getMusicKitWeb\b|appleMusic\w*|dispatchEvent\b|open\b)/g;
 const PLUGIN_STATE = /\bwindow\.(?:_[A-Za-z]\w*|__(?!parachord)\w+)/g;

@@ -34125,6 +34125,11 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
     const stored = (await window.electron.store.get('meta_service_configs')) || {};
     const entry = ResolverLoader.mergeConfigPatch(stored[pluginId], patch);
     await window.electron.store.set('meta_service_configs', { ...stored, [pluginId]: entry });
+    // The ref the plug-in's effective config is built from, at once: its
+    // effect fills it only after the next render, so a status read right
+    // after a sign-in or a sign-out (what both do next) rebuilt and cached
+    // the old config.
+    metaServiceConfigsRef.current = { ...metaServiceConfigsRef.current, [pluginId]: entry };
     setMetaServiceConfigs(prev => ({ ...prev, [pluginId]: entry }));
     delete resolverConfigCache.current[pluginId];
     return entry;

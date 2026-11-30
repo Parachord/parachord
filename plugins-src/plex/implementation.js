@@ -7,8 +7,13 @@
 // background (window._plexIndex) with a live /hubs/search fallback; playback
 // is a direct HTTP(S) stream URL into the app's shared HTML5 audio element
 // (capabilities.html5Stream + getStreamUrl: the host never names this
-// resolver). The settings panel is renderSettings below (settings.authType
-// 'custom'), and isConfigured tells the host when the card needs attention.
+// resolver). Sign-in is on the host's status surface (capabilities.status:
+// getStatus, signIn, signOut; #1727), so the phones run it too: the token is
+// kept through this.host.saveConfig, and every music library on the account
+// is used until the person narrows them in desktop's panel (renderSettings,
+// settings.authType 'custom', which holds the library switches and the index;
+// the dialog draws the one account row). isConfigured tells the host when the
+// card needs attention.
 //
 // Every request goes through window.electron.plex.fetch, a main-process
 // handler scoped to plex.tv, *.plex.direct and the connection hosts saved in
@@ -338,12 +343,18 @@ module.exports = {
       var authUrl = 'https://app.plex.tv/auth#?clientID=' + encodeURIComponent(clientId) +
         '&code=' + encodeURIComponent(pin.code) +
         '&context%5Bdevice%5D%5Bproduct%5D=' + encodeURIComponent(product);
-      if (window.electron && window.electron.shell && window.electron.shell.openExternal) {
+      // The browser opens through the host contract (#1561); an older host
+      // falls back to the globals it had.
+      if (this.host && typeof this.host.openExternal === 'function') {
+        await this.host.openExternal(authUrl);
+      } else if (window.electron && window.electron.shell && window.electron.shell.openExternal) {
         window.electron.shell.openExternal(authUrl);
       } else {
         window.open(authUrl, '_blank');
       }
-      var deadline = Date.now() + 120000;
+      // Five minutes: on a phone the person switches to the browser, maybe
+      // signs in to Plex first, and comes back (the phones wait up to ten).
+      var deadline = Date.now() + 300000;
       while (Date.now() < deadline) {
         await new Promise(function (r) { setTimeout(r, 2000); });
         var chk = await this._fetch('https://plex.tv/api/v2/pins/' + pin.id, {
@@ -857,6 +868,88 @@ module.exports = {
     return !!(config && config.authToken && config.libraries && config.libraries.length);
   },
 
+  // Every music library on the servers discoverLibraries found, in the shape
+  // the saved settings keep: each carries its server's token and connection
+  // list, which getStreamUrl streams with and the host's plex-fetch policy
+  // allowlists (a LAN server is reachable only once it's saved here).
+  // `chosen`, a Set of "serverId:key", narrows it; none means all of them.
+  _savedLibraries: function (servers, chosen) {
+    var out = [];
+    (servers || []).forEach(function (srv) {
+      (srv.libraries || []).forEach(function (lib) {
+        if (chosen && !chosen.has(srv.serverId + ':' + lib.key)) return;
+        out.push({
+          serverId: srv.serverId, serverName: srv.serverName,
+          accessToken: srv.accessToken, connections: srv.connections,
+          key: lib.key, title: lib.title
+        });
+      });
+    });
+    return out;
+  },
+
+  // Sign-in on the host's status surface (capabilities.status, #1727), so the
+  // phones can run it as well as desktop: the settings dialog draws one
+  // account row from getStatus and calls signIn / signOut. The token is kept
+  // in the plug-in's own settings through this.host.saveConfig.
+  getStatus: async function (config) {
+    // The saved settings from the host, read fresh: desktop's loader passes
+    // resolver.config, which it never fills (config goes to each call), so
+    // the argument alone said "Not signed in" while the panel showed the
+    // account. An older host without the contract: the argument.
+    var c = (this.host && typeof this.host.getConfig === 'function' ? await this.host.getConfig() : null) || config || {};
+    var signedIn = !!c.authToken;
+    var n = (c.libraries || []).length;
+    return {
+      signedIn: signedIn,
+      statusLabel: signedIn ? ('Signed in' + (c.username ? ' as ' + c.username : '')) : 'Not signed in',
+      statusMessage: !signedIn
+        ? 'Sign in with your Plex account to search and play your servers.'
+        : n
+          ? ('Using ' + n + ' music ' + (n === 1 ? 'library' : 'libraries') + '.')
+          : 'No music libraries found. Check that your Plex Media Server is on, then sign in again.'
+    };
+  },
+
+  // Plex's PIN sign-in (connect), then every music library on the account
+  // when none were chosen: the phones have no picker, and desktop's panel
+  // can narrow the list afterwards. The token is saved before the libraries
+  // are listed, so a server that's off doesn't lose the sign-in.
+  signIn: async function () {
+    var host = this.host;
+    if (!host || typeof host.saveConfig !== 'function' || typeof host.getConfig !== 'function') {
+      return { success: false, error: 'Update Parachord to sign in to Plex here.' };
+    }
+    var saved = (await host.getConfig()) || {};
+    var res = await this.connect({ clientId: saved.clientId });
+    if (!res || !res.success) {
+      console.error('Plex sign-in failed:', res && res.error);
+      return { success: false, error: 'Plex sign-in didn\u2019t finish. Approve Parachord on the Plex page in your browser, then try again.' };
+    }
+    var account = { authToken: res.authToken, clientId: res.clientId, username: res.username || null };
+    await host.saveConfig(account);
+    if (!(saved.libraries && saved.libraries.length)) {
+      var disc = await this.discoverLibraries(account);
+      var libraries = this._savedLibraries((disc && disc.servers) || []);
+      if (libraries.length) {
+        await host.saveConfig({ libraries: libraries });
+        try { this.buildIndex(Object.assign({}, account, { libraries: libraries })); } catch (e) { /* best-effort */ }
+      }
+    }
+    return { success: true };
+  },
+
+  // Forgets the account and its libraries; the device id (clientId) stays.
+  signOut: async function () {
+    var host = this.host;
+    if (!host || typeof host.saveConfig !== 'function') {
+      return { success: false, error: 'Update Parachord to sign out of Plex here.' };
+    }
+    await host.saveConfig({ authToken: null, username: null, libraries: null });
+    this.clearIndex();
+    return { success: true };
+  },
+
   // Loves (Parachord/parachord#1559 step 7): Plex has no like of its own.
   // Plexamp's like is a 5-star rating, stored as userRating 10 on Plex's
   // 0-10 scale, so a heart in Parachord rates the track 10 when "Push likes
@@ -967,32 +1060,17 @@ module.exports = {
     const savedLibIds = (saved.libraries || []).map(function (l) { return libId(l.serverId, l.key); });
     const savedKey = savedLibIds.slice().sort().join('|');
 
-    const s1 = React.useState(false); const connecting = s1[0], setConnecting = s1[1];
-    const s2 = React.useState(''); const status = s2[0], setStatus = s2[1];
     const s3 = React.useState(false); const discovering = s3[0], setDiscovering = s3[1];
     const s4 = React.useState([]); const servers = s4[0], setServers = s4[1];
     const s5 = React.useState(function () { return new Set(savedLibIds); }); const selected = s5[0], setSelected = s5[1];
     const s6 = React.useState(null); const error = s6[0], setError = s6[1];
     const s7 = React.useState([]); const indexStatus = s7[0], setIndexStatus = s7[1];
 
-    // Each saved library carries its server's token and connection list: that
-    // is what getStreamUrl streams with, and what the host's plex-fetch policy
-    // allowlists (a LAN server is reachable only once it is saved here).
+    // The chosen libraries, saved with their servers' tokens and connections
+    // (_savedLibraries).
     const persistSelection = async function (selectedSet, acct, serversArg) {
       const a = acct || account || {};
-      const list = serversArg || servers;
-      const libraries = [];
-      list.forEach(function (srv) {
-        srv.libraries.forEach(function (lib) {
-          if (selectedSet.has(libId(srv.serverId, lib.key))) {
-            libraries.push({
-              serverId: srv.serverId, serverName: srv.serverName,
-              accessToken: srv.accessToken, connections: srv.connections,
-              key: lib.key, title: lib.title
-            });
-          }
-        });
-      });
+      const libraries = self._savedLibraries(serversArg || servers, selectedSet);
       const config = { authToken: a.authToken, clientId: a.clientId, username: a.username, libraries: libraries };
       await ctx.saveConfig(config);
       try { self.buildIndex(config); } catch (e) { /* best-effort */ }
@@ -1024,47 +1102,12 @@ module.exports = {
       }
     };
 
-    const connect = async function () {
-      setError(null);
-      setConnecting(true);
-      setStatus('Opening Plex sign-in in your browser…');
-      try {
-        const res = await self.connect({ clientId: saved.clientId });
-        if (!res || !res.success) {
-          console.error('Plex sign-in failed:', res && res.error);
-          setError('Plex sign-in didn\u2019t finish. Approve Parachord on the Plex page in your browser, then try again.');
-          return;
-        }
-        const acct = { authToken: res.authToken, clientId: res.clientId, username: res.username };
-        // Persist the token at once so a closed window does not lose the sign-in.
-        await ctx.saveConfig(Object.assign({}, saved, acct, { libraries: saved.libraries || [] }));
-        setStatus('Finding your servers and music libraries…');
-        await loadLibraries(acct);
-      } catch (e) {
-        console.error('Plex sign-in failed:', e);
-        setError('Plex sign-in didn\u2019t finish. Approve Parachord on the Plex page in your browser, then try again.');
-      } finally {
-        setConnecting(false);
-        setStatus('');
-      }
-    };
-
     const toggleLibrary = function (serverId, key) {
       const id = libId(serverId, key);
       const next = new Set(selected);
       if (next.has(id)) next.delete(id); else next.add(id);
       setSelected(next);
       persistSelection(next);
-    };
-
-    const disconnect = async function () {
-      await ctx.clearConfig();
-      self.clearIndex();
-      setServers([]);
-      setSelected(new Set());
-      setError(null);
-      setIndexStatus([]);
-      if (ctx.isActive) ctx.setActive(false);
     };
 
     // Load libraries the moment the panel opens while signed in.
@@ -1084,14 +1127,17 @@ module.exports = {
     }, [savedKey]);
 
     // Drawn only with the host's shared parts (ctx.components), so this panel
-    // looks and behaves like every other plug-in's settings: the account row,
-    // setting rows with switches, the progress bar, the empty and error
-    // states. A plug-in-drawn panel builds nothing of its own.
+    // looks and behaves like every other plug-in's settings: setting rows
+    // with switches, the progress bar, the empty and error states. The
+    // account row isn't here: the settings dialog draws it from getStatus,
+    // with signIn / signOut, so there's one (#1727). Signed out, there's
+    // nothing to choose yet.
     const C = ctx.components || {};
-    const AccountRow = C.AccountRow, SettingRow = C.SettingRow, NestedSettings = C.NestedSettings;
+    const SettingRow = C.SettingRow, NestedSettings = C.NestedSettings;
     const Switch = C.Switch, Button = C.Button, ProgressBar = C.ProgressBar;
     const EmptyState = C.EmptyState, ErrorState = C.ErrorState;
-    if (!AccountRow || !SettingRow || !Switch || !Button) return null; // a host without the parts
+    if (!SettingRow || !Switch || !Button) return null; // a host without the parts
+    if (!connected) return null;
 
     const libraryRows = [];
     servers.forEach(function (srv) {
@@ -1130,22 +1176,11 @@ module.exports = {
 
     const anyLibraries = libraryRows.length > 0;
     return h('div', { style: { padding: '16px 0', borderTop: '1px solid var(--border-subtle)' } },
-      h(AccountRow, {
-        name: 'Plex',
-        color: (ctx.resolver && ctx.resolver.color) || '#E5A00D',
-        signedIn: connected,
-        status: connected
-          ? ('Signed in' + (account.username ? ' as ' + account.username : ''))
-          : (connecting && status ? status : 'Sign in to stream from your Plex servers'),
-        onSignIn: connect,
-        onSignOut: disconnect,
-        busy: connecting,
-      }),
       error && ErrorState && h(ErrorState, {
         compact: true, align: 'start', title: 'Couldn\u2019t reach Plex', body: error,
-        onRetry: connected ? function () { loadLibraries(account); } : connect,
+        onRetry: function () { loadLibraries(account); },
       }),
-      connected && NestedSettings && h(NestedSettings, { style: { marginTop: '12px' } },
+      NestedSettings && h(NestedSettings, { style: { marginTop: error ? '12px' : 0 } },
         h(SettingRow, {
           label: 'Music libraries',
           hint: discovering ? 'Looking for your servers and libraries\u2026' : 'Choose which to search and play',

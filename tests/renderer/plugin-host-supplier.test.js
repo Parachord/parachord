@@ -58,4 +58,11 @@ test('app.js gives the supplier a save that merges into the stored settings, nev
   expect(fn).toMatch(/ResolverLoader\.mergeConfigPatch\(stored\[pluginId\], patch\)/);
   expect(fn).toMatch(/delete resolverConfigCache\.current\[pluginId\]/);
   expect(fn).not.toMatch(/getResolverConfig/);
+  // getResolverConfig reads metaServiceConfigsRef, which an effect fills only
+  // after the next render: the save updates it at once, before the cache is
+  // dropped, or a status read right after Sign out rebuilt the old config
+  // (seen live: "Signed in as …" after signing out, #1727).
+  const refAt = fn.indexOf('metaServiceConfigsRef.current = {');
+  expect(refAt).toBeGreaterThan(-1);
+  expect(refAt).toBeLessThan(fn.indexOf('delete resolverConfigCache.current[pluginId]'));
 });

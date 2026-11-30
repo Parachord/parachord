@@ -145,21 +145,18 @@ describe('renderSettings', () => {
     saveConfig: async () => {}, clearConfig: async () => {}, setActive: () => {}, ...extra,
   })));
 
-  test('signed out: the shared account row offers Sign in, and no library list', () => {
-    const html = render({});
-    expect(html).toContain('Plex account');
-    expect(html).toContain('aria-label="Sign in to Plex"');
-    expect(html).not.toContain('Sign out');
-    expect(html).not.toContain('Music libraries');
+  // The account row is the settings dialog's, from getStatus with signIn /
+  // signOut (#1727): the panel draws none, so there's one.
+  test('signed out: nothing to choose yet, and no account row of its own', () => {
+    expect(render({})).toBe('');
   });
 
-  test('signed in: the account row says who, offers Sign out, and the library section shows', () => {
+  test('signed in: the library section shows, with no account row of its own', () => {
     const html = render({ ...CONFIG, username: 'jp' });
-    expect(html).toContain('Signed in as jp');
-    expect(html).toContain('aria-label="Sign out of Plex"');
     expect(html).toContain('Music libraries');
     expect(html).toContain('Refresh');
-    expect(html).not.toContain('Sign in to Plex');
+    expect(html).not.toContain('Plex account');
+    expect(html).not.toMatch(/Sign (in to|out of) Plex/);
   });
 
   test('it builds nothing of its own: no raw buttons, inputs, checkboxes or hex colours in its markup', () => {
@@ -168,7 +165,7 @@ describe('renderSettings', () => {
     const body = src.slice(i, src.indexOf('\n  },\n', i));
     expect(body).not.toMatch(/h\('(button|input|label|select)'/);
     expect(body).not.toMatch(/type: 'checkbox'/);
-    // The one hex is the account row's fallback colour for a host that sends none.
+    // No colour of its own: the account row (and its brand colour) is the dialog's.
     expect((body.match(/#[0-9a-fA-F]{6}/g) || []).filter((c) => c !== '#E5A00D')).toEqual([]);
   });
 
@@ -247,9 +244,9 @@ describe('finding a reachable connection', () => {
 });
 
 describe('minimum app version', () => {
-  test('the manifest declares the desktop release that has plex-fetch and the plugin settings panel', () => {
+  test('the manifest declares the desktop release that has this.host.saveConfig (#1727), which its sign-in keeps the token with', () => {
     const manifest = require('../../plugins-src/plex/manifest.json');
-    expect(manifest.manifest.minAppVersion).toEqual({ desktop: '0.9.13' });
+    expect(manifest.manifest.minAppVersion).toEqual({ desktop: '0.9.15' });
   });
 });
 

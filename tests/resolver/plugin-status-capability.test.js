@@ -337,13 +337,13 @@ describe('wiring', () => {
     expect(read('src', 'renderer', 'lib', 'capability-labels.js')).toContain("status: 'Status'");
   });
 
-  test('Amazon Music declares the capability (#1356 M10); no other plugin does', () => {
+  test('Amazon Music (#1356 M10) and Plex (#1727) declare the capability; no other plugin does', () => {
     const manifests = fs.readdirSync(path.join(ROOT, 'plugins-src'))
       .filter(d => fs.existsSync(path.join(ROOT, 'plugins-src', d, 'manifest.json')));
     expect(manifests.length).toBeGreaterThan(0);
     for (const dir of manifests) {
       const axe = JSON.parse(read('plugins-src', dir, 'manifest.json'));
-      expect(`${dir}: ${axe.capabilities?.status}`).toBe(`${dir}: ${dir === 'amazonmusic' ? 'true' : 'undefined'}`);
+      expect(`${dir}: ${axe.capabilities?.status}`).toBe(`${dir}: ${['amazonmusic', 'plex'].includes(dir) ? 'true' : 'undefined'}`);
     }
     // The generated .axe and the fallback copy carry the flag and the methods.
     const shipped = JSON.parse(read('plugins', 'amazonmusic.axe'));
