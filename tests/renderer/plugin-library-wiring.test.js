@@ -64,3 +64,14 @@ test('the hook uses the app\'s global React, never a second copy (require("react
   expect(hook).not.toMatch(/require\(['"]react['"]\)/);
   expect(hook).toContain('React.useState(');
 });
+
+// #1725: the hook is given each plug-in's sign-in, a refused play's
+// signed-out list included, so a signed-out plug-in's library leaves the
+// Collection (behaviour: plugin-library-signed-out.test.js).
+test('app.js passes the plug-ins\' sign-in to the library hook', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../../src/renderer/app.js'), 'utf8');
+  const call = src.slice(src.indexOf('usePluginLibraries({'), src.indexOf('usePluginLibraries({') + 300);
+  expect(call).toMatch(/signedIn: pluginLibrarySignedIn/);
+  expect(src).toMatch(/PluginSetup\.signedInMap\(\{\}, pluginStatuses\)/);
+  expect(src).toMatch(/for \(const id of pluginsSignedOut \|\| \[\]\) out\[id\] = false;/);
+});
