@@ -138,7 +138,10 @@ async function runNwayReconcileCycle(args) {
   for (const localId of Object.keys(states || {})) {
     const state = states[localId];
     const playlist = getPlaylist(localId);
-    if (!playlist) continue;
+    // Kept local only (#1729): nothing is sent, and nothing is fetched or
+    // written for it. Its baseline stays as it was, so Resume picks up from
+    // there. Mobile: propagateReconcilePlaylist's same early return.
+    if (!playlist || playlist.localOnly) continue;
     try {
       const result = await reconcilePlaylist({
         baseline: state.baseline,
@@ -166,7 +169,19 @@ async function runNwayReconcileCycle(args) {
   return { cycles: Object.keys(states || {}).length, results, errors };
 }
 
+// The tracked playlists a cycle runs: those with N-way state that are still
+// here and aren't kept local only (#1729). main.js builds its provider list
+// (tokens, playlist lists) from these, so a provider only a local-only
+// playlist uses isn't called, and the preview's plan leaves them out.
+function nwayReconcilable(states, getPlaylist) {
+  return Object.keys(states || {}).filter((localId) => {
+    const playlist = getPlaylist(localId);
+    return !!playlist && !playlist.localOnly;
+  });
+}
+
 module.exports = {
+  nwayReconcilable,
   bindProviderToken,
   makeStoreEffects,
   runNwayReconcileCycle,

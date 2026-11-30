@@ -5758,7 +5758,7 @@ async function runNwayShadowReconcile(options = {}) {
   if (!nwayShouldRun(engineMode, { force, shadowFlag: isNwayShadowEnabled() })) {
     return { skipped: 'shadow-disabled' };
   }
-  const { bindProviderToken, makeStoreEffects, runNwayReconcileCycle, createHydrationCache } =
+  const { bindProviderToken, makeStoreEffects, runNwayReconcileCycle, createHydrationCache, nwayReconcilable } =
     require('./sync-engine/nway-reconcile-driver');
   // REAL writes only when armed ('new' mode) or the dev propagate flag; the
   // migration preview (forceDryRun) NEVER writes.
@@ -5777,9 +5777,13 @@ async function runNwayShadowReconcile(options = {}) {
     return p ? { ...p, writable: isPlaylistWritable(p) } : null;
   };
 
-  // Which providers are referenced by any tracked playlist's mirrors?
+  // The tracked playlists to run: still here, and not kept local only
+  // (#1729: Keep local only promises nothing is sent).
+  const reconcilable = nwayReconcilable(states, (id) => playlistById.get(id) || null);
+
+  // Which providers are referenced by those playlists' mirrors?
   const neededProviders = new Set();
-  for (const localId of Object.keys(states)) {
+  for (const localId of reconcilable) {
     for (const pid of Object.keys(mirrorsOf(localId))) neededProviders.add(pid);
   }
   // A provider the user switched off (the Sync menu's pause) is never called:
@@ -5823,8 +5827,7 @@ async function runNwayShadowReconcile(options = {}) {
 
   // Only run playlists at least one of whose mirrors we could bind (have a token).
   const runnableStates = {};
-  for (const localId of Object.keys(states)) {
-    if (!playlistById.has(localId)) continue;
+  for (const localId of reconcilable) {
     if (Object.keys(mirrorsOf(localId)).some((pid) => boundProviders[pid])) runnableStates[localId] = states[localId];
   }
 
