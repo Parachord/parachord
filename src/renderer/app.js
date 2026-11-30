@@ -7421,11 +7421,20 @@ const Parachord = () => {
   // Each plug-in's library in the Collection (#1515 step 2): shown, never
   // saved. The feeds go up to pluginLibraryFeeds, declared above the
   // Collection's memos (they run before the plug-ins are known).
+  // A plug-in's sign-in for its library (#1725): its status reply's verdict
+  // (PluginSetup.signedInMap, the same reading the setup marks use), and
+  // signed out where a play it refused said so. No entry where neither knows.
+  const pluginLibrarySignedIn = useMemo(() => {
+    const out = PluginSetup.signedInMap({}, pluginStatuses);
+    for (const id of pluginsSignedOut || []) out[id] = false;
+    return out;
+  }, [pluginStatuses, pluginsSignedOut]);
   usePluginLibraries({
     loadedResolvers,
     activeResolvers,
     libraryOffResolvers,
     metaServiceConfigs,
+    signedIn: pluginLibrarySignedIn,
     getResolverConfigRef,
     onFeeds: setPluginLibraryFeeds,
   });

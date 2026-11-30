@@ -31,6 +31,10 @@ function usePluginLibraries({
   activeResolvers,
   libraryOffResolvers,
   metaServiceConfigs,
+  // { [id]: boolean } a plug-in's sign-in where it's known (its status reply,
+  // or a play it refused); a signed-out one's library leaves the Collection
+  // (#1725). No entry is no verdict, which never hides a library.
+  signedIn,
   getResolverConfigRef,
   onFeeds,
 }) {
@@ -46,7 +50,8 @@ function usePluginLibraries({
     active: (activeResolvers || []).includes(p.id),
     libraryOff: (libraryOffResolvers || []).includes(p.id),
     config: (metaServiceConfigs || {})[p.id],
-  })), [loadedResolvers, activeResolvers, libraryOffResolvers, metaServiceConfigs]);
+    signedIn: (signedIn || {})[p.id],
+  })), [loadedResolvers, activeResolvers, libraryOffResolvers, metaServiceConfigs, signedIn]);
   const shownRef = React.useRef(shown);
   shownRef.current = shown;
   const configsRef = React.useRef(metaServiceConfigs);
