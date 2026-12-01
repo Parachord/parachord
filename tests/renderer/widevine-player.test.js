@@ -1705,3 +1705,94 @@ describe('a rendition-group refusal is the player\'s to handle, never the engine
     expect(player.getState().blockedFamilies).toEqual({}); // a group refusal is not the #1262 family table's to answer
   });
 });
+
+// #1741: Amazon also tags the Dolby Atmos (E-AC-3 JOC) sets with the `ec+3`
+// extension-name spelling and `mimeType="audio/eac3-joc"`. Chromium's media
+// stack types only `audio/mp4; codecs="ec-3"` (verified on the castlabs
+// Electron 44 build), so such a manifest has to be re-spelled before load —
+// otherwise shaka's own playable filter drops the rungs and the spatial
+// opt-in silently falls back to stereo, whatever the family tables say.
+describe('the `ec+3` JOC spelling (#1741)', () => {
+  const jocManifest = [
+    '<MPD><Period>',
+    '<AdaptationSet mimeType="audio/eac3-joc" contentType="audio">',
+    '<Representation id="8" codecs="ec+3" bandwidth="770000"/>',
+    '</AdaptationSet>',
+    '<AdaptationSet mimeType="audio/mp4" contentType="audio">',
+    '<Representation id="3" codecs="opus" bandwidth="323352"/>',
+    '</AdaptationSet>',
+    '</Period></MPD>'
+  ].join('');
+
+  async function loadedManifestText() {
+    const blob = global.URL.createObjectURL.mock.calls[0][0];
+    return blob.text ? blob.text() : String(blob);
+  }
+
+  test('the manifest handed to shaka is re-spelled to the codec string Chromium types', async () => {
+    const { sh, player } = load({
+      electron: makeElectron({ storeValues: { playback_quality: 'max', playback_spatial: true } })
+    });
+    await player.playPlugin(makeAudio(), {
+      resolverId: 'amazonmusic',
+      manifestResult: { manifest: jocManifest, type: 'dash', drm: 'widevine', context: { asin: 'B1' } },
+      relayLicense: async () => 'TElDRU5TRQ==',
+      trackContext: {}
+    });
+    expect(sh.playerInstances[0].loadedUris).toContain('blob:mock-mpd');
+    const text = await loadedManifestText();
+    expect(text).toContain('codecs="ec-3"');
+    expect(text).toContain('mimeType="audio/mp4" contentType="audio"');
+    expect(text).not.toContain('ec+3');
+    expect(text).not.toContain('eac3-joc');
+    // The stereo rungs and the rest of the document ride through untouched.
+    expect(text).toContain('codecs="opus"');
+    expect(text).toContain('<Period>');
+  });
+
+  test('an ec+3 rung is a roster candidate under the spatial opt-in — picked, locked, family ec3', async () => {
+    const { sh, player } = load({
+      electron: makeElectron({ storeValues: { playback_quality: 'max', playback_spatial: true } })
+    });
+    await player.play(makeAudio(), { resolverId: 'amazonmusic', entity: { asin: 'B1' } });
+    const p = sh.playerInstances[0];
+    // The build's own probe names the family by its RFC spelling; shaka serves
+    // the rung as the manifest spells it. Either spelling is the one family.
+    p.variantTracks.push({ id: 11, codecs: 'ec+3', bandwidth: 900000, audioSamplingRate: 48000, channelsCount: 6 });
+    await player.stop();
+    await player.play(makeAudio(), { resolverId: 'amazonmusic', entity: { asin: 'B2' } });
+    expect(p.selected.codecs).toBe('ec+3');
+    expect(p.selected.bandwidth).toBe(900000);
+    expect(player.getState().variantFacts.codec).toBe('ec+3');
+    // The spatial pick is locked even in adaptive mode (family pin, not a
+    // bandwidth band) — the same treatment `ec-3` gets.
+    const locked = p.configureCalls.filter((c) => c.abr && c.abr.enabled === false).pop();
+    expect(locked).toBeDefined();
+    expect(player.getState().variantFacts.channels).toBe(6);
+  });
+
+  test('a protection set keyed by the ec+3 spelling still names the active rung\'s KID', async () => {
+    const { sh, player } = load({
+      electron: makeElectron({ storeValues: { playback_quality: 'max', playback_spatial: true } })
+    });
+    await player.playPlugin(makeAudio(), {
+      resolverId: 'amazonmusic',
+      manifestResult: {
+        manifest: jocManifest,
+        type: 'dash',
+        drm: 'widevine',
+        context: { asin: 'B1' },
+        // The plugin buckets families off the RAW manifest strings, so a JOC
+        // set arrives keyed `ec+3` while the (re-spelled) active rung reads
+        // `ec-3`. Diagnostics must still name the group.
+        protectionSets: [{ family: 'ec+3', kid: 'KID-JOC', label: 'HD' }]
+      },
+      relayLicense: async () => 'TElDRU5TRQ==',
+      trackContext: {}
+    });
+    const p = sh.playerInstances[0];
+    const errorCb = p.listeners.find(([ev]) => ev === 'error')[1];
+    errorCb({ detail: { severity: 1, code: 4012, message: 'Shaka Error 4012' } });
+    expect(player.getState().lastErrorDetail.kidForActiveVariant).toBe('KID-JOC');
+  });
+});
