@@ -219,7 +219,11 @@ describe('the plugin _lib dmls builders', () => {
     expect(body.customerInfo).toEqual({ marketplaceId: 'ATVPDKIKX0DER', territoryId: 'US' });
     expect(body.musicDashVersionList).toEqual(['SIREN_KATANA']);
     expect(body.contentProtectionList).toEqual(['TRACK_PSSH']);
-    expect(body.tryAsinSubstitution).toBe(true);
+    // Substitution is an opt-IN (#1744): the default asks for the ASIN the
+    // catalogue gave us, because Amazon's substituted pressing can be a
+    // stereo-only deliverable.
+    expect(body.tryAsinSubstitution).toBe(false);
+    expect(amazonDmlsManifestBody({ ...base, tryAsinSubstitution: true }).tryAsinSubstitution).toBe(true);
     expect(body.appInfo).toEqual({ musicAgent: 'Agent/1.0' });
     expect(amazonDmlsManifestBody({ ...base, asin: null })).toBeNull();
     expect(amazonDmlsManifestBody({ ...base, customerId: null })).toBeNull();
@@ -638,6 +642,8 @@ describe('getPlaybackManifest', () => {
     expect(req.headers['csrf-rnd']).toBe('403697901');
     const body = JSON.parse(req.body);
     expect(body.contentIdList).toEqual([{ identifier: 'B00CRMX53S', identifierType: 'ASIN' }]);
+    // The catalogue ASIN is asked for directly; substitution is a rescue.
+    expect(body.tryAsinSubstitution).toBe(false);
     expect(body.customerInfo).toEqual({ marketplaceId: 'MKT', territoryId: 'US' });
     // The musicAgent embeds the app version off the renderer's version surface.
     expect(body.appInfo.musicAgent).toBe('Vinyl/2.0 GreenHornet_Web/1.0.1458 (Parachord/9.9.9-test)');
@@ -681,10 +687,40 @@ describe('getPlaybackManifest', () => {
     await expect(instantiateAmazonPlugin(axe).getPlaybackManifest(drmTrack(), {})).rejects.toMatchObject({ reason: 'load-failed' });
   });
 
-  test('a non-SUCCESS entry maps to playback-failed', async () => {
-    const { fetches } = drmMock({ dmls: [{ status: 200, text: JSON.stringify({ contentResponseList: [{ contentResponseStatusCode: 'CONTENT_NOT_FOUND', contentResponseStatusMessage: 'nf' }] }) }] });
+  test('a non-SUCCESS catalogue answer retries WITH substitution; two refusals map to playback-failed', async () => {
+    // #1744: the catalogue ASIN is asked for first (substitution off — the
+    // substituted pressing can be stereo-only). A refused catalogue answer is
+    // exactly what substitution exists for, so it gets one rescue request.
+    const notFound = { status: 200, text: JSON.stringify({ contentResponseList: [{ contentResponseStatusCode: 'CONTENT_NOT_FOUND', contentResponseStatusMessage: 'nf' }] }) };
+    const { fetches } = drmMock({ dmls: [notFound, notFound] });
     await expect(instantiateAmazonPlugin(axe).getPlaybackManifest(drmTrack(), {})).rejects.toMatchObject({ reason: 'playback-failed' });
-    expect(dmlsFetches(fetches)).toHaveLength(1);
+    const posts = manifestPosts(fetches);
+    expect(posts).toHaveLength(2);
+    expect(JSON.parse(posts[0].body).tryAsinSubstitution).toBe(false);
+    expect(JSON.parse(posts[1].body).tryAsinSubstitution).toBe(true);
+  });
+
+  test('the substitution rescue serves the substituted pressing when the catalogue ASIN is not deliverable', async () => {
+    const refused = { status: 200, text: JSON.stringify({ contentResponseList: [{ contentResponseStatusCode: 'CONTENT_NOT_ELIGIBLE', contentResponseStatusMessage: 'not eligible' }] }) };
+    const rescued = { status: 200, text: JSON.stringify({ contentResponseList: [manifestReply({ substituteAsin: 'RESCUED1' })] }) };
+    const { fetches } = drmMock({ dmls: [refused, rescued] });
+    const resolver = instantiateAmazonPlugin(axe);
+    const reply = await resolver.getPlaybackManifest(drmTrack(), {});
+    expect(reply.manifest).toContain('<MPD');
+    expect(reply.substituteAsin).toBe('RESCUED1');
+    expect(reply.context.substituteAsin).toBe('RESCUED1');
+    const posts = manifestPosts(fetches);
+    expect(posts).toHaveLength(2);
+    expect(JSON.parse(posts[1].body).tryAsinSubstitution).toBe(true);
+  });
+
+  test('a playable catalogue answer is served as-is: no substitution request is made', async () => {
+    const { fetches } = drmMock();
+    const resolver = instantiateAmazonPlugin(axe);
+    await resolver.getPlaybackManifest(drmTrack(), {});
+    const posts = manifestPosts(fetches);
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(posts[0].body).tryAsinSubstitution).toBe(false);
   });
 
   test('session rot: a 400 auth-shaped refusal drops the context, re-mints and retries once', async () => {
