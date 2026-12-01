@@ -6,6 +6,9 @@ const {
   PLAYBACK_QUALITY_TIERS,
   TIER_CEILING_BPS,
   normalizePlaybackQuality,
+  isEc3Codec,
+  normalizeEc3CodecSpelling,
+  normalizeDashCodecSpellings,
   widevineCodecFamily,
   SPATIAL_CODEC_FAMILIES,
   variantSpatial,
@@ -170,6 +173,11 @@ describe('spatial / Atmos opt-in', () => {
   test('family mapping covers the spatial codec strings', () => {
     expect(widevineCodecFamily('ec-3')).toBe('ec3');
     expect(widevineCodecFamily('EC-3')).toBe('ec3');
+    // #1741: the JOC extension-name spelling a live Atmos manifest uses —
+    // same family, same decoder, same rungs.
+    expect(widevineCodecFamily('ec+3')).toBe('ec3');
+    expect(widevineCodecFamily('EC+3')).toBe('ec3');
+    expect(widevineCodecFamily('ec+3.6')).toBe('ec3');
     expect(widevineCodecFamily('ac-4.02.02.00')).toBe('ac4');
     expect(widevineCodecFamily('mha1.0x0e')).toBe('mpegh');
     expect(widevineCodecFamily('mhm1.0x0c')).toBe('mpegh');
@@ -177,12 +185,16 @@ describe('spatial / Atmos opt-in', () => {
   });
   test('variantSpatial flags every immersive family; playable admits ONLY ec3, only on opt-in', () => {
     expect(variantSpatial({ codecs: 'ec-3' })).toBe(true);
+    expect(variantSpatial({ codecs: 'ec+3' })).toBe(true);
     expect(variantSpatial({ codecs: 'ac-4.02.02.00' })).toBe(true);
     expect(variantSpatial({ codecs: 'mha1.0x0e' })).toBe(true);
     expect(variantSpatial({ codecs: 'flac' })).toBe(false);
     expect(variantPlayable({ codecs: 'ec-3' }, true)).toBe(true);
     expect(variantPlayable({ codecs: 'ec-3' }, false)).toBe(false);
     expect(variantPlayable({ codecs: 'ec-3' })).toBe(false);
+    // #1741: an `ec+3` rung is the same admission — with the opt-in only.
+    expect(variantPlayable({ codecs: 'ec+3' }, true)).toBe(true);
+    expect(variantPlayable({ codecs: 'ec+3' }, false)).toBe(false);
     // No opt-in ever admits ac-4/mpeg-h (no Chromium decoder — categorical).
     expect(variantPlayable({ codecs: 'ac-4.02.02.00' }, true)).toBe(false);
     expect(variantPlayable({ codecs: 'mha1.0x0e' }, true)).toBe(false);
@@ -228,5 +240,88 @@ describe('spatial / Atmos opt-in', () => {
     expect(shakaPlaybackConfig(LIVE_VARIANTS, 'max', true, { spatial: true })).toEqual({
       abrEnabled: true, codecFamily: 'flac', variantId: '7', variantBandwidth: 1902230, seedBandwidth: 2002348, maxBandwidth: null, preferredCodecs: []
     });
+  });
+});
+
+// #1741: live Amazon manifests also carry the Dolby Atmos (E-AC-3 JOC) sets
+// tagged with the `ec+3` extension-name spelling instead of `ec-3`
+// (`mime="audio/eac3-joc"`, 6ch, 48 kHz, 386 / 450 / 770 kbps). Same family,
+// same rungs — the opt-in must pick within them exactly as for `ec-3`.
+const EC3_JOC_VARIANTS = [
+  { id: '1', codecs: 'opus', bandwidth: 51352, audioSamplingRate: 48000, channelsCount: 2 },
+  { id: '3', codecs: 'opus', bandwidth: 323352, audioSamplingRate: 48000, channelsCount: 2 },
+  { id: '7', codecs: 'flac', bandwidth: 1723851, audioSamplingRate: 44100, channelsCount: 2 },
+  { id: '2/0', codecs: 'ec+3', bandwidth: 386000, audioSamplingRate: 48000, channelsCount: 6 },
+  { id: '2/1', codecs: 'ec+3', bandwidth: 450000, audioSamplingRate: 48000, channelsCount: 6 },
+  { id: '2/2', codecs: 'ec+3', bandwidth: 770000, audioSamplingRate: 48000, channelsCount: 6 }
+];
+
+describe('E-AC-3 JOC in the `ec+3` spelling (#1741)', () => {
+  test('the spacial opt-in picks within the ec+3 rungs, never a stereo drop', () => {
+    expect(selectShakaVariant(EC3_JOC_VARIANTS, 'max', { spatial: true })).toMatchObject({ id: '2/2', codecs: 'ec+3' });
+    expect(selectShakaVariant(EC3_JOC_VARIANTS, 'high', { spatial: true })).toMatchObject({ id: '2/1' });
+    // standard/saver: the ceiling still wins over the family preference.
+    expect(selectShakaVariant(EC3_JOC_VARIANTS, 'standard', { spatial: true })).toMatchObject({ id: '1', codecs: 'opus' });
+    // Opt-in off: identical picks to a manifest without the spelling quirk.
+    expect(selectShakaVariant(EC3_JOC_VARIANTS, 'max')).toMatchObject({ id: '7', codecs: 'flac' });
+    // The pick is locked and reports the one family name.
+    expect(shakaPlaybackConfig(EC3_JOC_VARIANTS, 'max', true, { spatial: true })).toEqual({
+      abrEnabled: false, variantId: '2/2', variantBandwidth: 770000, codecFamily: 'ec3', preferredCodecs: []
+    });
+    expect(isEc3Codec('ec+3')).toBe(true);
+    expect(isEc3Codec('ec-3')).toBe(true);
+    expect(isEc3Codec('ec3')).toBe(false);
+    expect(isEc3Codec('opus')).toBe(false);
+  });
+
+  test('one codec token normalizes to the spelling Chromium types', () => {
+    expect(normalizeEc3CodecSpelling('ec+3')).toBe('ec-3');
+    expect(normalizeEc3CodecSpelling('EC+3')).toBe('ec-3');
+    // A JOC profile suffix has no meaning in Chromium's type map either.
+    expect(normalizeEc3CodecSpelling('ec+3.6')).toBe('ec-3');
+    // Everything already in a typed spelling passes through untouched.
+    expect(normalizeEc3CodecSpelling('ec-3')).toBe('ec-3');
+    expect(normalizeEc3CodecSpelling('opus')).toBe('opus');
+    expect(normalizeEc3CodecSpelling('ac-4.02.02.00')).toBe('ac-4.02.02.00');
+    expect(normalizeEc3CodecSpelling(null)).toBe('');
+  });
+
+  test('an MPD\'s ec+3 declarations are re-spelled before the load', () => {
+    // Chromium's MediaSource types only `audio/mp4; codecs="ec-3"` (verified
+    // on the castlabs Electron 44 build: `ec+3`, `ec+3.6`, `ec3`, `eac3` and
+    // `audio/eac3-joc` all answer false), and shaka's playable filter probes
+    // exactly that way — an `ec+3` rung would be dropped before selection.
+    const mpd = [
+      '<MPD><Period>',
+      '<AdaptationSet mimeType="audio/eac3-joc" contentType="audio">',
+      '<Representation id="2/2" codecs="ec+3" bandwidth="770000"/>',
+      '</AdaptationSet>',
+      '<AdaptationSet mimeType="audio/mp4" contentType="audio">',
+      '<Representation id="7" codecs="flac" bandwidth="1723851"/>',
+      '<Representation id="3" codecs="opus" bandwidth="323352"/>',
+      '</AdaptationSet>',
+      '</Period></MPD>'
+    ].join('');
+    const out = normalizeDashCodecSpellings(mpd);
+    expect(out).toContain('mimeType="audio/mp4" contentType="audio">');
+    expect(out).toContain('codecs="ec-3"');
+    // The rest of the roster, and the document, are untouched.
+    expect(out).toContain('codecs="flac"');
+    expect(out).toContain('codecs="opus"');
+    expect(out).not.toContain('eac3-joc');
+    expect(out).not.toContain('ec+3');
+  });
+
+  test('normalization is a no-op on a manifest that already spells ec-3, and survives lists', () => {
+    const already = '<MPD><AdaptationSet mimeType="audio/mp4"><Representation codecs="ec-3" bandwidth="770130"/></AdaptationSet></MPD>';
+    expect(normalizeDashCodecSpellings(already)).toBe(already);
+    expect(normalizeDashCodecSpellings('')).toBe('');
+    expect(normalizeDashCodecSpellings(null)).toBe('');
+    // A comma-separated codecs list keeps its other tokens (and its spacing).
+    expect(normalizeDashCodecSpellings('<Representation codecs="ec+3,opus, ac-4.02.02.00"/>'))
+      .toBe('<Representation codecs="ec-3,opus, ac-4.02.02.00"/>');
+    // Only the ec+3 token is re-spelled, never a look-alike codec.
+    expect(normalizeDashCodecSpellings('<Representation codecs="ec+30"/>'))
+      .toBe('<Representation codecs="ec+30"/>');
   });
 });

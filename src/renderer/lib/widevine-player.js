@@ -33,7 +33,7 @@
 
 'use strict';
 
-const { shakaPlaybackConfig, widevineCodecFamily, loadTimePickCap } = require('./widevine-quality');
+const { shakaPlaybackConfig, widevineCodecFamily, isEc3Codec, normalizeEc3CodecSpelling, normalizeDashCodecSpellings, loadTimePickCap } = require('./widevine-quality');
 
 const QUALITY_STORE_KEY = 'playback_quality';
 const ABR_STORE_KEY = 'playback_abr';
@@ -579,7 +579,7 @@ function playableVariants(tracks) {
     if (c.startsWith('flac')) return support.flac;
     if (c.startsWith('opus')) return support.opus;
     if (c.startsWith('mp4a') || c.startsWith('aac')) return support.aac;
-    if (c.startsWith('ec-3')) return support.ec3;
+    if (isEc3Codec(c)) return support.ec3;
     // ac-4 / mha1 / mhm1: no decoder in Chromium's ffmpeg on any build.
     return false;
   });
@@ -668,8 +668,11 @@ async function loadManifestSession(audio, { resolverId, result, entity, trackCon
       // error every platform-00-shaped 4012 investigation needs.
       const active = currentVariantFacts();
       const activeFamily = active && active.codec ? String(active.codec).split('.')[0].toLowerCase() : null;
-      const kidForActive = trackSession && trackSession.kidGroupsByFamily && activeFamily
-        ? trackSession.kidGroupsByFamily[activeFamily.startsWith('mp4a') || activeFamily.startsWith('aac') ? 'aac' : activeFamily] || null
+      const kidKey = activeFamily
+        ? normalizeEc3CodecSpelling(activeFamily.startsWith('mp4a') || activeFamily.startsWith('aac') ? 'aac' : activeFamily)
+        : null;
+      const kidForActive = trackSession && trackSession.kidGroupsByFamily && kidKey
+        ? trackSession.kidGroupsByFamily[kidKey] || null
         : null;
       lastErrorDetail = {
         kidForActiveVariant: trackSession && trackSession.kidGroupsByFamily && kidForActive ? kidForActive : null,
@@ -786,8 +789,12 @@ async function loadManifestSession(audio, { resolverId, result, entity, trackCon
   // Blob URL, not a data: URI — manifests can exceed Chromium's ~2MB URL cap.
   // (The AC-4 / MPEG-H rungs need no pre-filter: shaka's own playable filter
   // drops them — the CDM rejects their mediaCapabilities.decodingInfo probe —
-  // so they never reach getVariantTracks() or the ABR candidate set.)
-  const blob = new Blob([result.manifest], { type: 'application/dash+xml' });
+  // so they never reach getVariantTracks() or the ABR candidate set.) The
+  // E-AC-3 JOC re-spelling is the other side of that same filter: Chromium
+  // types only `ec-3` in `audio/mp4`, so a manifest declaring `ec+3` /
+  // `audio/eac3-joc` loses its Atmos rungs before selection unless the text
+  // is re-spelled here (#1741).
+  const blob = new Blob([normalizeDashCodecSpellings(result.manifest)], { type: 'application/dash+xml' });
   const uri = URL.createObjectURL(blob);
   try {
     // startTime: a resumed track starts where it was (#1319) instead of
@@ -822,7 +829,12 @@ async function loadManifestSession(audio, { resolverId, result, entity, trackCon
   bindElementEvents(audio);
   const kidGroupsByFamily = {};
   for (const group of (result.protectionSets || [])) {
-    if (group && group.kid) kidGroupsByFamily[group.family || 'unknown'] = group.kid;
+    // Group families are raw manifest codec strings (the plugin's
+    // dashCodecFamily buckets only the stereo families), so the EC-3 JOC
+    // spelling is folded here too — the active variant is read off the
+    // RE-SPELLED manifest below, and a `ec+3` group key would never match it
+    // (#1741).
+    if (group && group.kid) kidGroupsByFamily[normalizeEc3CodecSpelling(group.family) || 'unknown'] = group.kid;
   }
   trackSession = {
     resolverId,

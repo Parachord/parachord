@@ -28,14 +28,15 @@
 //
 // SPATIAL / ATMOS (opt-in, `{ spatial: true }`): Amazon manifests carry
 // immersive rendition sets alongside the stereo ladder — E-AC-3 JOC
-// (`ec-3`, the Dolby Digital Plus Atmos master: 5.1 + JOC object
+// (`ec-3` or `ec+3`, the Dolby Digital Plus Atmos master: 5.1 + JOC object
 // metadata), Dolby AC-4 (`ac-4.02.02.00`, IMS) and MPEG-H (`mha1`/`mhm1`).
 // Chromium's ffmpeg decodes E-AC-3 (software decode of the 5.1 core; the
 // JOC object layer is folded into the bed — a downmix, not object
-// rendering), but has NO AC-4 or MPEG-H decoder on any build, so ec-3 is
-// the only spatial family ever admitted, and only when the user opts in
-// (`playback_spatial` store key): when the preference is on and the
-// manifest carries a decodable spatial set, the pick is made WITHIN the
+// rendering), but has NO AC-4 or MPEG-H decoder on any build, so the
+// E-AC-3 family (either spelling) is the only spatial family ever admitted,
+// and only when the user opts in (`playback_spatial` store key): when the
+// preference is on and the manifest carries a decodable spatial set, the
+// pick is made WITHIN the
 // spatial rungs — the tier ceiling shapes which one, with the same
 // flooring rule, for max/high (never a silent drop back to stereo) — while
 // standard/saver let the CEILING win (a tier ceiling is the one promise the
@@ -78,6 +79,54 @@ function normalizePlaybackQuality(value) {
   return LEGACY_TIER_MAP[v] || null;
 }
 
+// E-AC-3 in BOTH spellings a manifest uses for it: RFC 6381's `ec-3`, and
+// the `ec+3` extension-name form Dolby tags a JOC (Dolby Atmos) rendition
+// set with (`mime="audio/eac3-joc"`, 6ch, 48 kHz). Live Amazon manifests use
+// each — the same codec family, decoder and rung — so every table here has
+// to read them alike: matching only `ec-3` dropped every `ec+3` Atmos set and
+// fell back to stereo FLAC with the spatial opt-in ON (#1741).
+function isEc3Codec(codec) {
+  const c = String(codec || '').toLowerCase();
+  return c.startsWith('ec-3') || c.startsWith('ec+3');
+}
+
+const EC3_JOC_TOKEN = /^ec\+3(\.[0-9]+)*$/i;
+
+// One codec token in the spelling the media stack understands. `ec+3` (Dolby's
+// extension-name form for E-AC-3 with JOC, i.e. the Atmos master) names the
+// SAME elementary stream as `ec-3`, but Chromium's MediaSource only recognises
+// `audio/mp4; codecs="ec-3"` — verified on the castlabs Electron 44 build
+// (Chrome 152): isTypeSupported and mediaCapabilities.decodingInfo answer
+// false for `ec+3`, `ec+3.6`, `ec3`, `eac3` and `audio/eac3-joc`, true for
+// `ec-3`. Shaka's own playable filter probes exactly that way, so an `ec+3`
+// rung is dropped before selection can ever see it (#1741) — the manifests
+// have to be re-spelled, not just the tables. Everything else passes through.
+function normalizeEc3CodecSpelling(codec) {
+  const s = String(codec || '');
+  return EC3_JOC_TOKEN.test(s.trim()) ? 'ec-3' : s;
+}
+
+// Re-spell a DASH MPD's E-AC-3 JOC declarations so the rungs survive the
+// media stack's type filter (see normalizeEc3CodecSpelling): representation/
+// adaptation-set `codecs` tokens `ec+3` (and `ec+3.<profile>`) become `ec-3`,
+// and the JOC MIME type `audio/eac3-joc` becomes `audio/mp4` — Chromium's type
+// map has no `audio/eac3-joc`, and shaka builds the probed content type as
+// mimeType + codecs. Resolver-neutral: it reads only the document's own codec
+// declarations, and a manifest carrying `ec-3`/`audio/mp4` already comes back
+// byte-identical. Non-EC-3 tokens in a `codecs` list are left untouched.
+function normalizeDashCodecSpellings(manifest) {
+  const text = String(manifest || '');
+  if (!text) return text;
+  return text
+    .replace(/(\bmimeType\s*=\s*")[^"]*audio\/eac3-joc[^"]*"/gi, '$1audio/mp4"')
+    .replace(/(\bcodecs\s*=\s*")([^"]*)"/gi, (match, pre, list) => pre
+      + list.split(',').map((token) => {
+        const raw = token.trim();
+        return EC3_JOC_TOKEN.test(raw) ? token.replace(raw, 'ec-3') : token;
+      }).join(',')
+      + '"');
+}
+
 // Codec bucket from a codec string: the stereo families plus the spatial
 // ones. Used to admit/exclude spatial codecs from the playable roster
 // (they carry spatial content, not a tier) and to report the pick's family.
@@ -87,7 +136,7 @@ function widevineCodecFamily(codec) {
   if (c.startsWith('opus')) return 'opus';
   if (c.startsWith('mp4a') || c.startsWith('aac')) return 'aac';
   // Spatial/immersive families.
-  if (c.startsWith('ec-3')) return 'ec3';
+  if (isEc3Codec(c)) return 'ec3';
   if (c.startsWith('ac-4')) return 'ac4';
   if (c.startsWith('mha') || c.startsWith('mhm')) return 'mpegh';
   return c || null;
@@ -301,6 +350,9 @@ const api = {
   PLAYBACK_QUALITY_TIERS,
   TIER_CEILING_BPS,
   normalizePlaybackQuality,
+  isEc3Codec,
+  normalizeEc3CodecSpelling,
+  normalizeDashCodecSpellings,
   widevineCodecFamily,
   SPATIAL_CODEC_FAMILIES,
   WIDEVINE_PLAYABLE_FAMILIES,
