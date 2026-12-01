@@ -2,7 +2,7 @@
   "manifest": {
     "id": "subsonic",
     "name": "Subsonic",
-    "version": "0.5.0",
+    "version": "0.6.0",
     "author": "Parachord Team",
     "description": "Stream from your own music server: Navidrome, Airsonic, Gonic or anything Subsonic-compatible.",
     "requirement": "Needs your own Subsonic-compatible server, such as Navidrome.",
@@ -11,8 +11,9 @@
     "homepage": "https://subsonic.org",
     "email": "",
     "minAppVersion": {
-      "android": "0.9.11",
-      "ios": "0.3.0"
+      "desktop": "0.9.15",
+      "android": "0.9.14",
+      "ios": "0.3.1"
     }
   },
   "capabilities": {

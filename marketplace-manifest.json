@@ -618,7 +618,7 @@
     {
       "id": "subsonic",
       "name": "Subsonic",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "author": "Parachord Team",
       "description": "Stream music from your self-hosted Subsonic-compatible server (Navidrome, Subsonic, Airsonic, Gonic, ...). Configure the server URL, username and password in settings.",
       "icon": "📡",
@@ -645,8 +645,9 @@
         "personal-library"
       ],
       "minAppVersion": {
-        "android": "0.9.11",
-        "ios": "0.3.0"
+        "desktop": "0.9.15",
+        "android": "0.9.14",
+        "ios": "0.3.1"
       }
     }
   ],
