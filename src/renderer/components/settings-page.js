@@ -20,6 +20,7 @@ const { ResolverCard, McpSettingsSection, SettingsSection } = require('./setting
 const { FilterChips } = require('./filter-chips');
 const { NavItem } = require('./nav-item');
 const { Button } = require('./button');
+const { pluginUpdate } = require('../lib/plugin-update');
 const { HeaderControl } = require('./header-control');
 const { RadioGroup, SegmentedChoice, Select, SettingRow, Slider, Switch, TextField } = require('./fields');
 const { EmptyState, ErrorState } = require('./states');
@@ -393,7 +394,7 @@ const SettingsPage = React.memo(function SettingsPage(props) {
                           isInstalled: true,
                           priorityNumber: index < playingInOrder.length ? index + 1 : null,
                           marketplaceData: marketplaceResolver,
-                          hasUpdate: marketplaceResolver && marketplaceResolver.version > resolver.version
+                          hasUpdate: pluginUpdate(marketplaceResolver, resolver.version, appVersion).available
                         });
                       });
 
@@ -411,7 +412,7 @@ const SettingsPage = React.memo(function SettingsPage(props) {
                           ...resolver,
                           priorityNumber: null,
                           marketplaceData: marketplaceResolver,
-                          hasUpdate: marketplaceResolver && marketplaceResolver.version > resolver.version
+                          hasUpdate: pluginUpdate(marketplaceResolver, resolver.version, appVersion).available
                         });
                         addedIds.add(resolver.id);
                       }
@@ -554,7 +555,7 @@ const SettingsPage = React.memo(function SettingsPage(props) {
                         ...service,
                         isInstalled: true,
                         marketplaceData: marketplaceService,
-                        hasUpdate: marketplaceService && marketplaceService.version > service.version
+                        hasUpdate: pluginUpdate(marketplaceService, service.version, appVersion).available
                       });
                     });
 
