@@ -17,6 +17,7 @@ const {
   shakaPlaybackConfig,
   loadTimePickCap
 } = require('../../src/renderer/lib/widevine-quality');
+const { AMAZON_LIVE_MPD } = require('../test-utils/amazon-live-mpd');
 
 const LIVE_VARIANTS = [
   { id: '1', codecs: 'opus', bandwidth: 53059, audioSamplingRate: 48000, channelsCount: 2 },
@@ -315,6 +316,9 @@ describe('E-AC-3 JOC in the `ec+3` spelling (#1741)', () => {
   test('normalization is a no-op on a manifest that already spells ec-3, and survives lists', () => {
     const already = '<MPD><AdaptationSet mimeType="audio/mp4"><Representation codecs="ec-3" bandwidth="770130"/></AdaptationSet></MPD>';
     expect(normalizeDashCodecSpellings(already)).toBe(already);
+    // The real captured Amazon MPD comes back untouched — the rewrite must
+    // never cost an ec-3-only document a byte.
+    expect(normalizeDashCodecSpellings(AMAZON_LIVE_MPD)).toBe(AMAZON_LIVE_MPD);
     expect(normalizeDashCodecSpellings('')).toBe('');
     expect(normalizeDashCodecSpellings(null)).toBe('');
     // A comma-separated codecs list keeps its other tokens (and its spacing).
