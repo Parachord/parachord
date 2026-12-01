@@ -81,16 +81,16 @@ function normalizePlaybackQuality(value) {
 
 // E-AC-3 in BOTH spellings a manifest uses for it: RFC 6381's `ec-3`, and
 // the `ec+3` extension-name form Dolby tags a JOC (Dolby Atmos) rendition
-// set with (`mime="audio/eac3-joc"`, 6ch, 48 kHz). Live Amazon manifests use
-// each — the same codec family, decoder and rung — so every table here has
-// to read them alike: matching only `ec-3` dropped every `ec+3` Atmos set and
-// fell back to stereo FLAC with the spatial opt-in ON (#1741).
-function isEc3Codec(codec) {
-  const c = String(codec || '').toLowerCase();
-  return c.startsWith('ec-3') || c.startsWith('ec+3');
-}
-
+// set with (`mimeType="audio/eac3-joc"`, 6ch, 48 kHz). Live Amazon manifests
+// use each — the same codec family, decoder and rung — so every table here
+// has to read them alike: matching only `ec-3` dropped every `ec+3` Atmos set
+// and fell back to stereo FLAC with the spatial opt-in ON (#1741).
+const EC3_CODEC_TOKEN = /^ec[-+]3(\.[0-9]+)*$/i;
 const EC3_JOC_TOKEN = /^ec\+3(\.[0-9]+)*$/i;
+
+function isEc3Codec(codec) {
+  return EC3_CODEC_TOKEN.test(String(codec || '').trim());
+}
 
 // One codec token in the spelling the media stack understands. `ec+3` (Dolby's
 // extension-name form for E-AC-3 with JOC, i.e. the Atmos master) names the
@@ -114,17 +114,20 @@ function normalizeEc3CodecSpelling(codec) {
 // mimeType + codecs. Resolver-neutral: it reads only the document's own codec
 // declarations, and a manifest carrying `ec-3`/`audio/mp4` already comes back
 // byte-identical. Non-EC-3 tokens in a `codecs` list are left untouched.
+// Both XML attribute quote styles are handled — an MPD may be written with
+// single quotes, and a normalizer that only knew double quotes would silently
+// leave the #1741 failure in place.
 function normalizeDashCodecSpellings(manifest) {
   const text = String(manifest || '');
   if (!text) return text;
   return text
-    .replace(/(\bmimeType\s*=\s*")[^"]*audio\/eac3-joc[^"]*"/gi, '$1audio/mp4"')
-    .replace(/(\bcodecs\s*=\s*")([^"]*)"/gi, (match, pre, list) => pre
+    .replace(/(\bmimeType\s*=\s*)(["'])[^"']*audio\/eac3-joc[^"']*\2/gi, '$1$2audio/mp4$2')
+    .replace(/(\bcodecs\s*=\s*)(["'])([^"']*)\2/gi, (match, pre, quote, list) => pre + quote
       + list.split(',').map((token) => {
         const raw = token.trim();
         return EC3_JOC_TOKEN.test(raw) ? token.replace(raw, 'ec-3') : token;
       }).join(',')
-      + '"');
+      + quote);
 }
 
 // Codec bucket from a codec string: the stereo families plus the spatial

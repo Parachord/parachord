@@ -245,8 +245,8 @@ describe('spatial / Atmos opt-in', () => {
 
 // #1741: live Amazon manifests also carry the Dolby Atmos (E-AC-3 JOC) sets
 // tagged with the `ec+3` extension-name spelling instead of `ec-3`
-// (`mime="audio/eac3-joc"`, 6ch, 48 kHz, 386 / 450 / 770 kbps). Same family,
-// same rungs — the opt-in must pick within them exactly as for `ec-3`.
+// (`mimeType="audio/eac3-joc"`, 6ch, 48 kHz, 386 / 450 / 770 kbps). Same
+// family, same rungs — the opt-in must pick within them exactly as `ec-3`.
 const EC3_JOC_VARIANTS = [
   { id: '1', codecs: 'opus', bandwidth: 51352, audioSamplingRate: 48000, channelsCount: 2 },
   { id: '3', codecs: 'opus', bandwidth: 323352, audioSamplingRate: 48000, channelsCount: 2 },
@@ -323,5 +323,8 @@ describe('E-AC-3 JOC in the `ec+3` spelling (#1741)', () => {
     // Only the ec+3 token is re-spelled, never a look-alike codec.
     expect(normalizeDashCodecSpellings('<Representation codecs="ec+30"/>'))
       .toBe('<Representation codecs="ec+30"/>');
+    // Single-quoted attributes are the same MPD and must not slip past.
+    expect(normalizeDashCodecSpellings("<Representation codecs='ec+3' mimeType='audio/eac3-joc'/>"))
+      .toBe("<Representation codecs='ec-3' mimeType='audio/mp4'/>");
   });
 });
