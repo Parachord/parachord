@@ -303,6 +303,23 @@ describe('the plugin _lib dmls builders', () => {
       expect(sets[1].reps.map((r) => r.bandwidth)).toEqual([52988, 196992, 324994]);
       expect(sets[2].reps.map((r) => r.bandwidth)).toEqual([52988, 164991]);
       expect(mpdRenditionGroupLabel(LIVE_MPD.match(/<AdaptationSet id="3"[\s\S]*?<\/AdaptationSet>/)[0])).toBe('LD');
+      // A `3D` set reads back as `3D` and drops by that label like any other.
+      const spatialSet = '<AdaptationSet id="9" contentType="audio" mimeType="audio/mp4">'
+        + '<SupplementalProperty schemeIdUri="amz-music:trackType" value="3D"/>'
+        + '<ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed" cenc:default_KID="KID-3D"/>'
+        + '<Representation id="9/0" codecs="ec-3" bandwidth="770130"/>'
+        + '</AdaptationSet>';
+      expect(mpdRenditionGroupLabel(spatialSet)).toBe('3D');
+      // Dropped by label like any other group — the document keeps its stereo
+      // set, so the playability guard lets the removal stand.
+      const stereoSet = '<AdaptationSet id="1" contentType="audio" mimeType="audio/mp4">'
+        + '<SupplementalProperty schemeIdUri="amz-music:trackType" value="SD"/>'
+        + '<ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed" cenc:default_KID="KID-SD"/>'
+        + '<Representation id="1/0" codecs="opus" bandwidth="323352"/>'
+        + '</AdaptationSet>';
+      const dropped = mpdDropRenditionGroups('<MPD><Period>' + stereoSet + spatialSet + '</Period></MPD>', ['3d']);
+      expect(dropped.dropped).toEqual(['3D']);
+      expect(dropped.manifest).not.toContain('ec-3');
     });
 
     test('a refusal names its group in the manifest\'s own vocabulary', () => {
@@ -310,6 +327,12 @@ describe('the plugin _lib dmls builders', () => {
       expect(amazonGroupLabelFromDenial('UNVERIFIED request not eligible for HD content (EligibilityException VMP_VALIDATION_FAILED)')).toBe('HD');
       expect(amazonGroupLabelFromDenial('UNVERIFIED request not eligible for SD content (EligibilityException VMP_VALIDATION_FAILED)')).toBe('SD');
       expect(amazonGroupLabelFromDenial('customer is not eligible for HD content (EligibilityException CUSTOMER_NOT_ELIGIBLE)')).toBe('HD');
+      // The spatial family's tier label starts with a DIGIT (`3D`, live
+      // 2026-11-30 on the `ec-3` / `ac-4` sets), so the scanner must read it —
+      // otherwise a refused Atmos group is never cached and every track
+      // re-pays the round-trip.
+      expect(amazonGroupLabelFromDenial('customer is not eligible for 3D content (EligibilityException CUSTOMER_NOT_ELIGIBLE)')).toBe('3D');
+      expect(amazonGroupLabelFromDenial('UNVERIFIED request not eligible for 3D content (EligibilityException VMP_VALIDATION_FAILED)')).toBe('3D');
       // No phrase, no label: the caller keeps today's unfiltered behavior.
       expect(amazonGroupLabelFromDenial('EligibilityException')).toBe(null);
       expect(amazonGroupLabelFromDenial(null)).toBe(null);
@@ -679,12 +702,17 @@ describe('getPlaybackManifest', () => {
     expect(JSON.parse(dmlsFetches(noVersion.fetches)[0].body).appInfo.musicAgent).toBe('Vinyl/2.0 GreenHornet_Web/1.0.1458 (Parachord/dev)');
   });
 
-  test('a manifest HTTP error maps to playback-failed; a bridge failure to load-failed', async () => {
+  test('a manifest HTTP error maps to playback-failed; a bridge failure to load-failed — neither retries', async () => {
+    // Substitution is a CONTENT rescue (#1744): a 5xx or a transport failure
+    // says nothing about the pressing, so a second POST would only spend
+    // another fetch timeout inside the manifest rate window.
     const http = drmMock({ dmls: [{ status: 500, text: 'boom' }] });
     await expect(instantiateAmazonPlugin(axe).getPlaybackManifest(drmTrack(), {})).rejects.toMatchObject({ reason: 'playback-failed' });
+    expect(manifestPosts(http.fetches)).toHaveLength(1);
 
     const offline = drmMock({ dmls: [{ status: -1, text: 'web-session fetch exceeded 30000ms' }] });
     await expect(instantiateAmazonPlugin(axe).getPlaybackManifest(drmTrack(), {})).rejects.toMatchObject({ reason: 'load-failed' });
+    expect(manifestPosts(offline.fetches)).toHaveLength(1);
   });
 
   test('a non-SUCCESS catalogue answer retries WITH substitution; two refusals map to playback-failed', async () => {
@@ -698,6 +726,28 @@ describe('getPlaybackManifest', () => {
     expect(posts).toHaveLength(2);
     expect(JSON.parse(posts[0].body).tryAsinSubstitution).toBe(false);
     expect(JSON.parse(posts[1].body).tryAsinSubstitution).toBe(true);
+  });
+
+  test('when the rescue is refused too, the catalogue answer\'s refusal is the error the user sees', async () => {
+    // Two content refusals: the honest message is the one about the ASIN the
+    // track actually carries, not the pressing Amazon swapped in.
+    const notFound = { status: 200, text: JSON.stringify({ contentResponseList: [{ contentResponseStatusCode: 'CONTENT_NOT_FOUND', contentResponseStatusMessage: 'nf' }] }) };
+    const notEligible = { status: 200, text: JSON.stringify({ contentResponseList: [{ contentResponseStatusCode: 'CONTENT_NOT_ELIGIBLE', contentResponseStatusMessage: 'ne' }] }) };
+    const { fetches } = drmMock({ dmls: [notFound, notEligible] });
+    await expect(instantiateAmazonPlugin(axe).getPlaybackManifest(drmTrack(), {}))
+      .rejects.toMatchObject({ reason: 'playback-failed', message: expect.stringContaining('CONTENT_NOT_FOUND') });
+    expect(manifestPosts(fetches)).toHaveLength(2);
+  });
+
+  test('a SUCCESS answer that carries no playable audio is a refusal too — the rescue runs', async () => {
+    // A manifest with no audio AdaptationSet cannot play, so it is the same
+    // class as a refused ASIN rather than a served track.
+    const silent = { status: 200, text: JSON.stringify({ contentResponseList: [manifestReply({ manifest: '<MPD><Period></Period></MPD>' })] }) };
+    const rescued = { status: 200, text: JSON.stringify({ contentResponseList: [manifestReply({ substituteAsin: 'AUDIO1' })] }) };
+    const { fetches } = drmMock({ dmls: [silent, rescued] });
+    const reply = await instantiateAmazonPlugin(axe).getPlaybackManifest(drmTrack(), {});
+    expect(reply.substituteAsin).toBe('AUDIO1');
+    expect(manifestPosts(fetches)).toHaveLength(2);
   });
 
   test('the substitution rescue serves the substituted pressing when the catalogue ASIN is not deliverable', async () => {
