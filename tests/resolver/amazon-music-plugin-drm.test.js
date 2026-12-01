@@ -396,9 +396,9 @@ describe('the plugin _lib dmls builders', () => {
       const { manifest, dropped } = mpdDropRenditionGroups(AMAZON_SYNTHESIZED_FIVE_SET_MPD, ['HD']);
       expect(dropped).toEqual(['HD']);
       const kept = mpdContentProtectionSets(manifest);
-      expect(kept.map((s) => s.groupLabel)).toEqual(['LD', 'SD', 'SPATIAL_ATMOS_HIGH']);
+      expect(kept.map((s) => s.groupLabel)).toEqual(['LD', 'SD', '3D']);
       expect(kept.some((s) => s.family === 'flac')).toBe(false); // BOTH FLAC rungs out
-      expect(manifest).toContain('value="SPATIAL_ATMOS_HIGH"'); // spatial tier untouched
+      expect(manifest).toContain('value="3D"'); // spatial tier untouched
       expect(manifest).toContain('codecs="ec-3"');
     });
 
@@ -788,6 +788,33 @@ describe('getPlaybackManifest', () => {
     expect(loads).toHaveLength(2); // the re-mint ran its own page flow
     // The retry carried the FRESH mint's csrf triplet.
     expect(manifestPosts(fetches)[1].headers['csrf-token']).toBe(MINT_HEADERS_FRESH['csrf-token']);
+    // And so does the reply's licence context: the relay signs with what the
+    // LAST mint produced, not the triplet the refusal was about (#1744).
+    expect(reply.context.csrfToken).toBe(MINT_HEADERS_FRESH['csrf-token']);
+    expect(reply.context.csrfTs).toBe(MINT_HEADERS_FRESH['csrf-ts']);
+  });
+
+  test('the substitution rescue is built from the re-minted session too, not the refused one', async () => {
+    // The refusal chain that matters (#1744): a stale triplet is refused, the
+    // plug-in re-mints and retries — and that retry answers a content refusal,
+    // so the rescue POST follows. It must carry the SAME fresh triplet, or a
+    // healthy session pays a second auth refusal and a second mint.
+    const { fetches, loads } = drmMock({
+      mints: [MINT_HEADERS, MINT_HEADERS_FRESH],
+      dmls: [
+        { status: 400, text: '{"__type":"com.amazon.digitalmusiclocator#UnauthorizedException","message":"Request authentication failure : REQUIRED_COOKIES_MISSING"}' },
+        { status: 200, text: JSON.stringify({ contentResponseList: [{ contentResponseStatusCode: 'CONTENT_NOT_ELIGIBLE', contentResponseStatusMessage: 'ne' }] }) },
+        { status: 200, text: JSON.stringify({ contentResponseList: [manifestReply({ substituteAsin: 'RESCUED2' })] }) }
+      ]
+    });
+    const reply = await instantiateAmazonPlugin(axe).getPlaybackManifest(drmTrack(), {});
+    const posts = manifestPosts(fetches);
+    expect(posts).toHaveLength(3);
+    expect(loads).toHaveLength(2); // one mint, one re-mint — the rescue did NOT mint again
+    expect(JSON.parse(posts[2].body).tryAsinSubstitution).toBe(true);
+    expect(posts[2].headers['csrf-token']).toBe(MINT_HEADERS_FRESH['csrf-token']);
+    expect(reply.substituteAsin).toBe('RESCUED2');
+    expect(reply.context.csrfToken).toBe(MINT_HEADERS_FRESH['csrf-token']);
   });
 
   test('a second auth-shaped refusal is the session itself being dead: not-signed-in', async () => {
@@ -1865,8 +1892,8 @@ describe('the rendition-group refusal cache (the per-track re-request and the st
       { status: 200, text: JSON.stringify({ contentResponseList: [groupEntry(AMAZON_SYNTHESIZED_FIVE_SET_MPD)] }) }
     ] });
     const reply = await resolver.getPlaybackManifest(drmTrack('B5'), {});
-    expect(reply.protectionSets.map((s) => s.groupLabel)).toEqual(['LD', 'SD', 'SPATIAL_ATMOS_HIGH']);
-    expect(reply.manifest).toContain('value="SPATIAL_ATMOS_HIGH"');
+    expect(reply.protectionSets.map((s) => s.groupLabel)).toEqual(['LD', 'SD', '3D']);
+    expect(reply.manifest).toContain('value="3D"');
     expect(reply.manifest).not.toContain('codecs="flac"');
   });
 });

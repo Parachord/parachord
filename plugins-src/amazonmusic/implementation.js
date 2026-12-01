@@ -1,4 +1,4 @@
-// Source of truth for plugins/amazonmusic.axe v1.26.0.
+// Source of truth for plugins/amazonmusic.axe v1.27.0.
 // Imported from the .axe by `node scripts/build-axes.js --import`.
 // Edit here, bump manifest.version in manifest.json, then run `node scripts/build-axes.js`.
 // The functions materialize fully isolated (resolver-loader.js uses
@@ -4328,10 +4328,11 @@ module.exports = {
       && answer.entry.contentResponseStatusCode === 'SUCCESS' && answer.entry.manifest
       && lib.mpdHasPlayableAudio(answer.entry.manifest));
     // Only a CONTENT refusal is substitutable: Amazon answered 200 and said
-    // something about this ASIN. A bridge/transport failure (status -1), a
-    // rate limit or a 5xx says nothing about the pressing, and a second POST
-    // cannot fix it — it would only spend another fetch timeout inside the
-    // manifest rate window on a guaranteed failure.
+    // something about this ASIN (the refusal vocabulary rides the 200 body —
+    // no non-200 content refusal has been observed for manifests). A
+    // bridge/transport failure (status -1), a rate limit or a 5xx says
+    // nothing about the pressing, so a second POST cannot fix it; it would
+    // only spend another fetch timeout out of the play's manifest budget.
     const answerRefused = (answer) => !!(answer && answer.status === 200 && !answerPlayable(answer));
     let answer = await fetchManifest(false);
     if (answerRefused(answer)) {
@@ -4410,8 +4411,12 @@ module.exports = {
     // CAQ= cert pre-charge once per session (the page world used to do this
     // in its Shaka setup; warm it lazily on the first successful manifest).
     this.kickCertWarm();
-    // Cached when nothing re-minted, so this reads rather than mints.
-    const replySession = await this.ensureSessionContext();
+    // The LIVE context if anything re-minted mid-request (dmls's auth-rot
+    // retry), else the one this play opened with. NOT ensureSessionContext():
+    // a null here means a sign-out raced the fetch, and minting would both
+    // add a page flow to the manifest's budget and hand the relay a NEW
+    // account's triplet for the OLD account's manifest.
+    const replySession = this._drmSessionContext || ctx;
     return {
       manifest,
       type: 'dash',
