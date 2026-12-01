@@ -1,7 +1,9 @@
 /**
  * A track row that already shows a match, and is still asking other services,
- * says so: a grey placeholder per service still being asked, beside its icons
- * (a Spotify playlist's rows while the other services are asked).
+ * says so: one grey placeholder after its icons, however many services are
+ * still being asked (a Spotify playlist's rows while the other services are
+ * asked). One, not one per service: three squares beside three icons
+ * overflowed the column and squeezed the icons (2026-12-01).
  *
  * app.js keeps { trackId: how many services are still being asked }
  * (lookingSources), set around resolveTrack's waits on the services; every
@@ -24,16 +26,24 @@ const row = (looking, t = track) => renderToStaticMarkup(React.createElement(Tra
 }));
 const placeholders = (html) => (html.match(/data-looking-placeholder/g) || []).length;
 
-test('a playable row still being asked about: its icon, then a placeholder per service', () => {
+test('a playable row still being asked about: its icon, then one placeholder', () => {
   const html = row({ t1: 2 });
   expect(html).toContain('aria-label="Play from Spotify (100% match)"');
-  expect(placeholders(html)).toBe(2);
+  expect(placeholders(html)).toBe(1);
   expect(html).toContain('aria-label="Finding more sources…"');
   expect(html.indexOf('Play from Spotify')).toBeLessThan(html.indexOf('data-looking-placeholder'));
 });
 
-test('at most three placeholders, however many services are asked', () => {
-  expect(placeholders(row({ t1: 7 }))).toBe(3);
+test('one placeholder, however many services are asked', () => {
+  expect(placeholders(row({ t1: 1 }))).toBe(1);
+  expect(placeholders(row({ t1: 7 }))).toBe(1);
+});
+
+test('short of room, the placeholder gives way before the icons do', () => {
+  const html = row({ t1: 2 });
+  const ph = html.slice(html.lastIndexOf('<span', html.indexOf('data-looking-placeholder')), html.indexOf('>', html.indexOf('data-looking-placeholder')));
+  expect(ph).toMatch(/flex-shrink:\s*1000/);
+  expect(ph).toMatch(/min-width:\s*0/);
 });
 
 test('not being asked about: just the icon', () => {

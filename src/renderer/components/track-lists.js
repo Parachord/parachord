@@ -92,11 +92,13 @@ const SOURCE_COLUMN = 'var(--source-col, 140px)';
 // nothing when unplayable (the row is dimmed). The icons sit at the
 // column's right edge, right up against the duration (the row's last
 // column), whatever their number; the column's spare room is on their left.
-// A row that shows a match and is still asking other services gets a grey
-// placeholder per service still being asked after its icons (`looking`, at
-// most three: the column's room), so a Spotify playlist's rows say they're
-// still looking. A row with nothing yet keeps the two-square shimmer.
-const LOOKING_MAX = 3;
+// A row that shows a match and is still asking other services gets one grey
+// placeholder after its icons (`looking` > 0), so a Spotify playlist's rows
+// say they're still looking. One, not one per service: the column is one icon
+// per service wide, and three squares beside three icons overflowed it and
+// squeezed the icons. When the row is short of room, the placeholder gives it
+// up first (its flex-shrink far outweighs the icons'). A row with nothing yet
+// keeps the two-square shimmer.
 function TrackSources({ state, shown, allResolvers, onPlay, width = SOURCE_COLUMN, looking = 0 }) {
   const e = React.createElement;
   const icon = ({ resolverId, source, dim }) => {
@@ -111,12 +113,11 @@ function TrackSources({ state, shown, allResolvers, onPlay, width = SOURCE_COLUM
   state === 'playable'
     ? [
       ...shown.map(icon),
-      looking > 0 && e('span', { key: 'looking', className: 'flex items-center gap-1', role: 'status', 'aria-label': 'Finding more sources…' },
-        ...Array.from({ length: Math.min(looking, LOOKING_MAX) }, (_, i) => e('span', {
-          key: i, 'data-looking-placeholder': '', 'aria-hidden': 'true',
-          className: 'w-5 h-5 rounded shimmer-light animate-shimmer',
-          style: { animationDelay: `${i * 0.1}s` },
-        }))),
+      looking > 0 && e('span', {
+        key: 'looking', 'data-looking-placeholder': '', role: 'status', 'aria-label': 'Finding more sources…',
+        className: 'w-5 h-5 rounded shimmer-light animate-shimmer',
+        style: { flexShrink: 1000, minWidth: 0 },
+      }),
     ]
     : state === 'resolving'
       ? e('div', { className: 'flex items-center gap-1', role: 'status', 'aria-label': 'Finding sources…' },
