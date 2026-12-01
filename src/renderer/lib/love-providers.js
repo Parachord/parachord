@@ -43,7 +43,7 @@
 
 const LoveImport = require('./love-import');
 const { pickTrackMatch } = require('../../../sync-providers/track-match');
-const { MIN_CONFIDENCE_THRESHOLD } = require('../../../sync-providers/confidence-scoring');
+const { MIN_CONFIDENCE_THRESHOLD, pickIsrc } = require('../../../sync-providers/confidence-scoring');
 
 const LOVES_CONTRACT = 1;
 const NEEDS = new Set(['mbid', 'name', 'serviceId']);
@@ -141,7 +141,11 @@ async function findLoveSource(plugin, track, config) {
   if (own) return own;
   if (typeof plugin.search !== 'function' || !track || !track.artist || !track.title) return null;
   const results = await plugin.search(`${track.artist} ${track.title}`, config);
-  return pickTrackMatch(Array.isArray(results) ? results : [], track.artist, track.title, { mbid: track.mbid, isrc: track.isrc }) || null;
+  return pickTrackMatch(Array.isArray(results) ? results : [], track.artist, track.title, {
+    album: track.album,
+    mbid: track.mbid || track.recordingMbid,
+    isrc: pickIsrc(track),
+  }) || null;
 }
 
 // A plug-in implementing the contract in its own .axe. Signed in is its own

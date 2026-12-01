@@ -147,8 +147,11 @@ describe('the packaged app can load the matcher', () => {
   // in dev and jest, then crashes the packaged app at launch.
   test.each([
     'tools/dj-tools.js',
+    'tools/queue-add.js',
     'sync-providers/track-match.js',
     'sync-providers/track-variants.js',
+    'sync-providers/album-title.js',
+    'sync-providers/resolve-answer.js',
   ])('%s requires nothing under src/', (file) => {
     const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
     expect(source).not.toMatch(/require\(['"][^'"]*\bsrc\//);
@@ -198,5 +201,87 @@ describe('the packaged app can load the matcher', () => {
       const exact = { artist: 'X', title: 'Remaster' };
       expect(pickTrackMatch([inName, exact], 'X', 'Remaster')).toBe(exact);
     });
+  });
+});
+
+// The album is a tie-break, never a gate (parachord#1258 step 1). Two
+// recordings of one song can share an artist and a title exactly — a studio cut
+// and the live album's copy of it, both tagged without a "(Live)" — so the
+// names alone can't separate them and the plug-in's order decided which one
+// played. Katatonia's "Leaders" played live from Live Consternation while The
+// Great Cold Distance sat on the same server.
+describe('pickTrackMatch: the album breaks a tie', () => {
+  const studio = { artist: 'Katatonia', title: 'Leaders', album: 'The Great Cold Distance' };
+  const live = { artist: 'Katatonia', title: 'Leaders', album: 'Live Consternation' };
+
+  test('the requested album wins even when the other recording is listed first', () => {
+    expect(pickTrackMatch([live, studio], 'Katatonia', 'Leaders', { album: 'The Great Cold Distance' })).toBe(studio);
+    expect(pickTrackMatch([studio, live], 'Katatonia', 'Leaders', { album: 'Live Consternation' })).toBe(live);
+  });
+
+  test('no album asked for is no opinion: the plug-in order stands', () => {
+    expect(pickTrackMatch([live, studio], 'Katatonia', 'Leaders')).toBe(live);
+  });
+
+  test('a library that tags the album its own way still resolves', () => {
+    // A hit naming another album is never rejected for that alone.
+    const tagged = { artist: 'Katatonia', title: 'Leaders', album: 'Great Cold Distance' };
+    expect(pickTrackMatch([tagged], 'Katatonia', 'Leaders', { album: 'The Great Cold Distance' })).toBe(tagged);
+    expect(pickTrackMatch([live], 'Katatonia', 'Leaders', { album: 'Viva Emptiness' })).toBe(live);
+  });
+
+  test('edition suffixes are not a different album', () => {
+    const deluxe = { artist: 'Katatonia', title: 'Leaders', album: 'The Great Cold Distance (Deluxe Edition)' };
+    expect(pickTrackMatch([live, deluxe], 'Katatonia', 'Leaders', { album: 'The Great Cold Distance' })).toBe(deluxe);
+  });
+
+  test('a hit with no album sits between the two: after one that agrees, before one that disagrees', () => {
+    const noAlbum = { artist: 'Katatonia', title: 'Leaders' };
+    // After: a plug-in that omits the album (YouTube, some Subsonic views) must
+    // not beat a hit naming the album asked for.
+    expect(pickTrackMatch([noAlbum, studio], 'Katatonia', 'Leaders', { album: 'The Great Cold Distance' })).toBe(studio);
+    // Before: it is still a candidate once nothing agrees.
+    expect(pickTrackMatch([live, noAlbum], 'Katatonia', 'Leaders', { album: 'The Great Cold Distance' })).toBe(noAlbum);
+  });
+
+  test('a symbol-only album is compared as written, so its own edition still wins', () => {
+    const deluxe = { artist: 'Ed Sheeran', title: 'Eraser', album: '÷ (Deluxe)' };
+    const live = { artist: 'Ed Sheeran', title: 'Eraser', album: 'Live at Wembley' };
+    expect(pickTrackMatch([live, deluxe], 'Ed Sheeran', 'Eraser', { album: '÷' })).toBe(deluxe);
+  });
+
+  test('a recording MBID decides whatever case either side tagged it in', () => {
+    const tagged = { artist: 'Katatonia', title: 'Leaders', album: 'The Great Cold Distance', mbid: 'ABC-123' };
+    const other = { artist: 'Katatonia', title: 'Leaders', album: 'Live Consternation', mbid: 'def-456' };
+    expect(pickTrackMatch([other, tagged], 'Katatonia', 'Leaders', { mbid: 'abc-123' })).toBe(tagged);
+  });
+
+  test('the same preference inside the containment tiers', () => {
+    // No version word on either side, or isOtherVersion would drop one and the
+    // test would pass without the album mattering.
+    const otherPart = { artist: 'Katatonia', title: 'Leaders - Part 2', album: 'Live Consternation' };
+    const wantedPart = { artist: 'Katatonia', title: 'Leaders - Part 1', album: 'The Great Cold Distance' };
+    expect(pickTrackMatch([otherPart, wantedPart], 'Katatonia', 'Leaders', { album: 'The Great Cold Distance' })).toBe(wantedPart);
+  });
+
+  test('a near-equal album ranks with the equal one, so an untagged copy never wins', () => {
+    const untagged = { artist: 'Katatonia', title: 'Leaders' };
+    const taggedShorter = { artist: 'Katatonia', title: 'Leaders', album: 'Great Cold Distance' };
+    expect(pickTrackMatch([untagged, taggedShorter], 'Katatonia', 'Leaders', { album: 'The Great Cold Distance' }))
+      .toBe(taggedShorter);
+  });
+
+  test('a joint credit is the same artist however it is joined', () => {
+    // containment alone accepts the solo row (it shares the first name), and it
+    // used to rank above the joint one (parachord#1258 step 1 review).
+    const solo = { artist: 'Erykah Badu', title: 'Breezy' };
+    const joint = { artist: 'Erykah Badu, The Alchemist', title: 'Breezy' };
+    for (const asked of ['Erykah Badu and The Alchemist', 'Erykah Badu & The Alchemist', 'Erykah Badu, The Alchemist']) {
+      expect(pickTrackMatch([solo, joint], asked, 'Breezy')).toBe(joint);
+      expect(pickTrackMatch([joint, solo], asked, 'Breezy')).toBe(joint);
+    }
+    // A different collaboration is not the one asked for.
+    const otherJoint = { artist: 'Erykah Badu & Madlib', title: 'Breezy' };
+    expect(pickTrackMatch([solo, otherJoint], 'Erykah Badu and The Alchemist', 'Breezy')).toBe(solo);
   });
 });

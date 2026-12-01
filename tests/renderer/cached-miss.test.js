@@ -185,6 +185,11 @@ describe('resolveTrack with a stale miss', () => {
       whileLooking: (id, n, work) => work,
       confidenceForSource: () => 1,
       validateCachedSources: jest.fn(),
+      // Both named-track helpers resolveTrack now uses: the pick for whatever
+      // a plug-in's resolve answered (a list or one track), and the ISRC the
+      // request carries for it.
+      pickResolveAnswer: require('../../sync-providers/resolve-answer').pickResolveAnswer,
+      pickTrackIsrc: (t) => (t && t.isrc) || null,
       collectionTracksRef: ref([]),
       queueCollectionSourceUpdate: jest.fn(),
       selectedPlaylistRef: ref(null),

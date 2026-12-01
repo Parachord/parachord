@@ -10,6 +10,7 @@
 // already playing, nothing is looked up at all.
 
 const { pickTrackMatch } = require('../sync-providers/track-match');
+const { pickIsrc } = require('../sync-providers/confidence-scoring');
 
 async function runQueueAdd(args, context) {
   const currentTrack = context.getCurrentTrack();
@@ -36,7 +37,11 @@ async function runQueueAdd(args, context) {
         targetArtist: track.artist,
         targetTitle: track.title
       });
-      const match = pickTrackMatch(results, track.artist, track.title);
+      const match = pickTrackMatch(results, track.artist, track.title, {
+        album: track.album,
+        mbid: track.mbid || track.recordingMbid,
+        isrc: pickIsrc(track),
+      });
       if (match) {
         await context.playTrack(match);
         startedPlaying = true;
