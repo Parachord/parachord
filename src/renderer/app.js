@@ -24757,7 +24757,10 @@ ${trackListXml}
   };
 
   // Install resolver from marketplace
-  const handleInstallFromMarketplace = async (marketplaceResolver) => {
+  // `update`: the settings dialog's Update button. It always downloads, even a
+  // bundled plug-in that's already loaded (installing one only turns it on),
+  // and the person already chose to update, so it doesn't ask again.
+  const handleInstallFromMarketplace = async (marketplaceResolver, { update = false } = {}) => {
     const { id, name, downloadUrl, builtin } = marketplaceResolver;
 
     // Check if already installing
@@ -24771,7 +24774,7 @@ ${trackListXml}
 
     try {
       // For builtin resolvers, enable them directly if already loaded
-      if (builtin) {
+      if (builtin && !update) {
         const existing = allResolvers.find(r => r.id === id);
         if (existing) {
           // Already loaded - just enable it
@@ -24841,7 +24844,7 @@ ${trackListXml}
       // Check if already installed (content resolvers or meta-services)
       const existing = allResolvers.find(r => r.id === resolverId)
         || metaServices.find(s => s.id === resolverId);
-      if (existing) {
+      if (existing && !update) {
         const shouldOverwrite = await confirmAsync({
           title: `Update ${resolverName}?`,
           message: `Installed: ${existing.version}\nMarketplace: ${axe.manifest.version}`,
@@ -36613,6 +36616,7 @@ useEffect(() => {
     /* PluginSettingsDialog (components/plugin-settings-dialog.js), a memo'd dialog. */ selectedResolver && React.createElement(PluginSettingsDialog, {
       activeResolvers,
       allResolvers,
+      appVersion,
       audioRef,
       authServerStatus,
       collectionData,

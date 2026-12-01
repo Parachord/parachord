@@ -34,6 +34,7 @@ const { PluginPlaylists, ServiceAccount, ClientKeys, AdvancedKeys, UsernameAccou
 const { lovesOf, loveWords, loveRowState } = require('../lib/love-providers');
 const { playbackQualityLine } = require('../lib/playback-quality-line');
 const { canPromptPlugin } = require('../lib/plugin-sign-in-flow');
+const { pluginUpdate } = require('../lib/plugin-update');
 
 const PLUGIN_SETTINGS_DIALOG_HANDLERS = [
   'fetchDynamicModels',
@@ -66,6 +67,7 @@ const PluginSettingsDialog = React.memo(function PluginSettingsDialog(props) {
   const {
     activeResolvers,
     allResolvers,
+    appVersion,
     audioRef,
     authServerStatus,
     collectionData,
@@ -888,17 +890,21 @@ React.createElement('div', {
           ),
           // Right side: Update button (if available) and Done
           React.createElement('div', { className: 'flex items-center gap-2' },
-            // Update button - show if marketplace has newer version
+            // Update: a newer marketplace version this app can run
+            // (lib/plugin-update.js). One that needs a newer Parachord says so
+            // instead of offering a button main would refuse.
             (() => {
               const marketplaceResolver = marketplaceManifest?.plugins?.find(r => r.id === selectedResolver.id);
-              const hasUpdate = marketplaceResolver &&
-                marketplaceResolver.version !== selectedResolver.version &&
-                marketplaceResolver.version > selectedResolver.version;
-              if (hasUpdate) {
+              const update = pluginUpdate(marketplaceResolver, selectedResolver.version, appVersion);
+              if (update.available) {
                 return React.createElement(Button, { variant: 'primary', onClick: async () => {
-                    await handleInstallFromMarketplace(marketplaceResolver);
+                    await handleInstallFromMarketplace(marketplaceResolver, { update: true });
                     setSelectedResolver(null);
-                  }, disabled: installingResolvers.has(selectedResolver.id) }, installingResolvers.has(selectedResolver.id) ? 'Updating…' : `Update to v${marketplaceResolver.version}`);
+                  }, disabled: installingResolvers.has(selectedResolver.id) }, installingResolvers.has(selectedResolver.id) ? 'Updating…' : `Update to v${update.version}`);
+              }
+              if (update.requires) {
+                return React.createElement('span', { className: 'pl-4 text-sm text-ink-secondary' },
+                  `v${update.version} needs Parachord ${update.requires}`);
               }
               return null;
             })(),
