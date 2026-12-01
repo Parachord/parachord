@@ -1,6 +1,6 @@
 // Shared vectors for the artist-credit rule, used by
-// tests/resolver/confidence-scoring.test.js and, for the plugins that filter their
-// own results, tests/resolver/plugin-credit-match.test.js. parachord-mobile's
+// tests/resolver/confidence-scoring.test.js and, for the plug-ins that still pick
+// their own result, tests/resolver/plugin-credit-preference.test.js. parachord-mobile's
 // scoreConfidence must return the same score for every row (cross-platform
 // invariant), so keep this table in the shape the Kotlin test copies: target
 // artist, target title, result artist, result title, expected score.

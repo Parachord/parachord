@@ -3,11 +3,12 @@
  *
  * Bandcamp's and Apple Music's resolve() always hand the platform something when
  * there are results, and the confidence gate decides. So they can't lose a correct
- * track by refusing it, as Subsonic and Amazon Music could, and the equivalence in
- * plugin-credit-match.test.js doesn't hold for them. They can lose it by choosing:
- * resolve returns one track, so a wrong artist ranked above the right one is what
- * the gate sees, and the gate drops it. These tests hold them to preferring what the
- * gate would accept.
+ * track by refusing it, as Subsonic and Amazon Music could while they filtered
+ * their own results. They can lose it by choosing: resolve returns one track, so a
+ * wrong artist ranked above the right one is what the gate sees, and the gate drops
+ * it. These tests hold them to preferring what the gate would accept — they are the
+ * plug-ins that still pick, once Subsonic 0.6.0 and Amazon Music 1.26.0 began
+ * returning their lists (parachord#1258 step 2).
  */
 
 const fs = require('fs');

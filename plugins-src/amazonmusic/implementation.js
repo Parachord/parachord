@@ -1,4 +1,4 @@
-// Source of truth for plugins/amazonmusic.axe v1.21.0.
+// Source of truth for plugins/amazonmusic.axe v1.26.0.
 // Imported from the .axe by `node scripts/build-axes.js --import`.
 // Edit here, bump manifest.version in manifest.json, then run `node scripts/build-axes.js`.
 // The functions materialize fully isolated (resolver-loader.js uses
@@ -5004,133 +5004,24 @@ module.exports = {
     }
   },
   resolve: async function (artist, track, album, config) {
-    // The platform's gate (validateResolvedTrack in
-    // sync-providers/confidence-scoring.js), copied because an .axe function can't
-    // import it. A result dropped here never reaches that gate, so this has to
-    // accept what it accepts: tests/resolver/plugin-credit-match.test.js holds the
-    // two together over the shared credit vectors. No property-escape literal, which
-    // would stop the whole function parsing on an engine without them: the guarded
-    // constructor falls back to ASCII, so a non-Latin name misses instead.
-    var MARKS = /[̀-ͯ]/g;
-    var NON_ALNUM = /[^a-z0-9]/g;
-    try {
-      MARKS = new RegExp('\\p{M}', 'gu');
-      NON_ALNUM = new RegExp('[^\\p{L}\\p{N}]', 'gu');
-    } catch (e) {}
-    var fold = function (s) {
-      s = (s || '').toString().toLowerCase();
-      if (typeof s.normalize === 'function') s = s.normalize('NFKD');
-      return s.replace(MARKS, '');
-    };
-    var norm = function (s) {
-      return fold(s).replace(NON_ALNUM, '');
-    };
-    var contains = function (a, b) {
-      return !!a && !!b && (a.indexOf(b) !== -1 || b.indexOf(a) !== -1);
-    };
-    // The words need a space on both sides, so "Little Feat" and "Malcolm X" stay
-    // whole. The brackets on a title credit are required: "ft" can be title text.
-    var ARTIST_JOIN = /,|&| (?:and|x) | [(\[]?(?:feat\.?|ft\.?|featuring) /i;
-    var TITLE_CREDIT = / *[(\[] *(?:feat|ft|featuring)[. ][^)\]]*[)\]] *$/i;
-    var creditedNames = function (credit) {
-      var parts = fold(credit).split(ARTIST_JOIN);
-      var names = [];
-      for (var p = 0; p < parts.length; p++) {
-        var name = norm(parts[p]);
-        if (name && names.indexOf(name) === -1) names.push(name);
-      }
-      return names;
-    };
-    var isSubset = function (a, b) {
-      if (a.length === 0) return false;
-      for (var n = 0; n < a.length; n++) {
-        if (b.indexOf(a[n]) === -1) return false;
-      }
-      return true;
-    };
-    var artistsMatch = function (a, b) {
-      if (contains(norm(a), norm(b))) return true;
-      var namesA = creditedNames(a);
-      var namesB = creditedNames(b);
-      return isSubset(namesA, namesB) || isSubset(namesB, namesA);
-    };
-    var titlesMatch = function (a, b) {
-      if (contains(norm(a), norm(b))) return true;
-      var bare = norm(fold(a).replace(TITLE_CREDIT, ''));
-      return !!bare && bare === norm(fold(b).replace(TITLE_CREDIT, ''));
-    };
-    var matches = function (r) {
-      return !!r && !!r.artist && !!r.title && artistsMatch(r.artist, artist) && titlesMatch(r.title, track);
-    };
-    var targetArtist = norm(artist);
-    var targetTitle = norm(track);
-    console.log('[Amazon] resolver resolve', artist, track, 'norm', targetArtist, targetTitle);
+    // The search's results, unfiltered: which one is the track is the app's
+    // choice now (parachord#1258 step 2), made by the shared matcher in
+    // sync-providers/resolve-answer.js and track-match.js. Two things this
+    // function used to do belong there: the platform's artist/title gate (an
+    // .axe can't import sync-providers/confidence-scoring.js, so it was a copy
+    // that a reviewer had to hold to the original), and picking — where the app
+    // has the album, so a studio cut beats the live album's copy of it, and it
+    // knows the version words a service's own catalog doesn't tag.
+    //
+    // What stays is the search itself, which is service-specific: the quoted
+    // by-form over the songs spec page, the plan gate that keeps a Prime
+    // account's search to what it bought, and the not-ready throws. The
+    // OR-union brings noise rows matching the literal "or"/"by" keywords; the
+    // app's gate is what drops them now, as it always was for the rows this
+    // function never saw.
+    console.log('[Amazon] resolver resolve', artist, track);
     var results = await this.search({ title: track, artist: artist }, config);
-    console.log(
-      '[Amazon] resolver hits',
-      results.length,
-      results.slice(0, 3).map(function (r) {
-        return (r.artist || '') + ' — ' + (r.title || '');
-      }),
-    );
-    if (results.length === 0) return null;
-    // The first containment hit used to win, so a live cut, remix or karaoke
-    // version ranked above the original was what played and scrobbled (the
-    // same flaw the Bandcamp resolver had). Pass 1: an exact artist + title
-    // match, ignoring feat. credits and how the credit is joined. Pass 2: a match
-    // that is not another version (a version word the requested title lacks; the
-    // list matches src/renderer/lib/track-variants.js). Pass 3: any match, since a
-    // "Remastered" or live track by the right artist is still better than nothing
-    // on a service whose catalog is the artist's own.
-    var stripFeat = function (s) {
-      return (s || '')
-        .toString()
-        .replace(/\s*[([]\s*(feat\.?|ft\.?|featuring)\s[^)\]]*[)\]]/gi, '')
-        .replace(/\s+(feat\.?|ft\.?|featuring)\s.*$/i, '');
-    };
-    var VARIANT =
-      /\b(live|medley|remix(es|ed)?|rmx|cover(s|ed)?|covering|tribute|karaoke|instrumental|acoustic|demo|unplugged|rework|bootleg|mashup|reprise|edit|jam track|sped up|slowed|in the style of)\b/gi;
-    // A slash-joined title is a medley (#1306); joinsSongs in
-    // sync-providers/track-variants.js.
-    var joinsSongs = function (title) {
-      if ((track || '').toString().indexOf('/') !== -1) return false;
-      var s = (title || '').toString().toLowerCase();
-      var a = (artist || '').toString().toLowerCase();
-      if (a.indexOf('/') !== -1) s = s.split(a).join(' ');
-      s = s.replace(/\bw\/\s*/g, ' ');
-      return /[^\s\d]\s*\/\s*[^\s\d]/.test(s);
-    };
-    var isVariant = function (r) {
-      if (joinsSongs(r.title)) return true;
-      var words = ((r.title || '') + ' ' + (r.artist || '')).match(VARIANT) || [];
-      var asked = ((track || '') + ' ' + (artist || '')).toLowerCase();
-      for (var w = 0; w < words.length; w++) {
-        if (asked.indexOf(words[w].toLowerCase()) === -1) return true;
-      }
-      return false;
-    };
-    var exactArtist = norm(stripFeat(artist));
-    var exactTitle = norm(stripFeat(track));
-    var requestedNames = creditedNames(artist);
-    var sameCredit = function (credit) {
-      var names = creditedNames(credit);
-      return isSubset(names, requestedNames) && isSubset(requestedNames, names);
-    };
-    var matching = results.filter(matches);
-    if (exactArtist && exactTitle) {
-      for (var i = 0; i < matching.length; i++) {
-        if (
-          (norm(stripFeat(matching[i].artist)) === exactArtist || sameCredit(matching[i].artist)) &&
-          norm(stripFeat(matching[i].title)) === exactTitle &&
-          !isVariant(matching[i])
-        )
-          return matching[i];
-      }
-    }
-    for (var j = 0; j < matching.length; j++) {
-      if (!isVariant(matching[j])) return matching[j];
-    }
-    return matching[0] || null;
+    return results || [];
   },
   play: async function (track, config) {
     // Host-owned: with capabilities.widevine the host's handlePlay drives the

@@ -4,7 +4,7 @@
  * Covers the .axe resolver surface:
  *   - structural validity (manifest/capabilities/implementation compile)
  *   - search result mapping (bridge -> resolver track shape)
- *   - resolve() containment matching (best match, not just first result)
+ *   - resolve() handing the search's rows back, unfiltered (the app picks)
  *   - play() not-signed-in flow (sign-in prompt + retry)
  *   - searchAlbums()/lookupAlbum() (the albumSearch capability: bridge mapping,
  *     sign-in prompt, and miss vs notReady)
@@ -42,7 +42,7 @@ function instantiate(axeContent) {
 describe('amazonmusic .axe structure', () => {
   test('manifest identifies the resolver', () => {
     expect(axe.manifest.id).toBe('amazonmusic');
-    expect(axe.manifest.version).toBe('1.25.0');
+    expect(axe.manifest.version).toBe('1.26.0');
   });
 
   test('declares streaming capabilities without auth', () => {
@@ -56,7 +56,7 @@ describe('amazonmusic .axe structure', () => {
     // 0.3.0 is the first with the webSession bridge, the FairPlay engine and a
     // three-part version the floor check can compare (parachord-mobile#770).
     expect(axe.capabilities).not.toHaveProperty('mobile');
-    expect(axe.manifest.minAppVersion).toEqual({ desktop: '0.9.14', android: '0.9.13', ios: '0.3.0' });
+    expect(axe.manifest.minAppVersion).toEqual({ desktop: '0.9.15', android: '0.9.14', ios: '0.3.1' });
     expect(axe.settings.requiresAuth).toBe(false);
     expect(axe.urlPatterns).toEqual([
       'music.amazon.com/playlists/*',
@@ -190,7 +190,7 @@ describe('amazonmusic resolve', () => {
 
   beforeEach(() => {
     serveTracks([
-      // Deliberately not the target first — resolve must pick by containment
+      // Deliberately not the target first — resolve hands the whole list back
       { asin: 'B1', title: 'The Game of Love', artist: 'Daft Punk', album: 'RAM', duration: 322 },
       { asin: 'B2', title: 'Around the World', artist: 'Daft Punk', album: 'Homework', duration: 430 },
       { asin: 'B3', title: 'Around the World (Live)', artist: 'Some Cover Band', album: 'Covers', duration: 400 }
@@ -201,79 +201,32 @@ describe('amazonmusic resolve', () => {
     delete global.window;
   });
 
-  test('picks the first containment match (artist AND title), not just the top hit', async () => {
+  // 1.26.0 hands the whole list to the app, which picks (parachord#1258 step
+  // 2). The picking tests live in amazonmusic-resolve-list.test.js; these keep
+  // the search side honest.
+  test('returns the search’s rows, in its order, unfiltered', async () => {
     const resolver = instantiate(axe);
-    const match = await resolver.resolve('Daft Punk', 'Around the World', null, {});
-    expect(match).toBeTruthy();
-    expect(match.amazonAsin).toBe('B2');
+    const answer = await resolver.resolve('Daft Punk', 'Around the World', null, {});
+    expect(answer.map((t) => t.amazonAsin)).toEqual(['B1', 'B2', 'B3']);
     // The search ran for the quoted title + artist pair (the OR-union query).
     const ws = global.window.electron.webSession;
     expect(ws.load).toHaveBeenCalledTimes(1);
     expect(decodeURIComponent(ws.load.mock.calls[0][1])).toContain('"Around the World" by "Daft Punk"');
   });
 
-  test('matches Cyrillic titles instead of stripping them to empty', async () => {
+  test('keeps a Cyrillic title intact in the list', async () => {
     serveTracks([
       { asin: 'B9', title: 'На рахунок три', artist: 'Tember Blanche', album: 'На рахунок три', duration: 180 }
     ]);
     const resolver = instantiate(axe);
-    const match = await resolver.resolve('Tember Blanche', 'На рахунок три', null, {});
-    expect(match).toBeTruthy();
-    expect(match.amazonAsin).toBe('B9');
+    const answer = await resolver.resolve('Tember Blanche', 'На рахунок три', null, {});
+    expect(answer.map((t) => t.title)).toEqual(['На рахунок три']);
   });
 
-  test('falls back to null when nothing matches', async () => {
+  test('is an empty list when the search finds nothing', async () => {
     serveTracks([]);
     const resolver = instantiate(axe);
-    expect(await resolver.resolve('Nobody', 'Nothing', null, {})).toBeNull();
-  });
-
-  const resolveAmong = async (tracks, artist, title) => {
-    serveTracks(tracks.map(([asin, a, t]) => ({ asin, title: t, artist: a, album: 'X', duration: 200 })));
-    return (await instantiate(axe).resolve(artist, title, null, {}))?.amazonAsin || null;
-  };
-
-  test('prefers the exact track over a live or remixed version ranked above it', async () => {
-    expect(await resolveAmong([
-      ['L', 'Daft Punk', 'Around the World (Live 2007)'],
-      ['R', 'Daft Punk', 'Around the World (Remix)'],
-      ['E', 'Daft Punk', 'Around the World'],
-    ], 'Daft Punk', 'Around the World')).toBe('E');
-  });
-
-  test('without an exact match, a non-variant containment match beats a variant', async () => {
-    expect(await resolveAmong([
-      ['K', 'Daft Punk', 'Around the World (Karaoke Version)'],
-      ['M', 'Daft Punk', 'Around the World - Remastered'],
-    ], 'Daft Punk', 'Around the World')).toBe('M');
-  });
-
-  test('a variant is still used when it is the only containment match', async () => {
-    expect(await resolveAmong([['L', 'Daft Punk', 'Around the World (Live)']], 'Daft Punk', 'Around the World')).toBe('L');
-  });
-
-  test('a version word the request names is not held against a result', async () => {
-    expect(await resolveAmong([
-      ['S', 'Oasis', 'Live Forever'],
-    ], 'Oasis', 'Live Forever')).toBe('S');
-    expect(await resolveAmong([
-      ['P', 'Daft Punk', 'Around the World'],
-      ['L', 'Daft Punk', 'Around the World (Live)'],
-    ], 'Daft Punk', 'Around the World (Live)')).toBe('L');
-  });
-
-  test('matches across feat. credits', async () => {
-    expect(await resolveAmong([
-      ['R', 'Shakey Graves', 'Ready or Not (Live)'],
-      ['E', 'Shakey Graves', 'Ready or Not (feat. Sierra Ferrell)'],
-    ], 'Shakey Graves feat. Sierra Ferrell', 'Ready or Not')).toBe('E');
-  });
-
-  test('the version word list matches the renderer\'s', () => {
-    const src = fs.readFileSync(path.join(__dirname, '../../plugins-src/amazonmusic/implementation.js'), 'utf8');
-    const m = src.match(/var VARIANT =\s*\/(.*)\/gi;/);
-    expect(m).not.toBeNull();
-    expect(m[1]).toBe(require('../../src/renderer/lib/track-variants').VARIANT_WORDS.source);
+    expect(await resolver.resolve('Nobody', 'Nothing', null, {})).toEqual([]);
   });
 });
 
@@ -899,7 +852,7 @@ describe('the marketplace entry on the phones (#1562)', () => {
   const entry = (catalog.plugins || catalog).find((p) => p.id === 'amazonmusic');
 
   test('the catalog carries the same floors and no blanket mobile: false', () => {
-    expect(entry.minAppVersion).toEqual({ desktop: '0.9.14', android: '0.9.13', ios: '0.3.0' });
+    expect(entry.minAppVersion).toEqual({ desktop: '0.9.15', android: '0.9.14', ios: '0.3.1' });
     expect(entry.capabilities).not.toHaveProperty('mobile');
   });
 });
