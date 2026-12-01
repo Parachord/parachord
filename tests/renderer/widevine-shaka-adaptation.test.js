@@ -44,7 +44,9 @@ if (!globalThis.SourceBuffer.prototype.changeType) {
 }
 
 const shaka = require('../../vendor/shaka-player.compiled.js');
-const { shakaPlaybackConfig } = require('../../src/renderer/lib/widevine-quality');
+const {
+  shakaPlaybackConfig, normalizeDashCodecSpellings, variantPlayable
+} = require('../../src/renderer/lib/widevine-quality');
 
 // The live variant table observed 2026-10 for an HD-tier account (Get Lucky)
 // — tests/resolver/amazon-music-logic.test.js LIVE_REPS. Stereo families
@@ -326,5 +328,64 @@ describe('the rendition-group filter × the real vendored DashParser (live captu
     const { manifest } = await parseWithText(AMAZON_LIVE_MPD, false);
     expect(manifest.variants.map((v) => v.audio.bandwidth))
       .toEqual([1144652, 52988, 196992, 324994, 52988, 164991]);
+  });
+});
+
+// #1741: the E-AC-3 JOC re-spelling, end to end through the REAL vendored
+// parser. Amazon also tags its Atmos sets with Dolby's extension-name form
+// (`codecs="ec+3"`, `mimeType="audio/eac3-joc"`, 6ch) — the shape of the live
+// Android capture in the issue (386/450/770 kbps). Chromium types only
+// `audio/mp4; codecs="ec-3"`, so `normalizeDashCodecSpellings` re-spells the
+// MPD (the player applies it to the blob it loads — pinned in
+// widevine-player.test.js). This pins the parser half: that the re-spelled
+// document parses into the one family the roster/selection/probe tables read,
+// and that the raw shape really is what shaka would otherwise hand them as.
+const JOC_MPD = `<?xml version="1.0"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT10S" minBufferTime="PT2S">
+  <Period id="0" duration="PT10S">
+    <AdaptationSet id="20" contentType="audio" mimeType="audio/eac3-joc" segmentAlignment="true">
+      <Representation id="2/0" codecs="ec+3" bandwidth="386000">
+        <AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="6"/>
+        <SegmentTemplate media="seg$Number$.mp4" initialization="init.mp4" duration="4" timescale="1" startNumber="1"/>
+      </Representation>
+      <Representation id="2/2" codecs="ec+3" bandwidth="770000">
+        <AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="6"/>
+        <SegmentTemplate media="seg$Number$.mp4" initialization="init.mp4" duration="4" timescale="1" startNumber="1"/>
+      </Representation>
+    </AdaptationSet>
+    <AdaptationSet id="10" contentType="audio" mimeType="audio/mp4" segmentAlignment="true">
+      <Representation id="a1" codecs="opus" bandwidth="53059">
+        <AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="2"/>
+        <SegmentTemplate media="seg$Number$.mp4" initialization="init.mp4" duration="4" timescale="1" startNumber="1"/>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>`;
+
+describe('the E-AC-3 JOC re-spelling × the real vendored DashParser (#1741)', () => {
+  test('the raw capture parses as ec+3 / audio/eac3-joc — the spelling the media stack refuses', async () => {
+    const { manifest } = await parseWithText(JOC_MPD, false);
+    expect(manifest.variants.map((v) => v.audio.codecs)).toEqual(['ec+3', 'ec+3', 'opus']);
+    expect(manifest.variants[0].audio.mimeType).toBe('audio/eac3-joc');
+    // The family tables admit it under the opt-in, and the tier logic picks
+    // within the rungs — the roster gate is spelling-blind, deliberately.
+    expect(variantPlayable({ codecs: 'ec+3' }, true)).toBe(true);
+  });
+
+  test('after the re-spelling the parser serves `ec-3` in `audio/mp4`, and the opt-in picks the top rung', async () => {
+    const normalized = normalizeDashCodecSpellings(JOC_MPD);
+    expect(normalized).toContain('codecs="ec-3"');
+    expect(normalized).toContain('mimeType="audio/mp4"');
+    const { manifest } = await parseWithText(normalized, false);
+    expect(manifest.variants.map((v) => v.audio.codecs)).toEqual(['ec-3', 'ec-3', 'opus']);
+    expect(manifest.variants.map((v) => v.audio.mimeType)).toEqual(['audio/mp4', 'audio/mp4', 'audio/mp4']);
+    const pick = shakaPlaybackConfig(manifest.variants.map((v) => ({
+      id: v.id, codecs: v.audio.codecs, bandwidth: v.bandwidth, channelsCount: v.audio.channelsCount
+    })), 'max', true, { spatial: true });
+    // The top JOC rung (770k), locked — spatial is a family pin, not a band.
+    expect(pick).toMatchObject({ abrEnabled: false, variantBandwidth: 770000, codecFamily: 'ec3' });
+    // And the spelling is gone, not merely tolerated: this parser would have
+    // accepted it (first test) — the rewrite is what makes it playable.
+    expect(normalized).not.toMatch(/ec\+3|eac3-joc/);
   });
 });

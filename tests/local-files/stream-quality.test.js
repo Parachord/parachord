@@ -68,6 +68,9 @@ describe('stream-quality', () => {
       // first dot — 'ec-3' is the E-AC-3 JOC (Dolby Digital Plus Atmos) rung,
       // labeled with the ◗◖ spatial glyph pair, not the word "Atmos".
       expect(streamQualityCodecLabel({ codec: 'ec-3' })).toBe('E-AC-3 ◗◖');
+      // #1741: a manifest can tag the same JOC set with the extension-name
+      // spelling `ec+3` — same rung, same label.
+      expect(streamQualityCodecLabel({ codec: 'ec+3' })).toBe('E-AC-3 ◗◖');
       expect(streamQualityCodecLabel({ codec: 'ec3' })).toBe('E-AC-3 ◗◖');
       expect(formatStreamQuality({ codec: 'ec-3', sampleRate: 48000, bitrate: 770 })).toBe('E-AC-3 ◗◖ · 48 kHz · 770 kbps');
     });
