@@ -764,13 +764,16 @@ describe('getPlaybackManifest', () => {
     expect(JSON.parse(posts[1].body).tryAsinSubstitution).toBe(true);
   });
 
-  test('a playable catalogue answer is served as-is: no substitution request is made', async () => {
-    const { fetches } = drmMock();
+  test('a playable catalogue answer is served as-is: one request, and the reply mints nothing', async () => {
+    const { fetches, loads } = drmMock();
     const resolver = instantiateAmazonPlugin(axe);
     await resolver.getPlaybackManifest(drmTrack(), {});
     const posts = manifestPosts(fetches);
     expect(posts).toHaveLength(1);
     expect(JSON.parse(posts[0].body).tryAsinSubstitution).toBe(false);
+    // The reply's licence context is a READ of the live session: one page-flow
+    // load, the one the play's mint did. A second would mean the tail minted.
+    expect(loads).toHaveLength(1);
   });
 
   test('session rot: a 400 auth-shaped refusal drops the context, re-mints and retries once', async () => {
