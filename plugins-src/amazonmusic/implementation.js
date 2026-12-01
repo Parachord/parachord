@@ -1,4 +1,4 @@
-// Source of truth for plugins/amazonmusic.axe v1.26.0.
+// Source of truth for plugins/amazonmusic.axe v1.27.0.
 // Imported from the .axe by `node scripts/build-axes.js --import`.
 // Edit here, bump manifest.version in manifest.json, then run `node scripts/build-axes.js`.
 // The functions materialize fully isolated (resolver-loader.js uses
@@ -1955,7 +1955,7 @@ module.exports = {
       return 'NA';
     }
 
-    function amazonDmlsManifestBody({ asin, customerId, marketplaceId, territoryId, deviceId, musicAgent, dashVersions } = {}) {
+    function amazonDmlsManifestBody({ asin, customerId, marketplaceId, territoryId, deviceId, musicAgent, dashVersions, tryAsinSubstitution } = {}) {
       if (!asin || !customerId || !deviceId) return null;
       return {
         appInfo: { musicAgent: String(musicAgent || '') },
@@ -1968,7 +1968,10 @@ module.exports = {
         deviceToken: { deviceTypeId: AMAZON_DEVICE_TYPE_ID, deviceId: String(deviceId) },
         musicDashVersionList: Array.isArray(dashVersions) && dashVersions.length ? dashVersions.map(String) : ['SIREN_KATANA'],
         contentProtectionList: ['TRACK_PSSH'],
-        tryAsinSubstitution: true
+        // Opt-IN, never the default: a substituted pressing can be a
+        // stereo-only deliverable while the ASIN we were handed carries the
+        // Atmos sets (see getPlaybackManifest's substitution note, #1744).
+        tryAsinSubstitution: tryAsinSubstitution === true
       };
     }
 
@@ -2219,7 +2222,11 @@ module.exports = {
     // (EligibilityException VMP_VALIDATION_FAILED)` — the level word is the
     // set's trackType label. No match → null, and the caller keeps today's
     // unfiltered behavior.
-    const AMAZON_GROUP_LABEL_RE = /not\s+eligible\s+for\s+([A-Za-z][A-Za-z0-9_-]*)\s+content/i;
+    // The label's first character may be a DIGIT: the spatial family's tier
+    // label is `3D` (live, 2026-11-30 — the `ec-3` JOC and `ac-4` sets ride
+    // it), so a refusal reading "not eligible for 3D content" has to be
+    // cacheable, or every track re-pays the round-trip.
+    const AMAZON_GROUP_LABEL_RE = /not\s+eligible\s+for\s+([A-Za-z0-9][A-Za-z0-9_-]*)\s+content/i;
     function amazonGroupLabelFromDenial(message) {
       const m = AMAZON_GROUP_LABEL_RE.exec(String(message || ''));
       return m ? m[1].toUpperCase() : null;
@@ -4282,23 +4289,83 @@ module.exports = {
     await this.assertPlanPlaysAsin(asin);
     const ctx = await this.ensureSessionContext();
     if (this.wantsFairPlay()) return this.fairPlayManifest(asin, ctx);
-    const body = lib.amazonDmlsManifestBody({
-      asin,
-      customerId: ctx.customerId,
-      marketplaceId: ctx.marketplaceId,
-      territoryId: ctx.territoryId,
-      deviceId: ctx.deviceId,
-      musicAgent: await this.musicAgent()
-    });
-    if (!body) throw lib.notReady('invalid', 'Amazon Music: manifest body incomplete');
-    const { status, text } = await this.dmls(ctx, 'getDashManifestsV2', body);
-    let json = null;
-    try { json = JSON.parse(text); } catch { /* fall through */ }
+    // THE CATALOGUE ASIN FIRST, substitution only as a rescue (#1744).
+    // `tryAsinSubstitution: true` lets Amazon hand over whichever pressing it
+    // prefers, and that pressing can be a STEREO-ONLY deliverable: live, the
+    // catalogue ASIN B07N7PMRKJ ("bury a friend") carries the Atmos sets
+    // (`ec-3` JOC 770k + `ac-4` IMS under the `3D` rendition label — live,
+    // 2026-11-30, over ten Atmos tracks on one account) while the
+    // deliverable it substitutes to (B07ZJWCMTG) answers with the SD/LD/HD
+    // ladder only — so the spatial opt-in had nothing to pick and every play
+    // fell back to HD FLAC. Asking for the ASIN we were handed is one request
+    // (the client the track came from found it playable) and is what the
+    // native apps get; the substitutable request stays as the fallback for a
+    // catalogue ASIN that is not deliverable on its own
+    // (CONTENT_NOT_ELIGIBLE / NOT_FOUND / an empty manifest).
+    const musicAgent = await this.musicAgent();
+    const fetchManifest = async (substitute) => {
+      // The session FIRST, every attempt: dmls()'s own auth-rot retry may have
+      // re-minted (a 400 that smells like auth drops the context and retries
+      // once), and a rescue built from the previous context's csrf triplet
+      // would be refused for a session that is fine.
+      const session = await this.ensureSessionContext();
+      const body = lib.amazonDmlsManifestBody({
+        asin,
+        customerId: session.customerId,
+        marketplaceId: session.marketplaceId,
+        territoryId: session.territoryId,
+        deviceId: session.deviceId,
+        musicAgent,
+        tryAsinSubstitution: substitute
+      });
+      if (!body) throw lib.notReady('invalid', 'Amazon Music: manifest body incomplete');
+      const { status, text } = await this.dmls(session, 'getDashManifestsV2', body);
+      let json = null;
+      try { json = JSON.parse(text); } catch { /* fall through */ }
+      return { status, text, json, entry: json && json.contentResponseList && json.contentResponseList[0] };
+    };
+    const answerPlayable = (answer) => !!(answer && answer.status === 200 && answer.entry
+      && answer.entry.contentResponseStatusCode === 'SUCCESS' && answer.entry.manifest
+      && lib.mpdHasPlayableAudio(answer.entry.manifest));
+    // Only a CONTENT refusal is substitutable: Amazon answered 200 and said
+    // something about this ASIN (the refusal vocabulary rides the 200 body —
+    // no non-200 content refusal has been observed for manifests). A
+    // bridge/transport failure (status -1), a rate limit or a 5xx says
+    // nothing about the pressing, so a second POST cannot fix it; it would
+    // only spend another fetch timeout out of the play's manifest budget.
+    const answerRefused = (answer) => !!(answer && answer.status === 200 && !answerPlayable(answer));
+    let answer = await fetchManifest(false);
+    if (answerRefused(answer)) {
+      const firstShot = answer;
+      const why = firstShot.entry ? firstShot.entry.contentResponseStatusCode : 'no content response';
+      try {
+        const rescued = await fetchManifest(true);
+        if (answerPlayable(rescued)) {
+          console.log('[Amazon dmls] manifest ' + asin + ': the catalogue ASIN answered ' + why
+            + ' — retried with ASIN substitution → ' + String(rescued.entry.substituteAsin || 'no substitute'));
+          answer = rescued;
+        } else {
+          // The rescue answered about the content too, and was refused as
+          // well: the catalogue answer's refusal is the honest one (it is the
+          // ASIN the user asked for), so it stays — but the retry ran, and the
+          // log says so instead of explaining only the first failure.
+          console.log('[Amazon dmls] manifest ' + asin + ': the catalogue ASIN answered ' + why
+            + '; the substitution retry answered '
+            + (rescued.entry ? rescued.entry.contentResponseStatusCode : 'HTTP ' + rescued.status));
+        }
+      } catch (substituteErr) {
+        // The catalogue attempt's own error is the real one: it is the request
+        // the user's track failed on, and the substitute request only exists
+        // to rescue it.
+        console.log('[Amazon dmls] manifest ' + asin + ': substitution retry threw ('
+          + String(substituteErr && substituteErr.message || substituteErr).slice(0, 120) + ')');
+      }
+    }
+    const { status, text, json, entry } = answer;
     if (status !== 200 || !json) {
       throw lib.notReady(status === -1 ? 'load-failed' : 'playback-failed',
         'Amazon Music: manifest HTTP ' + status + ': ' + (lib.licenseDenialSummary(text) || '').slice(0, 160));
     }
-    const entry = json.contentResponseList && json.contentResponseList[0];
     if (!entry || entry.contentResponseStatusCode !== 'SUCCESS' || !entry.manifest) {
       throw lib.notReady('playback-failed',
         ('Amazon Music: manifest error ' + (entry ? entry.contentResponseStatusCode : 'empty') + ': ' + ((entry && entry.contentResponseStatusMessage) || '')).trim());
@@ -4344,6 +4411,12 @@ module.exports = {
     // CAQ= cert pre-charge once per session (the page world used to do this
     // in its Shaka setup; warm it lazily on the first successful manifest).
     this.kickCertWarm();
+    // The LIVE context if anything re-minted mid-request (dmls's auth-rot
+    // retry), else the one this play opened with. NOT ensureSessionContext():
+    // a null here means a sign-out raced the fetch, and minting would both
+    // add a page flow to the manifest's budget and hand the relay a NEW
+    // account's triplet for the OLD account's manifest.
+    const replySession = this._drmSessionContext || ctx;
     return {
       manifest,
       type: 'dash',
@@ -4360,17 +4433,20 @@ module.exports = {
       // The opaque context relayLicense + telemetry need, carried main-side on
       // the licence session and forwarded back with every challenge (data,
       // never closures — it crosses IPC by value).
+      // The CURRENT session, not the one read before the request: an auth-rot
+      // retry inside dmls() (or the rescue's) re-mints, and the licence relay
+      // must carry the triplet that mint produced.
       context: {
-        customerId: ctx.customerId,
-        marketplaceId: ctx.marketplaceId,
-        territoryId: ctx.territoryId,
-        region: ctx.region,
-        tier: ctx.tier,
-        deviceType: ctx.deviceType,
-        deviceId: ctx.deviceId,
-        csrfToken: ctx.csrfToken,
-        csrfRnd: ctx.csrfRnd,
-        csrfTs: ctx.csrfTs,
+        customerId: replySession.customerId,
+        marketplaceId: replySession.marketplaceId,
+        territoryId: replySession.territoryId,
+        region: replySession.region,
+        tier: replySession.tier,
+        deviceType: replySession.deviceType,
+        deviceId: replySession.deviceId,
+        csrfToken: replySession.csrfToken,
+        csrfRnd: replySession.csrfRnd,
+        csrfTs: replySession.csrfTs,
         substituteAsin,
         musicDashVersion,
         cdnType

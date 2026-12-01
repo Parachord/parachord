@@ -109,8 +109,10 @@ module.exports.AMAZON_LIVE_MPD = `<?xml version="1.0" encoding="UTF-8" standalon
 // nine renditions — two FLAC rungs riding two sets, a spatial rung of its
 // own), but no amz-music:trackType data was observed for that capture — the
 // LD/SD/HD labels on the first three sets are carried over from the three-set
-// live shape above, and the SECOND FLAC set's and the spatial set's labels
-// are GUESSES. It exists to pin one rule only: two sets sharing value="HD"
+// live shape above, and the SECOND FLAC set's label is a GUESS. The spatial
+// set's label is NOT: live 2026-11-30, ten Atmos tracks on one account served
+// their `ec-3` JOC and `ac-4` sets under value="3D", and this fixture follows
+// the observation (it said `SPATIAL_ATMOS_HIGH` while it was a guess). It exists to pin one rule only: two sets sharing value="HD"
 // drop together and report ONCE (mpdDropRenditionGroups drops a TIER), and a
 // different tier stays — family-scoping the cache was considered and rejected
 // (see mpdDropRenditionGroups).
@@ -137,7 +139,7 @@ module.exports.AMAZON_SYNTHESIZED_FIVE_SET_MPD = `<MPD minBufferTime="PT2S"><Per
     <Representation id="5" codecs="flac" bandwidth="1902230" mimeType="audio/mp4"/>
   </AdaptationSet>
   <AdaptationSet id="5" contentType="audio" selectionPriority="3000">
-    <SupplementalProperty schemeIdUri="amz-music:trackType" value="SPATIAL_ATMOS_HIGH"/>
+    <SupplementalProperty schemeIdUri="amz-music:trackType" value="3D"/>
     <ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" cenc:default_KID="00000000-0005-0000-0000-000000000000" value="cenc"/>
     <Representation id="6" codecs="ec-3" bandwidth="770130" mimeType="audio/mp4"/>
   </AdaptationSet>

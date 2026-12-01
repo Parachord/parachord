@@ -42,7 +42,7 @@ function instantiate(axeContent) {
 describe('amazonmusic .axe structure', () => {
   test('manifest identifies the resolver', () => {
     expect(axe.manifest.id).toBe('amazonmusic');
-    expect(axe.manifest.version).toBe('1.26.0');
+    expect(axe.manifest.version).toBe('1.27.0');
   });
 
   test('declares streaming capabilities without auth', () => {
@@ -201,7 +201,7 @@ describe('amazonmusic resolve', () => {
     delete global.window;
   });
 
-  // 1.26.0 hands the whole list to the app, which picks (parachord#1258 step
+  // 1.26.0+ hands the whole list to the app, which picks (parachord#1258 step
   // 2). The picking tests live in amazonmusic-resolve-list.test.js; these keep
   // the search side honest.
   test('returns the search’s rows, in its order, unfiltered', async () => {
