@@ -794,16 +794,7 @@ async function loadManifestSession(audio, { resolverId, result, entity, trackCon
   // types only `ec-3` in `audio/mp4`, so a manifest declaring `ec+3` /
   // `audio/eac3-joc` loses its Atmos rungs before selection unless the text
   // is re-spelled here (#1741).
-  const manifestText = normalizeDashCodecSpellings(result.manifest);
-  if (/ec\+3|eac3-joc/i.test(manifestText)) {
-    // Not fatal — the tables read both spellings too, so a shape the
-    // re-spelling did not match (an unquoted attribute, an entity-encoded
-    // one) still selects correctly where the media stack admits it. But it
-    // means the rungs are likely to be dropped by the type filter, so say so
-    // (the text itself never reaches a log).
-    console.log('[widevine-player] a JOC codec spelling survived normalization (unexpected manifest shape)');
-  }
-  const blob = new Blob([manifestText], { type: 'application/dash+xml' });
+  const blob = new Blob([normalizeDashCodecSpellings(result.manifest)], { type: 'application/dash+xml' });
   const uri = URL.createObjectURL(blob);
   try {
     // startTime: a resumed track starts where it was (#1319) instead of
@@ -842,10 +833,10 @@ async function loadManifestSession(audio, { resolverId, result, entity, trackCon
     // dashCodecFamily buckets only the stereo families), so the EC-3 JOC
     // spelling is folded here too — the active variant is read off the
     // RE-SPELLED manifest below, and an `ec+3` group key would never match it
-    // (#1741). FIRST claim on a family key keeps it: a document carrying both
-    // spellings of the family (two sets, one spelling each) collapses to one
-    // key, and a set that already matched its own spelling must not be
-    // overwritten by the fold.
+    // (#1741). A document carrying BOTH spellings (two sets, one voice each)
+    // collapses to a single family key, so one set's KID is unreachable either
+    // way — the fold is diagnostics-only and first-claim-wins only to keep it
+    // deterministic.
     if (group && group.kid) {
       const family = normalizeEc3CodecSpelling(group.family) || 'unknown';
       if (!(family in kidGroupsByFamily)) kidGroupsByFamily[family] = group.kid;

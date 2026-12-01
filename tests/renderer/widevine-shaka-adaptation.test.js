@@ -336,9 +336,10 @@ describe('the rendition-group filter × the real vendored DashParser (live captu
 // (`codecs="ec+3"`, `mimeType="audio/eac3-joc"`, 6ch) — the shape of the live
 // Android capture in the issue (386/450/770 kbps). Chromium types only
 // `audio/mp4; codecs="ec-3"`, so `normalizeDashCodecSpellings` re-spells the
-// MPD before the load; this pins that the parser then serves the rungs as the
-// one family the roster/selection/probe tables read, and that the raw shape
-// really is what shaka would otherwise hand them as.
+// MPD (the player applies it to the blob it loads — pinned in
+// widevine-player.test.js). This pins the parser half: that the re-spelled
+// document parses into the one family the roster/selection/probe tables read,
+// and that the raw shape really is what shaka would otherwise hand them as.
 const JOC_MPD = `<?xml version="1.0"?>
 <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT10S" minBufferTime="PT2S">
   <Period id="0" duration="PT10S">
