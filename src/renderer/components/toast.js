@@ -17,6 +17,15 @@ const { toastBackground } = require('../lib/toast-style');
 
 const SEVERITY_ICON = { error: 'AlertTriangle', warning: 'AlertTriangle', warn: 'AlertTriangle', info: 'Info', success: 'Check' };
 
+// The toast element's key. A toast that changes its text in place (the update
+// download's percentage) passes an `id` and keeps one element, so its entrance
+// doesn't replay on every change; keyed by its text, it flickered with each
+// progress event. Any other toast is new when its text or type changes.
+function toastKey(toast) {
+  if (!toast) return null;
+  return toast.id ? `id:${toast.id}` : `${toast.message}-${toast.type}`;
+}
+
 function ToastRegion({ toast, onAction, onDismiss }) {
   const e = React.createElement;
   const iconName = toast && SEVERITY_ICON[toast.type];
@@ -28,7 +37,7 @@ function ToastRegion({ toast, onAction, onDismiss }) {
     style: { zIndex: 'var(--z-toast)' },
   },
   toast && e('div', {
-    key: `${toast.message}-${toast.type}`,
+    key: toastKey(toast),
     role: toast.type === 'error' ? 'alert' : undefined,
     className: 'toast-enter pointer-events-auto flex items-center gap-3',
     style: {
@@ -71,4 +80,4 @@ function NowPlayingAnnouncer({ track }) {
   return e('div', { className: 'sr-only', 'aria-live': 'polite', 'aria-atomic': 'true' }, text);
 }
 
-module.exports = { ToastRegion, NowPlayingAnnouncer };
+module.exports = { ToastRegion, NowPlayingAnnouncer, toastKey };

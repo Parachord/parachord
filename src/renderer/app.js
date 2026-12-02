@@ -12594,7 +12594,8 @@ ${trackListXml}
             showToast('You have the latest version');
             break;
           case 'downloading':
-            showToast(`Downloading update: ${Math.round(status.percent || 0)}%`);
+            // One toast whose number changes, not a new toast per progress event.
+            showToast(`Downloading update: ${Math.round(status.percent || 0)}%`, 'neutral', null, { id: 'update-download' });
             break;
           case 'downloaded':
             showToast('Update downloaded. Restart to install.', 'success', null, { duration: 8000 });
@@ -13410,8 +13411,10 @@ ${trackListXml}
 
   // `type`: 'error' | 'warning' | 'info' colour the toast; 'success' and no
   // type are neutral (lib/toast-style.js).
-  const showToast = useCallback((message, type = 'neutral', action = null, { persistent = false, duration } = {}) => {
-    setToast({ message, type, action, persistent, duration });
+  // `id`: a toast whose text changes in place (a progress count) keeps one
+  // element while it does, so it doesn't flicker (components/toast.js toastKey).
+  const showToast = useCallback((message, type = 'neutral', action = null, { persistent = false, duration, id } = {}) => {
+    setToast({ message, type, action, persistent, duration, id });
   }, []);
 
   // Spotify's rate-limit pause (installSpotifyPause above): say so once per
