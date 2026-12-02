@@ -3366,6 +3366,11 @@ const CHAT_CARD_STYLE = {
   borderRadius: '8px', cursor: 'pointer', minWidth: 0, maxWidth: '100%'
 };
 
+// How long, after launch, "the browser extension isn't connected" means "not
+// yet" rather than "not installed": two of its 5s reconnect attempts
+// (parachord-extension/background.js RECONNECT_DELAY).
+const EXTENSION_CONNECT_GRACE_MS = 10000;
+
 const Parachord = () => {
   // Spinoff mode - radio-like playback of similar tracks
   const [spinoffMode, setSpinoffMode] = useState(false);
@@ -5988,6 +5993,7 @@ const Parachord = () => {
   const resolversInitRef = useRef(null);
 
   // Browser extension state (null = unknown/checking, false = not connected, true = connected)
+  // null until known: Home's setup pill counts unknown as done (lib/home-setup.js).
   const [extensionConnected, setExtensionConnected] = useState(null);
   // (browser/extension playback session states moved into use-playback-engine)
   const pendingCloseTabIdRef = useRef(null);
@@ -10542,10 +10548,22 @@ const Parachord = () => {
       }
     });
 
-    // Check initial connection status
+    // Check initial connection status. Right after launch the extension
+    // hasn't reconnected yet (it retries every 5s, parachord-extension
+    // background.js RECONNECT_DELAY), so "not connected" then can't tell
+    // "not yet" from "not installed". Until the grace runs out it stays
+    // unknown (null), which Home's setup pill counts as done: the pill showed
+    // "Finish setting up · 0 of 1" for a moment on every launch before the
+    // extension connected (2026-12-02). onConnected / onDisconnected still
+    // set it at once.
+    let extensionGraceTimer = null;
     window.electron.extension.getStatus().then(status => {
-      setExtensionConnected(status.connected);
+      if (status.connected) { setExtensionConnected(true); return; }
+      extensionGraceTimer = setTimeout(() => {
+        setExtensionConnected((prev) => (prev === null ? false : prev));
+      }, EXTENSION_CONNECT_GRACE_MS);
     });
+    return () => { if (extensionGraceTimer) clearTimeout(extensionGraceTimer); };
   }, []);
 
   // Embedded player event handlers
