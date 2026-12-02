@@ -186,7 +186,7 @@ From the manifests in `plugins/*.axe`. The app reads `generate`, `chat`, `concer
 | chatgpt | generate, chat | API key |
 | gemini | generate, chat | API key |
 | claude | chat | API key |
-| customllm | generate, chat | none required (optional API key); base URL, API dialect, model, max tokens, reasoning effort |
+| customllm | generate, chat; on the phones too since 1.1.6 (`minAppVersion` android 0.9.14 / ios 0.3.1) | none required (optional API key); base URL, API dialect, model, max tokens, reasoning effort |
 | ollama | chat; declares `mobile: false` (desktop only) | none; local endpoint |
 | bandsintown | concerts | appId |
 | songkick | concerts | apiKey |
