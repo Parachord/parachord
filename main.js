@@ -6402,6 +6402,30 @@ function healImportedSyncedFromMismatch() {
 }
 healImportedSyncedFromMismatch();
 
+// #1748: hosted XSPF playlists whose service mirror a pull had written into
+// syncedFrom (sync:start's isOwnPullSource let one pass as a first-time link).
+// The push skipped that service as the "source", so the copy there froze. Drop
+// the syncedFrom (or turn it back into the mirror) and mark the playlist for a
+// push if it changed since; sync-engine/auto-pull.js unpullHostedXspf. Idempotent.
+function repairHostedXspfSyncedFrom() {
+  try {
+    const { unpullHostedXspf } = require('./sync-engine/auto-pull');
+    const playlists = store.get('local_playlists') || [];
+    let repaired = 0;
+    const updated = playlists.map((p) => {
+      const fixed = unpullHostedXspf(p);
+      if (!fixed) return p;
+      repaired++;
+      console.log(`[Sync Heal] Hosted playlist "${p.title || p.id}": its ${p.syncedFrom.resolver} mirror was set as its source; cleared${fixed.locallyModified && !p.locallyModified ? ', and it will be pushed again' : ''}`);
+      return fixed;
+    });
+    if (repaired > 0) store.set('local_playlists', updated);
+  } catch (err) {
+    console.warn('[Sync Heal] Hosted XSPF repair failed (non-fatal):', err.message);
+  }
+}
+repairHostedXspfSyncedFrom();
+
 // Bootstrap + upgrade the N-way sync state (Phase 2, parachord#911). One pass,
 // idempotent, no network. Two jobs, both seeded from existing local_playlists:
 //   1. SEED — a sync-intent playlist with no state entry gets a fresh
