@@ -1,22 +1,68 @@
-# Parachord (unreleased)
+# Parachord v0.9.15
 
-**Release date:** not yet released
+**Release date:** 2026-12-02
 
-> Compilation albums play: their tracks find sources under each track's own artist, and the tracklist names them. A brand-new album no longer opens with no tracks, and turning off a plug-in's recommendations takes all of them off the Recommendations page at once.
+> Your Plex or Subsonic server's library and playlists come into Parachord. Your loves reach Apple Music, Amazon Music, Plex and Subsonic. A synced playlist shows where it syncs, and duplicate playlists can be merged and stop being made. Scrobbles carry the exact recording and are kept when they can't be sent. Compilations play, each track under its own artist.
+
+The plug-in features below come with plug-in updates, which install themselves, and need this version of Parachord.
 
 ---
 
+## Your music server
+
+- **Your Plex or Subsonic library shows in your Collection.** Its songs, albums and artists sit alongside what you saved and your local files, and play from your server.
+  - Showing isn't saving: nothing from the server is hearted, followed or sent anywhere until you do it. It shows even while the server is off, and hides while the plug-in is signed out or its "Show my library in the Collection" switch is off. Navidrome, gonic, Airsonic and Jellyfin (with Subfin) work through the Subsonic plug-in (#1515).
+- **Import your server's playlists.** The plug-in's settings list them, with Import beside each. Keep one updated (checked every hour) or save it as it is; if it's deleted on the server, your copy keeps its tracks (#1515).
+- **Plex signs in like your other services:** one account row, Sign in opens Plex in your browser, and every music library is used until you choose which. It's also what gets Plex ready for the phone apps.
+
+## Loves
+
+- **Your loves reach more of your services.** A song you love can be favorited in Apple Music, liked on Amazon Music and Plex, and starred on Subsonic or Navidrome.
+  - Each service has its own switch in its plug-in's settings, and Send catches up what you loved before. Import brings your Amazon likes, Plex 5-star tracks and Subsonic stars into your Collection (Apple doesn't let apps read favorites). Parachord never removes a love anywhere. On Amazon without Music Unlimited, only tracks you've bought play from Amazon. Thanks to @theli-ua (Amazon) and kiarie00 (Subsonic, #1658).
+- **Loves are part of sync.** Pausing a service in the Collection's Sync menu pauses its loves too, and Send offers what it missed when you turn it back on. Last.fm and Subsonic get their own row there, and ListenBrainz gets a Loved tracks switch.
+
+## Playlists and sync
+
+- **See where a playlist syncs.** A synced playlist's page shows where it comes from, each service it's copied to, and when it last synced or what's wrong. Click a service to stop syncing to it, keeping or deleting the copy there.
+- **Merge duplicate playlists.** A playlist that came in twice, once from each service, says so on its page, and the Playlists page counts them with Review. Merge keeps the original and removes the extra copy here, never on your services, and lists any songs only in the copy so you can add them (#1716).
+- **No more new duplicates.** Changes always go back to the playlist they came from, never another one with the same name, and an Apple Music copy gets only the songs it's missing instead of the whole list again (#1705). Copies Parachord makes on Spotify and ListenBrainz now say "Synced by Parachord from" their service, so Parachord on another computer links them instead of importing them twice (#1707). Remove the duplicate songs already in Apple Music copies in the Music app; Apple doesn't let apps remove tracks.
+- **Keep local only sticks.** Syncing between services no longer copies a playlist you chose to keep local.
+- **A deleted playlist stays deleted.** Delete with Stop syncing keeps its copies on your services and no longer imports any of them back, even after you change your sync settings.
+- **Tracks keep their matches.** A service that was slow or down no longer wipes a match when a playlist is re-checked, rows wait for your plug-ins after a restart instead of coming up empty, and grey placeholders show which services are still being asked.
+- **Your sync switches are respected.** With Liked Songs, Albums or Artists off for a service, what you save no longer goes there.
+
 ## Albums
 
-- **Compilations play, and say who's on each track.** A Various Artists album, a soundtrack or a DJ mix looked up every track as "Various Artists", which matched nothing, so its tracks couldn't find a source. Each track now plays under its own artist, whether you play it from the album's page or from its card, and the tracklist has an artist column, each name opening that artist. The cover in the playbar opens the compilation the track came from. An album by one artist looks as before.
-- **Various Artists isn't an artist.** It had an artist page, with hundreds of unrelated albums, a bio and tour dates. It no longer does: its name on a compilation is plain text, and search doesn't list it. Acts with a similar name, such as Various, keep their pages.
-- **A cover is the album's own.** When Parachord looked a cover up on your services, it could take one of the artist's other albums, or another artist's altogether, and keep it. A cover now has to be that album's, and one nobody has shows the placeholder. Covers saved before this are dropped the first time you start this version, and the right ones come back as you see them.
-- **An album opens the album you clicked.** An album by two artists ("Jay-Z, Kanye West" on one service, "Jay-Z & Kanye West" on another) could open an unrelated one, and so could an album MusicBrainz doesn't have. Both now open the right album, from your services when MusicBrainz doesn't have it. If nobody has it, the page says so and offers Try again. A live album's other editions are listed too. Thanks to @theli-ua.
-- **A new album opens with its tracks.** Days after release, MusicBrainz can list empty placeholder editions of an album, and an album opened from Pop of the Tops or Critical Darlings could land on one and show no tracks (Grand Theft Auto VI: The Album did). It now opens the edition that has the track list.
+- **Compilations play.** Tracks on a Various Artists album, a soundtrack or a DJ mix play under their own artists, and the tracklist has an artist column. "Various Artists" no longer has an artist page of its own.
+- **The album you clicked, with its own cover.** An album by two artists, or one MusicBrainz doesn't have, opens the right album; a live album lists its other editions; a brand-new album opens the edition that has tracks. A cover from your services must be that album's, and old mismatched ones are replaced as you see them. Thanks to @theli-ua.
 
 ## Discovery
 
-- **Turning off a plug-in's recommendations takes all of them off the page.** With "Use recommendations from ListenBrainz" off, its similar listeners stayed in the Listeners row, and ListenBrainz stayed in the page's filter bar. Both now go as soon as you turn it off.
+- **Save a recommended playlist without opening it.** Right-click it on Recommendations and choose Save to Playlists. It stays updated, and becomes a snapshot if the service deletes it. Thanks to @theli-ua for the idea (#1659).
+- **A recommended playlist reopens where you left it** after a restart, and "Playing from" opens it instead of closing the queue (#1653).
+- **Turning off a plug-in's recommendations** also removes its similar listeners and its filter.
+
+## Playing music
+
+- **The right version plays.** When a service has a song more than once, Parachord picks the copy from the album you're playing, so a studio track doesn't play as the live one, and a duet plays the duet, not a solo version. Subsonic and Amazon Music now leave that choice to Parachord. Thanks to @theli-ua (#1258).
+- **Apple Music moves on to the next track on Windows and Linux** (and on a Mac before its own player is ready). Thanks to @amarruedo, who found the cause (#1672).
+- **Dolby Atmos plays on more Amazon tracks.** With Spatial audio on, tracks that played in HD stereo now play in Atmos: Parachord reads both ways Amazon labels its Atmos streams, and asks for the exact version of the track rather than a substitute that may be stereo only. Thanks to @theli-ua (#1741, #1744).
+- **A signed-out Amazon no longer interrupts what you're playing.** The song plays from another source with a toast offering Sign in; you're asked only when Amazon is its only source. Every plug-in with a sign-in window now asks the same, clearer way.
+
+## Scrobbling
+
+- **Plays reach ListenBrainz and Last.fm as the exact recording**, so they're no longer filed under another version. Thanks to @theli-ua.
+- **Scrobbles aren't lost.** A failed one is sent when that service next takes one. When a service signs you out, Parachord tells you and keeps your plays for up to 14 days.
+
+## Smaller fixes
+
+- **Playlist covers keep up with their tracks**, so a daily playlist like Daily Brew no longer shows yesterday's covers.
+- **Deleting the playlist you're looking at goes back to Playlists.**
+- **Back from an album takes one step** from Home, Fresh Drops or Charts (#1651).
+- **A plug-in's Update button installs the update**, and when an update needs a newer Parachord it says so instead of offering a button that can't work.
+- **Removing a plug-in clears only its own recommendations.**
+- **Ticket sellers are named in full:** SeatGeek and Ticketmaster, not "SG" and "TM".
+- **The queue's loading placeholders are dark**, to match its panel, and **long artist names end in "…"** in the playbar.
 
 ---
 
