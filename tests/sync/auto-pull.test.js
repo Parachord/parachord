@@ -329,3 +329,55 @@ describe('recordPushToSource', () => {
     expect(recordPushToSource(pl, 'applemusic', { snapshotId: 'x', tracks: NEW, now: 7000 })).toBe(pl);
   });
 });
+
+// #1748: hosted XSPF playlists whose Spotify mirror had been written into
+// syncedFrom by a pull. The startup repair gives the link back its place.
+describe('unpullHostedXspf', () => {
+  const { unpullHostedXspf } = require('../../sync-engine/auto-pull');
+  const stuck = (over = {}) => ({
+    id: 'hosted-1',
+    source: 'hosted-xspf',
+    sourceUrl: 'https://example.com/station-today.xspf',
+    syncedFrom: { resolver: 'spotify', externalId: 'sp1', snapshotId: 'snap' },
+    syncedTo: { spotify: { externalId: 'sp1', syncedAt: 1000 } },
+    lastModified: 5000,
+    locallyModified: false,
+    ...over,
+  });
+
+  test('a hosted XSPF whose syncedFrom is its own mirror loses the syncedFrom and is pushed again', () => {
+    const out = unpullHostedXspf(stuck());
+    expect(out).not.toBeNull();
+    expect('syncedFrom' in out).toBe(false);
+    expect(out.syncedTo).toEqual({ spotify: { externalId: 'sp1', syncedAt: 1000 } });
+    expect(out.locallyModified).toBe(true);
+  });
+
+  test('nothing changed since the mirror last synced: no push is forced', () => {
+    const out = unpullHostedXspf(stuck({ lastModified: 900 }));
+    expect('syncedFrom' in out).toBe(false);
+    expect(out.locallyModified).toBe(false);
+  });
+
+  test('a syncedFrom with no mirror behind it becomes the mirror, so the link isn\'t lost', () => {
+    const out = unpullHostedXspf(stuck({ syncedTo: undefined }));
+    expect('syncedFrom' in out).toBe(false);
+    expect(out.syncedTo.spotify).toMatchObject({ externalId: 'sp1', snapshotId: 'snap', pendingAction: null });
+    expect(out.locallyModified).toBe(true);
+  });
+
+  test('left alone: not hosted, no syncedFrom, a snapshot import, or a syncedFrom naming another remote', () => {
+    expect(unpullHostedXspf(stuck({ sourceUrl: undefined }))).toBeNull();
+    expect(unpullHostedXspf(stuck({ syncedFrom: undefined }))).toBeNull();
+    expect(unpullHostedXspf(stuck({ source: 'spotify-import' }))).toBeNull();
+    expect(unpullHostedXspf(stuck({ autoUpdate: false }))).toBeNull();
+    expect(unpullHostedXspf(stuck({ syncedTo: { spotify: { externalId: 'other', syncedAt: 1000 } } }))).toBeNull();
+    expect(unpullHostedXspf(null)).toBeNull();
+  });
+});
+
+test('main.js runs the hosted XSPF repair at startup (#1748)', () => {
+  const main = require('fs').readFileSync(require('path').join(__dirname, '../../main.js'), 'utf8');
+  expect(main).toMatch(/unpullHostedXspf\(p\)/);
+  expect(main).toMatch(/^repairHostedXspfSyncedFrom\(\);$/m);
+});

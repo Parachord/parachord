@@ -589,6 +589,49 @@ describe('sync:start pulls a changed import without asking', () => {
     expect(fetched).toEqual([]);
     expect(saved('listenbrainz-abc').tracks).toEqual(OLD);
   });
+
+  // #1748: a hosted XSPF mirrored to the service (no syncedFrom, matched through
+  // its syncedTo) used to count as the service's own import. The update wrote
+  // the mirror into syncedFrom, and from then on the push skipped the service
+  // as the playlist's "source", so the copy there froze.
+  const hostedMirror = (over = {}) => ({
+    id: 'hosted-1',
+    title: 'Rewind',
+    source: 'hosted-xspf',
+    sourceUrl: 'https://example.com/station-today.xspf',
+    tracks: OLD,
+    syncedTo: { listenbrainz: { externalId: 'abc', syncedAt: 1000 } },
+    syncSources: { listenbrainz: { syncedAt: 1000 } },
+    lastModified: 2000,
+    locallyModified: true,
+    hasUpdates: false,
+    ...over,
+  });
+
+  test('a hosted XSPF mirrored to the service never takes it as its source (#1748)', async () => {
+    const { saved, fetched } = await run({ local: [hostedMirror()], remotes: [remote('abc')] });
+    const pl = saved('hosted-1');
+    expect(pl.syncedFrom).toBeUndefined();
+    expect(fetched).toEqual([]);
+    expect(pl.tracks).toEqual(OLD);
+    expect(pl.locallyModified).toBe(true);
+    expect(pl.hasUpdates).toBe(false);
+    expect(pl.syncSources.listenbrainz.syncedAt).toBeGreaterThan(1000);
+  });
+
+  test('an empty hosted XSPF is not filled from its mirror (#1748)', async () => {
+    const { saved, fetched } = await run({ local: [hostedMirror({ tracks: [] })], remotes: [remote('abc')] });
+    expect(fetched).toEqual([]);
+    expect(saved('hosted-1').tracks).toEqual([]);
+    expect(saved('hosted-1').syncedFrom).toBeUndefined();
+  });
+
+  test('a hosted XSPF already given its mirror as syncedFrom is not pulled from it (#1748)', async () => {
+    const stuck = hostedMirror({ syncedFrom: { resolver: 'listenbrainz', externalId: 'abc', snapshotId: 'snap-1' } });
+    const { saved, fetched } = await run({ local: [stuck], remotes: [remote('abc')] });
+    expect(fetched).toEqual([]);
+    expect(saved('hosted-1').tracks).toEqual(OLD);
+  });
 });
 
 describe('activeSyncs wiring', () => {

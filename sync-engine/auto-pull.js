@@ -82,6 +82,45 @@ function isHostedXspf(playlist) {
 }
 
 /**
+ * The startup repair for #1748. A hosted XSPF's link is its source, so it never
+ * has a `syncedFrom`. A pull used to write its service mirror there (the mirror
+ * was matched through `syncedTo` and the playlist, having no `syncedFrom`,
+ * passed as a first-time link), and from then on the push skipped that service
+ * as the playlist's source, so the copy there froze.
+ *
+ * Returns the repaired playlist, or null when there's nothing to repair:
+ *   - `syncedFrom` names the same remote as the mirror: it's dropped;
+ *   - `syncedFrom` has no mirror behind it: it becomes the mirror, so the link
+ *     isn't lost;
+ *   - `syncedFrom` names a different remote from the mirror: left alone (not
+ *     the #1748 shape; nothing to tell which is right).
+ * If the playlist changed after the mirror last synced, it's marked
+ * `locallyModified` so the next push sends what the mirror missed.
+ */
+function unpullHostedXspf(playlist) {
+  if (!isHostedXspf(playlist)) return null;
+  const from = playlist.syncedFrom;
+  if (!from || !from.resolver) return null;
+  const pid = from.resolver;
+  const mirror = playlist.syncedTo && playlist.syncedTo[pid];
+  if (mirror && mirror.externalId && from.externalId && mirror.externalId !== from.externalId) return null;
+  const syncedTo = { ...(playlist.syncedTo || {}) };
+  if (!mirror || !mirror.externalId) {
+    if (!from.externalId) return null;
+    syncedTo[pid] = {
+      externalId: from.externalId,
+      snapshotId: from.snapshotId || null,
+      syncedAt: (playlist.syncSources && playlist.syncSources[pid] && playlist.syncSources[pid].syncedAt) || 0,
+      unresolvedTracks: [],
+      pendingAction: null,
+    };
+  }
+  const { syncedFrom: _dropped, ...rest } = playlist;
+  const behind = (playlist.lastModified || 0) > (syncedTo[pid].syncedAt || 0);
+  return { ...rest, syncedTo, locallyModified: behind ? true : !!playlist.locallyModified };
+}
+
+/**
  * What to do with an imported playlist whose remote changed.
  * @param {object} playlist   the stored local playlist
  * @param {string} providerId the provider it was imported from
@@ -293,6 +332,7 @@ module.exports = {
   tracksFingerprint,
   hasRealLocalEdits,
   isHostedXspf,
+  unpullHostedXspf,
   remoteUpdateAction,
   applyPulledTracks,
   keepEditsMadeDuringPull,

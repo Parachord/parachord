@@ -25,7 +25,7 @@ const Tombstones = require('../../sync-engine/tombstones');
 const { flagDeadMirrors } = require('../../sync-engine/dead-mirrors');
 const { detachMissingSources } = require('../../sync-engine/missing-sources');
 const { keepDroppedLinks } = require('../../sync-engine/playlist-save-guard');
-const { remoteUpdateAction, hasRealLocalEdits, applyPulledTracks, keepEditsMadeDuringPull, tracksFingerprint, seedTracksFingerprint } = require('../../sync-engine/auto-pull');
+const { remoteUpdateAction, hasRealLocalEdits, applyPulledTracks, keepEditsMadeDuringPull, tracksFingerprint, seedTracksFingerprint, isHostedXspf } = require('../../sync-engine/auto-pull');
 const { stableCreatedAt } = require('../../sync-engine/created-at');
 const { planPlaylistCycle } = require('../../sync-engine/playlist-cycle');
 const { findCopyOwner, copiesToMark } = require('../../sync-engine/playlist-copies');
@@ -662,7 +662,10 @@ ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
               // "has updates" carries meaning. (Note: the downstream isOwnPullSource
               // check still uses the permissive form to preserve first-time-link
               // semantics for state writes; the log just needs to be stricter.)
-              const preRefreshIsOwnPullSource = localPlaylist.syncedFrom?.resolver === providerId;
+              // A hosted XSPF is never this provider's import, whatever its
+              // syncedFrom says (#1748: one could already carry its mirror there).
+              const preRefreshIsOwnPullSource = localPlaylist.syncedFrom?.resolver === providerId
+                && !isHostedXspf(currentPlaylists[idx]);
 
               // Snapshot-divergence suppression covers two distinct cases
               // where "snapshotIds differ" does NOT mean "content drifted":
@@ -783,8 +786,16 @@ ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
               // cross-provider push mirror. We must NOT overwrite its
               // syncedFrom or clobber its tracks, because the other provider
               // is the authoritative source.
-              const isOwnPullSource = !current.syncedFrom?.resolver
-                || current.syncedFrom.resolver === providerId;
+              //
+              // A hosted XSPF never is (#1748): its link is its source, and a
+              // service holds only a mirror of it, matched here through
+              // syncedTo. With no syncedFrom it used to pass as a first-time
+              // link, and the mirror was written into syncedFrom; the push then
+              // skipped that service as the playlist's source, so the copy
+              // there stopped getting the link's updates. Mobile's
+              // preserveLocal (sourceUrl != null) is the same rule.
+              const isOwnPullSource = !isHostedXspf(current)
+                && (!current.syncedFrom?.resolver || current.syncedFrom.resolver === providerId);
 
               // Re-check after refresh — the user may have already pulled this update.
               // Only meaningful when we're the pull source; otherwise snapshotIds
