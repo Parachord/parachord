@@ -577,8 +577,9 @@ describe('getArtistTopTracks', () => {
     const resolver = instantiateAmazonPlugin(axe);
     const rows = await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {});
     for (const row of rows) {
-      // The contract's rule: a mismatched record is worse than none, because
-      // the app re-scores it and the row is then left with nothing.
+      // The contract's rule (a pin, not a regression guard): a mismatched
+      // record is worse than none, because the app re-scores it and the row is
+      // then left with nothing.
       expect(row.source.title).toBe(row.title);
       expect(row.source.artist).toBe(row.artist);
       expect(row.source.album).toBe(row.album);
@@ -591,7 +592,8 @@ describe('getArtistTopTracks', () => {
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     const read = jest.fn(async () => { throw new Error('purchases unavailable'); });
     resolver.getOwnedTracks = read;
-    // Two different artists, so neither ask is answered by the list cache.
+    // The list cache is cleared between asks, so the second one really does
+    // try the purchases again — and must not re-pay the read.
     await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {});
     resolver._topSongsCache = null;
     resolver._artistAsinCache = null;
