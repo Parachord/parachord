@@ -3666,6 +3666,9 @@ module.exports = {
     this._lovesEntry = null;
     this._lovesList = null;
     this._lovesOwnedFailedAt = null;
+    // The top-songs list's purchases read (plugin 1.28.x): the same remembered
+    // failure, for the same reason — and it belongs to the account too.
+    this._topSongsOwnedFailedAt = null;
     this._csrfHarvest = null;
     this._configRead = null;
     return finalPost;
@@ -5522,8 +5525,9 @@ module.exports = {
       if (cached && Date.now() - cached.fetchedAt < lib.TOP_SONGS_CACHE_TTL_MS
         && (cached.complete || cached.rows.length >= limit)) {
         console.log('[Amazon] top tracks for ' + name + ' (' + asin + ') from the cache: ' + cached.rows.length);
-        const cachedSources = await this.playableTopSongSources(cached.rows);
-        return cached.rows.slice(0, limit).map((t) => this.topSongsContractRow(t, cachedSources.get(t.asin) || null));
+        const cachedRows = cached.rows.slice(0, limit);
+        const cachedSources = await this.playableTopSongSources(cachedRows);
+        return cachedRows.map((t) => this.topSongsContractRow(t, cachedSources.get(t.asin) || null));
       }
       const answer = await this.topSongs(asin, limit);
       // A SKIP (null): the job waited past the page-flow budget, so this ask
@@ -5535,9 +5539,10 @@ module.exports = {
       // popular list is a real answer, and re-asking on every Play would pay
       // a page load each time. Failures threw above and cache nothing.
       this.rememberTopSongs(asin, answer.rows, answer.complete);
-      const sources = await this.playableTopSongSources(answer.rows);
+      const rows = answer.rows.slice(0, limit);
+      const sources = await this.playableTopSongSources(rows);
       console.log('[Amazon] top tracks for ' + name + ' (' + asin + '): ' + answer.rows.length + ', ' + sources.size + ' playable source(s)');
-      return answer.rows.slice(0, limit).map((t) => this.topSongsContractRow(t, sources.get(t.asin) || null));
+      return rows.map((t) => this.topSongsContractRow(t, sources.get(t.asin) || null));
     } catch (error) {
       if (error && error.notReady) throw error;
       var reason = error && error.reason;
@@ -5814,11 +5819,22 @@ module.exports = {
     }
     let owned = null;
     if (plan !== 'unlimited') {
-      try {
-        owned = (await this.getOwnedTracks()).byAsin;
-      } catch (error) {
-        console.warn('[Amazon] top tracks: purchases read failed (' + ((error && error.code) || (error && error.message) || error) + '); attaching no sources');
-        return out;
+      // The loves flow's remembered failure (PLAN_UNKNOWN_TTL_MS): a read that
+      // just failed is not retried for every Play, let alone for each of
+      // Spinoff's top-ups — that queue is the same page-flow chain a play
+      // waits on.
+      const failedAt = this._topSongsOwnedFailedAt;
+      if (failedAt != null && Date.now() - failedAt < lib.PLAN_UNKNOWN_TTL_MS) {
+        owned = new Set();
+      } else {
+        try {
+          owned = (await this.getOwnedTracks()).byAsin;
+          this._topSongsOwnedFailedAt = null;
+        } catch (error) {
+          this._topSongsOwnedFailedAt = Date.now();
+          console.warn('[Amazon] top tracks: purchases read failed (' + ((error && error.code) || (error && error.message) || error) + '), so no row carries an Amazon source for ' + Math.round(lib.PLAN_UNKNOWN_TTL_MS / 1000) + 's');
+          return out;
+        }
       }
     }
     for (const t of list) {
