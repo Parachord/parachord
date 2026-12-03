@@ -260,6 +260,12 @@ describe('no similar-music call by service name in the renderer', () => {
     expect(app).not.toMatch(/getLastfmSimilarArtists|getListenBrainzSimilarArtists/);
     expect(app).toMatch(/similarProviders\(resolverLoaderRef\.current, capability/);
     expect(app).toMatch(/askEach\(similarProvidersFor\('artistTopTracks'\)/);
+    // A plug-in that ranks its own catalogue may hand back each row's source
+    // (the capability contract's optional `source`): the app attaches it under
+    // that plug-in's id so the row plays without a resolution pass, and a row
+    // without one resolves on demand as every other implementor's does.
+    expect(app).toMatch(/sources: t\.source && typeof t\.source === 'object'/);
+    expect(app).toMatch(/\(t\.source\b[^)]*\)\s*\n?\s*\? \{ \[first\.id\]: \{ \.\.\.t\.source \} \}/);
     // The artist page's discography fallback asks the plug-ins in turn (#1539)
     expect(app).toMatch(/askInTurn\(similarProvidersFor\('artistReleases'\)/);
     expect(app).not.toMatch(/fetchArtistFrom(Spotify|MusicKit|Lastfm|Discogs)\b/);
