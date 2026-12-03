@@ -3,7 +3,11 @@
     "id": "customllm",
     "name": "Custom LLM",
     "type": "meta-service",
-    "version": "1.1.5",
+    "version": "1.1.6",
+    "minAppVersion": {
+      "android": "0.9.14",
+      "ios": "0.3.1"
+    },
     "icon": "🔌",
     "color": "#8b5cf6",
     "author": "Parachord Team",
@@ -12,8 +16,7 @@
   },
   "capabilities": {
     "generate": true,
-    "chat": true,
-    "mobile": false
+    "chat": true
   },
   "settings": {
     "requiresAuth": false,
