@@ -165,15 +165,18 @@ describe('the pure helpers', () => {
     expect(page.nextCursor).toBe('tcs-1');
   });
 
-  test('topSongsFromGql separates an empty answer from a renamed connection', () => {
-    // artist.tracks null: a real "nothing popular to list".
+  test('topSongsFromGql separates the one empty answer from a renamed connection', () => {
+    // artist.tracks null: a real "nothing popular to list" — the only empty
+    // answer there is.
     expect(lib.topSongsFromGql({ artist: { id: 'B1', tracks: null } })).toEqual({ tracks: [], nextCursor: null, envelope: true });
-    // artist null: an ASIN Amazon has no artist for — an empty answer, so it is
-    // remembered rather than re-paid on every press.
-    expect(lib.topSongsFromGql({ artist: null })).toEqual({ tracks: [], nextCursor: null, envelope: true });
-    // A missing tracks KEY, or a missing artist key, is what a renamed
-    // connection looks like — structural.
+    // artist null: an id Amazon doesn't know. With the strict name hop that
+    // means our own ASIN is wrong, so it is structural — and a partial
+    // answer's null is never memoized as a real empty.
+    expect(lib.topSongsFromGql({ artist: null }).envelope).toBe(false);
+    // A missing tracks KEY or edges ARRAY is a renamed connection: reading it
+    // as "no top tracks" would cache that for 30 minutes.
     expect(lib.topSongsFromGql({ artist: { id: 'B1' } }).envelope).toBe(false);
+    expect(lib.topSongsFromGql({ artist: { id: 'B1', tracks: { pageInfo: {} } } }).envelope).toBe(false);
     expect(lib.topSongsFromGql({}).envelope).toBe(false);
     expect(lib.topSongsFromGql(null).envelope).toBe(false);
     // An Album/Artist edge in the track slot never becomes a song.
@@ -303,13 +306,26 @@ describe('getArtistTopTracks', () => {
     expect(warn).toHaveBeenCalled();
   });
 
-  test('a second ask is answered from the 30-minute cache without another page load', async () => {
+  test('a second ask is answered from the 30-minute cache without a read', async () => {
     const ws = bridge();
     const resolver = instantiateAmazonPlugin(axe);
     await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {});
-    const loadsAfterFirst = ws.load.mock.calls.length;
+    const replaysAfterFirst = ws.pageFetch.mock.calls.length;
     expect(await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {})).toEqual(CONTRACT_ROWS);
-    expect(ws.load.mock.calls.length).toBe(loadsAfterFirst);
+    // Neither a load NOR a replay: the answer came out of the list cache.
+    expect(ws.pageFetch.mock.calls.length).toBe(replaysAfterFirst);
+  });
+
+  test('a short-but-final list is served from the cache too (the walk ran out)', async () => {
+    const ws = bridge({ pageFor: () => amazonTopSongsData([SONGS[0]], { hasNextPage: false, token: null }) });
+    const resolver = instantiateAmazonPlugin(axe);
+    // One row against Play's limit 10: without the completeness flag this
+    // artist would re-walk on every press.
+    expect(await resolver.getArtistTopTracks({ name: 'Pink Floyd', limit: 10 }, {})).toHaveLength(1);
+    const replays = ws.pageFetch.mock.calls.length;
+    expect(await resolver.getArtistTopTracks({ name: 'Pink Floyd', limit: 10 }, {})).toHaveLength(1);
+    expect(ws.pageFetch.mock.calls.length).toBe(replays);
+    expect(resolver._topSongsCache.get(ARTIST.asin).complete).toBe(true);
   });
 
   test('the cache answers only when it covers the limit — a bigger ask re-reads', async () => {
@@ -425,14 +441,53 @@ describe('getArtistTopTracks', () => {
     await expect(resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {})).resolves.toEqual(CONTRACT_ROWS);
   });
 
+  test('a job queued past the page-flow budget is skipped, and stores nothing', async () => {
+    const ws = bridge();
+    const resolver = instantiateAmazonPlugin(axe);
+    // A first page flow holds the queue; the top-tracks job waits behind it
+    // and is already useless when it gets its turn (Spinoff's top-up queues a
+    // similar-artist set's worth of flows at once).
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    const blocker = resolver.enqueuePageFlow(() => held);
+    const realNow = Date.now;
+    let offset = 0;
+    const now = jest.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    // topSongs stamps the budget before it queues, so the clock can move while
+    // it waits — the copy at the ask level would measure after the name search.
+    const ask = resolver.topSongs(ARTIST.asin, 10);
+    await new Promise((r) => setImmediate(r));
+    offset = 20000;
+    release(null);
+    await blocker;
+    await expect(ask).resolves.toBeNull();
+    // Skipped, not answered: no page load, no replay.
+    expect(ws.load).not.toHaveBeenCalled();
+    expect(ws.pageFetch).not.toHaveBeenCalled();
+    now.mockRestore();
+  });
+
+  test('a skipped job reaches the app as “no list” and caches nothing', async () => {
+    bridge();
+    const resolver = instantiateAmazonPlugin(axe);
+    // The budget's skip (above) must never land in the list cache: an empty
+    // answer kept for 30 minutes would tell every surface this artist has no
+    // popular songs.
+    resolver.topSongs = async () => null;
+    await expect(resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {})).resolves.toEqual([]);
+    expect(resolver._topSongsCache && resolver._topSongsCache.has(ARTIST.asin)).toBeFalsy();
+  });
+
   test('a successful empty answer is kept as an answer, and an artist with no name asks nothing', async () => {
     const ws = bridge({ pageFor: () => amazonTopSongsData([], null) });
     const resolver = instantiateAmazonPlugin(axe);
     await expect(resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {})).resolves.toEqual([]);
-    const loads = ws.load.mock.calls.length;
-    // Cached: the empty answer is not re-asked on every press.
+    const replays = ws.pageFetch.mock.calls.length;
+    // Cached — and marked final — so the empty answer is not re-asked on every
+    // press.
     await expect(resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {})).resolves.toEqual([]);
-    expect(ws.load.mock.calls.length).toBe(loads);
+    expect(ws.pageFetch.mock.calls.length).toBe(replays);
+    expect(resolver._topSongsCache.get(ARTIST.asin)).toMatchObject({ rows: [], complete: true });
     // No name, nothing to ask.
     await expect(resolver.getArtistTopTracks({}, {})).resolves.toEqual([]);
     await expect(resolver.getArtistTopTracks(null, {})).resolves.toEqual([]);
@@ -469,11 +524,15 @@ describe('getArtistTopTracks', () => {
       cookieNames: ['at-main', 'sess-at-main'],
       generation: 1
     });
+    // The next state read IS the drop: the generation check runs inside
+    // sessionState, before anything is served or replayed.
+    await resolver.sessionState();
+    expect(resolver._topSongsCache).toBeNull();
+    expect(resolver._artistAsinCache).toBeNull();
+    expect(resolver._topSongsTemplate).toBeNull();
+    // And the next ask starts over: a name search and a page flow again.
     const loadsBefore = ws.load.mock.calls.length;
     await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {});
-    // The old account's headers and lists are gone: the read starts over (this
-    // call's own state read already dropped everything, and the fresh page
-    // flow re-mints).
     expect(ws.load.mock.calls.length).toBeGreaterThan(loadsBefore);
   });
 

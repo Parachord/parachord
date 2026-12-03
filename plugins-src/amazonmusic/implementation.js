@@ -925,12 +925,13 @@ module.exports = {
     // map with the shared trackFromGqlEdge (a Track-spec guard included: an
     // Album/Artist edge in the track slot must never become a song). Two
     // differences from a search's edges, both live-verified: the nodes carry
-    // NO `duration` (a search's is seconds), so a row's duration is unknown —
-    // 0 from the mapper, which the playbar repairs as the track plays, never a
-    // guessed length — and the connection paginates by pageInfo.token passed
-    // back as the `afterCursor` variable (firstLimit is honored to at least
-    // 100, unlike the home connection's ceiling; the walk still pages rather
-    // than trusting one big request).
+    // NO `duration` (a search's is seconds, and this contract speaks ms), so
+    // the answer leaves the length out entirely — the playbar reads the real
+    // one as the track plays, never a guessed or wrong-unit one — and the
+    // connection paginates by pageInfo.token passed back as the `afterCursor`
+    // variable (firstLimit is honored to at least 100, unlike the home
+    // connection's ceiling at 20; the walk still pages rather than trusting
+    // one big request).
     const TOP_SONGS_OP = 'TopSongsPage';
     // The page asks for 20 rows; the walk asks for its own limit on the first
     // page and follows the token only when a caller wants more. Bounded like
@@ -1012,21 +1013,23 @@ module.exports = {
     }
 
     // The TopSongsPage response → the next page of an artist's popular songs.
-    // `artist` PRESENT is half the envelope and `artist.tracks` must be a KEY
-    // (either way): an absent `data.artist` is a hornet rename and a missing
-    // `tracks` key is a renamed connection — both structural, so the caller
-    // throws not-ready and never answers "no top tracks". `data.artist: null`
-    // (an ASIN Amazon has no artist for) and `artist.tracks: null` (an artist
-    // with nothing popular to list) are real empty answers — a miss is empty,
-    // a failure throws, and re-paying a page load on every press for an answer
-    // Amazon has already given is not a failure.
+    // Only a PRESENT connection is an answer: `artist.tracks` with an
+    // `edges` array. Everything else is structural — no `data.artist` (a
+    // hornet rename), `artist: null` (an id Amazon doesn't know: with the
+    // strict name hop that means our own ASIN is wrong, and a partial answer's
+    // null must not be memoized as a real empty), no `tracks` key, or a
+    // connection with no `edges` (a rename inside the connection, which would
+    // otherwise read as "no top tracks" for 30 minutes). The caller throws
+    // not-ready for all of them, never an empty list. `artist.tracks: null` is
+    // the one real empty answer (an artist with nothing popular to list).
     function topSongsFromGql(data) {
       if (!data || typeof data !== 'object' || !('artist' in data)) return { tracks: [], nextCursor: null, envelope: false };
       const artist = data.artist;
-      if (artist === null) return { tracks: [], nextCursor: null, envelope: true };
-      if (typeof artist !== 'object' || !('tracks' in artist)) return { tracks: [], nextCursor: null, envelope: false };
-      const tracks = artist.tracks && typeof artist.tracks === 'object' ? artist.tracks : null;
-      const edges = tracks && Array.isArray(tracks.edges) ? tracks.edges : [];
+      if (!artist || typeof artist !== 'object' || !('tracks' in artist)) return { tracks: [], nextCursor: null, envelope: false };
+      const tracks = artist.tracks;
+      if (tracks === null) return { tracks: [], nextCursor: null, envelope: true };
+      if (!tracks || typeof tracks !== 'object' || !Array.isArray(tracks.edges)) return { tracks: [], nextCursor: null, envelope: false };
+      const edges = tracks.edges;
       const pageInfo = (tracks && tracks.pageInfo) || {};
       const nextCursor = pageInfo.hasNextPage && typeof pageInfo.token === 'string' && pageInfo.token
         ? pageInfo.token
@@ -5493,9 +5496,13 @@ module.exports = {
       const limit = Number.isFinite(wanted) && wanted > 0
         ? Math.min(Math.floor(wanted), lib.TOP_SONGS_MAX_LIMIT)
         : lib.TOP_SONGS_DEFAULT_LIMIT;
-      // Signed out is notReady('not-signed-in') — the artist page's Play must
-      // offer the sign-in, never "no top tracks" (the rule every Amazon
-      // capability follows; sign-out also drops the plan cache).
+      // Signed out is notReady('not-signed-in'), never an empty list (the rule
+      // every Amazon capability follows; the sign-out also drops the plan
+      // cache). What the app makes of that rejection is the app's: today
+      // findArtistTopTracks treats it as a failed ask and the artist page says
+      // "Couldn't load … top tracks. Try again." — there is no sign-in prompt
+      // on this path (#1624's prompt flow covers refused plays, a plug-in's own
+      // search and import, not a capability that threw).
       if (!(await this.isSignedIn())) {
         this._planState = null;
         throw lib.notReady('not-signed-in', 'Sign in and choose an Amazon Music profile');
@@ -5505,21 +5512,29 @@ module.exports = {
         console.log('[Amazon] top tracks for ' + name + ': no Amazon artist match');
         return [];
       }
-      // The cache answers only when it COVERS the caller's limit: a list read
-      // for Play's 10 is not "the artist has 10 popular songs", so a later ask
-      // for 50 re-reads rather than reporting a short list.
+      // The cache answers when the walk that filled it ran the connection to
+      // its end (so it IS the whole list, however short — an artist with two
+      // popular songs, or none) or when it holds at least the caller's limit.
+      // A list read for Play's 10 is not "the artist has 10 popular songs":
+      // a later ask for 50 re-reads rather than reporting a short list.
       const cached = this.topSongsCache().get(asin);
-      if (cached && Date.now() - cached.fetchedAt < lib.TOP_SONGS_CACHE_TTL_MS && cached.rows.length >= limit) {
+      if (cached && Date.now() - cached.fetchedAt < lib.TOP_SONGS_CACHE_TTL_MS
+        && (cached.complete || cached.rows.length >= limit)) {
         console.log('[Amazon] top tracks for ' + name + ' (' + asin + ') from the cache: ' + cached.rows.length);
         return cached.rows.slice(0, limit).map((t) => this.topSongsContractRow(t));
       }
-      const rows = await this.topSongs(asin, limit);
+      const answer = await this.topSongs(asin, limit);
+      // A SKIP (null): the job waited past the page-flow budget, so this ask
+      // gets no list and — the important half — caches nothing. Storing the
+      // empty answer would tell the next 30 minutes that this artist has no
+      // popular songs.
+      if (!answer) return [];
       // A successful answer — empty included — is kept: an artist with no
       // popular list is a real answer, and re-asking on every Play would pay
       // a page load each time. Failures threw above and cache nothing.
-      this.rememberTopSongs(asin, rows);
-      console.log('[Amazon] top tracks for ' + name + ' (' + asin + '): ' + rows.length);
-      return rows.slice(0, limit).map((t) => this.topSongsContractRow(t));
+      this.rememberTopSongs(asin, answer.rows, answer.complete);
+      console.log('[Amazon] top tracks for ' + name + ' (' + asin + '): ' + answer.rows.length);
+      return answer.rows.slice(0, limit).map((t) => this.topSongsContractRow(t));
     } catch (error) {
       if (error && error.notReady) throw error;
       var reason = error && error.reason;
@@ -5594,11 +5609,11 @@ module.exports = {
   },
 
   // Bounded like every other per-session cache here: the oldest entry goes.
-  rememberTopSongs: function (asin, rows) {
+  rememberTopSongs: function (asin, rows, complete = false) {
     const lib = this.requireLib();
     const cache = this.topSongsCache();
     cache.delete(asin);
-    cache.set(asin, { rows: Array.isArray(rows) ? rows : [], fetchedAt: Date.now() });
+    cache.set(asin, { rows: Array.isArray(rows) ? rows : [], complete: complete === true, fetchedAt: Date.now() });
     while (cache.size > lib.TOP_SONGS_CACHE_MAX) {
       const oldest = cache.keys().next();
       if (oldest.done) break;
@@ -5628,6 +5643,14 @@ module.exports = {
   // spec-search runner's shape, and its lane (BACKGROUND: a Play on an artist
   // page is speculative next to a playlist the user opened).
   topSongs: async function (asin, limit) {
+    const lib = this.requireLib();
+    const queuedAt = Date.now();
+    // The #1135 staleness budget, the one the artist-image and album jobs
+    // carry: Spinoff's top-up asks a similar-artist set's worth of artists at
+    // once (lib/spinoff-pool.js → askEach), so on a cold view one top-up can
+    // queue more page loads than its own 8s step allows — and every one of
+    // them is thrown away if an earlier plug-in already filled the pool.
+    const stale = () => Date.now() - queuedAt > lib.ALBUM_JOB_STALE_MS;
     const fast = await this.tryTopSongsReplay(asin, limit);
     if (fast !== null) return fast;
     const run = this.enqueuePageFlow(async () => {
@@ -5635,6 +5658,10 @@ module.exports = {
       // template — one refresh serves every ask queued behind it.
       const warmed = await this.tryTopSongsReplay(asin, limit);
       if (warmed !== null) return warmed;
+      if (stale()) {
+        console.log('[Amazon] top tracks for ' + asin + ' skipped: queued past the ' + lib.ALBUM_JOB_STALE_MS + 'ms catalog budget — the caller already moved on');
+        return null;
+      }
       return this.topSongsPageFlow(asin, limit);
     });
     return run;
@@ -5692,6 +5719,10 @@ module.exports = {
     const firstLimit = Math.max(20, Math.min(wanted, lib.TOP_SONGS_MAX_LIMIT));
     const rows = [];
     let cursor = null;
+    // Whether the walk ran the connection out (no next cursor): only then is
+    // "what came back" the whole list, which is what lets a short or empty
+    // answer be cached as final (topSongs' cache rule).
+    let complete = false;
     for (let i = 0; i < lib.TOP_SONGS_MAX_PAGES; i++) {
       const body = lib.topSongsBodyWithVars(template.body, { artistAsin: asin, firstLimit, afterCursor: cursor });
       // The shared patient replay: the bounded busy-gate backoff every flow
@@ -5707,10 +5738,14 @@ module.exports = {
       if (!page.envelope) throw new Error('top songs response was not the expected connection');
       rows.push(...page.tracks);
       if (rows.length >= wanted) break;
-      if (!page.nextCursor || page.nextCursor === cursor) break;
+      if (!page.nextCursor) { complete = true; break; }
+      // A cursor repeated is the no-advance guard, NOT completeness: the
+      // server said more exist and then refused to advance, so this answer is
+      // a short page and must not be cached as the whole list.
+      if (page.nextCursor === cursor) break;
       cursor = page.nextCursor;
     }
-    return rows;
+    return { rows, complete };
   },
 
   // One row of the capability's answer, from a parsed TopSongsPage track.
@@ -5783,14 +5818,12 @@ module.exports = {
     const template = lib.makeSpecSearchTemplate({ url: entry.url, headers: entry.headers, body: request, capturedAt: Date.now() });
     if (!template) throw lib.notReady('not-ready', 'Amazon artist page capture could not build a template');
     this._topSongsTemplate = template;
-    let rows;
     try {
-      rows = await this.walkTopSongs(template, asin, limit);
+      return await this.walkTopSongs(template, asin, limit);
     } catch (error) {
       console.warn('[Amazon] top tracks walk failed after a fresh capture: ' + ((error && error.message) || error));
       throw lib.notReady('not-ready', 'Amazon top songs response was not the expected shape');
     }
-    return rows;
   },
 
   // The album-lookup entry (lookupAlbum's flow, moved from
