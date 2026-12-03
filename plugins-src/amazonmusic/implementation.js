@@ -1,4 +1,4 @@
-// Source of truth for plugins/amazonmusic.axe v1.27.0.
+// Source of truth for plugins/amazonmusic.axe v1.28.0.
 // Imported from the .axe by `node scripts/build-axes.js --import`.
 // Edit here, bump manifest.version in manifest.json, then run `node scripts/build-axes.js`.
 // The functions materialize fully isolated (resolver-loader.js uses
@@ -12,6 +12,10 @@
 // The spec-search runner family (the SpecSearchSeeMorePage capture-and-replay
 // flows: the track search, M5, plus the album search and the artist-image
 // lookup, M6), the album-detail flow (lookupAlbum's candidate-ranking replay),
+// the artist's top tracks (1.28.0 — the artists-tab name → ASIN hop and the
+// artist page's TopSongsPage popular-songs read, the
+// capabilities.artistTopTracks answer for a user with neither a Last.fm key
+// nor a ListenBrainz sign-in),
 // the playlist import (M7 — the playlistDetail capture, the verbatim replay
 // and the token-driven pagination), the recommendations (M8 — the
 // music-home walk, the see-more route and the synthesized playlists section),
@@ -718,16 +722,19 @@ module.exports = {
       return { asin: node.id, name: String(node.name).slice(0, 200), imageUrl: picked ? picked.url : null };
     }
 
-    // The artist-spec response → the artist's photo URL, or null. Same
-    // envelope semantics as searchAlbumsFromGql. The edges are ranked by
+    // The artist-spec response → the artist whose normalized name equals the
+    // requested one: { artist: { asin, name, imageUrl } | null, envelope }.
+    // Same envelope semantics as searchAlbumsFromGql. The edges are ranked by
     // Amazon and the top hit is not always the exact name ('warning' leads
-    // with 'The Warning', and both fold to the same key anyway). The photo
+    // with 'The Warning', and both fold to the same key anyway). The match
     // comes only from the FIRST node whose normalized name equals the
     // requested one — never from another artist the search happened to rank
-    // higher, however similar ('Fates Warning' is not 'Warning').
-    function searchArtistImageFromGql(data, artistName) {
+    // higher, however similar ('Fates Warning' is not 'Warning'). The one
+    // matcher serves both callers: the artist photo (searchArtistImageFromGql)
+    // and the artist entry the top-songs flow needs (an artist's ASIN).
+    function artistMatchFromGqlSearch(data, artistName) {
       const search = data && data.specificationSearch;
-      if (!search || typeof search !== 'object') return { url: null, envelope: false };
+      if (!search || typeof search !== 'object') return { artist: null, envelope: false };
       const results = Array.isArray(search.result) ? search.result : [];
       let spec = null;
       for (const r of results) {
@@ -742,9 +749,16 @@ module.exports = {
         .map(e => artistFromGqlSearchNode(e && e.node))
         .filter(Boolean);
       const wanted = amazonNormalizeArtistName(artistName);
-      if (!wanted) return { url: null, envelope: true };
+      if (!wanted) return { artist: null, envelope: true };
       const match = artists.find(a => amazonNormalizeArtistName(a.name) === wanted);
-      return { url: (match && match.imageUrl) || null, envelope: true };
+      return { artist: match || null, envelope: true };
+    }
+
+    // The artist-spec response → the artist's photo URL, or null (the artist
+    // image chain's answer; artistMatchFromGqlSearch does the matching).
+    function searchArtistImageFromGql(data, artistName) {
+      const out = artistMatchFromGqlSearch(data, artistName);
+      return { url: (out.artist && out.artist.imageUrl) || null, envelope: out.envelope };
     }
 
     // Write-shaped gql names (a replay would repeat the action on the user's
@@ -877,6 +891,137 @@ module.exports = {
         },
         envelope: true
       };
+    }
+
+    // ── An artist's popular songs (capabilities.artistTopTracks) ─────────────
+    // The artist's "Popular Songs" list lives at
+    // https://music.amazon.com/browse/tracks/artist/<artist ASIN>/popular-songs
+    // and the page fires ONE read for it — TopSongsPage, live-captured
+    // 2026-12 from Pink Floyd's page:
+    //
+    //   variables  { id: <artist ASIN>, firstLimit: 20, isAuthenticated }
+    //   answer     data.artist.tracks { edges[] of Track nodes,
+    //                                  pageInfo { hasNextPage, token } }
+    //
+    // The nodes are the SAME Track entity the searches return, so the rows
+    // map with the shared trackFromGqlEdge (a Track-spec guard included: an
+    // Album/Artist edge in the track slot must never become a song). Two
+    // differences from a search's edges, both live-verified: the nodes carry
+    // NO `duration` (a search's is seconds), so a row's duration is unknown —
+    // 0 from the mapper, which the playbar repairs as the track plays, never a
+    // guessed length — and the connection paginates by pageInfo.token passed
+    // back as the `afterCursor` variable (firstLimit is honored to at least
+    // 100, unlike the home connection's ceiling; the walk still pages rather
+    // than trusting one big request).
+    const TOP_SONGS_OP = 'TopSongsPage';
+    // The page asks for 20 rows; the walk asks for its own limit on the first
+    // page and follows the token only when a caller wants more. Bounded like
+    // every other connection walk here.
+    const TOP_SONGS_MAX_PAGES = 3;
+    const TOP_SONGS_DEFAULT_LIMIT = 10;
+    const TOP_SONGS_MAX_LIMIT = 50;
+    // An artist's popular list is Amazon's ranking of the artist's catalogue,
+    // not the account's own data: it changes over weeks, not seconds. Kept 30
+    // min like the recommendations' parsed home (RECOMMENDATIONS_CACHE_TTL_MS),
+    // so Spinoff's top-ups and a re-press of Play do not each pay a page load.
+    // A successful EMPTY answer is a real answer and is kept too (the same
+    // rule as every other cache here); failures are never cached.
+    const TOP_SONGS_CACHE_TTL_MS = 30 * 60 * 1000;
+    const TOP_SONGS_CACHE_MAX = 50;
+    // A name → artist ASIN mapping is stable metadata (an artist's ASIN never
+    // changes), so it is kept far longer than the list itself. A MISS is kept
+    // for 1h only: Amazon's artist ranking/coverage does change for the
+    // obscure end, and an artist that appears there later must be found
+    // without waiting a day.
+    const ARTIST_ASIN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+    const ARTIST_ASIN_MISS_TTL_MS = 60 * 60 * 1000;
+    const ARTIST_ASIN_CACHE_MAX = 200;
+
+    // The artist's popular-songs page URL. The ASIN shape is checked only
+    // loosely (alphanumeric, a sane length): a stricter 10-char rule would
+    // reject any future id shape and turn a working artist into a miss, while
+    // a malformed one would only 404 into a not-ready load failure.
+    function amazonTopSongsUrl(artistAsin) {
+      const id = String(artistAsin || '').trim().toUpperCase();
+      if (!/^[A-Z0-9]{5,32}$/.test(id)) return null;
+      return 'https://music.amazon.com/browse/tracks/artist/' + id + '/popular-songs';
+    }
+
+    // The page's own TopSongsPage request among captured bodies: matched on
+    // the operation name AND variables.id (the artist ASIN), never on
+    // first-arrival — the page fires other reads carrying the same id. A
+    // write-shaped operation never matches (a replay would repeat an action
+    // on the account), and with the hornet-rename hedge the LAST read
+    // carrying the artist id is the fallback; the replay's parse proves which
+    // one answered.
+    function amazonTopSongsRequest(bodies, artistAsin) {
+      const wanted = String(artistAsin || '').trim().toUpperCase();
+      if (!wanted) return null;
+      let named = null;
+      let other = null;
+      for (const raw of (Array.isArray(bodies) ? bodies : [])) {
+        let parsed;
+        try { parsed = JSON.parse(raw); } catch (e) { continue; }
+        const batch = Array.isArray(parsed) ? parsed : [parsed];
+        for (const req of batch) {
+          const opName = String((req && req.operationName) || '');
+          if (GQL_WRITE_OP.test(opName) || GQL_MUTATION_NAME.test(opName)) continue;
+          if (/^\s*mutation\b/.test(String((req && req.query) || ''))) continue;
+          const vars = req && req.variables;
+          if (!vars || typeof vars !== 'object') continue;
+          if (String(vars.id || '').toUpperCase() !== wanted) continue;
+          if (opName === TOP_SONGS_OP) named = req;
+          else other = req;
+        }
+      }
+      return named || other;
+    }
+
+    // A deep clone of a TopSongsPage request body with the artist, page size
+    // and cursor patched. Everything else — isAuthenticated, the feature
+    // flags, extensions with the APQ hash — stays byte-identical to the
+    // capture (the "replay verbatim" rule: the page's own isAuthenticated is
+    // the session's truth, never ours to assert).
+    function topSongsBodyWithVars(body, { artistAsin, firstLimit, afterCursor } = {}) {
+      const out = JSON.parse(JSON.stringify(body || {}));
+      if (!out.variables || typeof out.variables !== 'object') out.variables = {};
+      const id = String(artistAsin || '').trim().toUpperCase();
+      if (id) out.variables.id = id;
+      if (Number.isFinite(firstLimit)) out.variables.firstLimit = firstLimit;
+      if (afterCursor != null) out.variables.afterCursor = afterCursor;
+      else delete out.variables.afterCursor;
+      return out;
+    }
+
+    // The TopSongsPage response → the next page of an artist's popular songs.
+    // `data.artist` present is the envelope (an absent one is a hornet rename:
+    // the caller throws not-ready, never "no top tracks"). `artist.tracks`
+    // NULL is a real empty answer (an artist with nothing popular to list);
+    // the KEY being absent is structural, because that is what a renamed
+    // connection looks like and an empty answer is never worth guessing.
+    function topSongsFromGql(data) {
+      const artist = data && data.artist;
+      if (!artist || typeof artist !== 'object') return { tracks: [], nextCursor: null, envelope: false };
+      if (!('tracks' in artist)) return { tracks: [], nextCursor: null, envelope: false };
+      const tracks = artist.tracks && typeof artist.tracks === 'object' ? artist.tracks : null;
+      const edges = tracks && Array.isArray(tracks.edges) ? tracks.edges : [];
+      const pageInfo = (tracks && tracks.pageInfo) || {};
+      const nextCursor = pageInfo.hasNextPage && typeof pageInfo.token === 'string' && pageInfo.token
+        ? pageInfo.token
+        : null;
+      return {
+        tracks: edges.map(trackFromGqlEdge).filter(Boolean),
+        nextCursor: nextCursor,
+        envelope: true
+      };
+    }
+
+    // The artist ASIN out of a music.amazon.com artist URL (the search
+    // response's node.url carries a ?ref= tracker; both that and the bare
+    // canonical form yield the id).
+    function amazonArtistAsinFromUrl(url) {
+      const m = String(url || '').match(/music\.amazon\.com\/artists\/([A-Za-z0-9]{5,32})(?:[/?#]|$)/i);
+      return m ? m[1].toUpperCase() : null;
     }
 
     // ── The playlist import (M7) ────────────────────────────────────────────
@@ -2824,7 +2969,22 @@ module.exports = {
       searchAlbumsFromGql,
       albumFromGqlSearchNode,
       searchArtistImageFromGql,
+      artistMatchFromGqlSearch,
       artistFromGqlSearchNode,
+      TOP_SONGS_OP,
+      TOP_SONGS_MAX_PAGES,
+      TOP_SONGS_DEFAULT_LIMIT,
+      TOP_SONGS_MAX_LIMIT,
+      TOP_SONGS_CACHE_TTL_MS,
+      TOP_SONGS_CACHE_MAX,
+      ARTIST_ASIN_TTL_MS,
+      ARTIST_ASIN_MISS_TTL_MS,
+      ARTIST_ASIN_CACHE_MAX,
+      amazonTopSongsUrl,
+      amazonTopSongsRequest,
+      topSongsBodyWithVars,
+      topSongsFromGql,
+      amazonArtistAsinFromUrl,
       amazonAlbumDetailCandidates,
       albumTracksConnectionIn,
       albumDetailFromGql,
@@ -3456,6 +3616,12 @@ module.exports = {
     this._specSearchTemplate = null;
     this._musicHomeTemplate = null;
     this._seeMoreTemplate = null;
+    // An artist's popular songs (capabilities.artistTopTracks): the template
+    // embeds the old session's csrf headers, the parsed lists are the old
+    // account's read, and the name→ASIN map is that account's search result.
+    this._topSongsTemplate = null;
+    this._topSongsCache = null;
+    this._artistAsinCache = null;
     this._recommendationsCache = null;
     this._seeMorePages = new Map();
     this._musicHomeVariant = null;
@@ -5271,6 +5437,347 @@ module.exports = {
       console.warn('[Amazon] artist image for ' + String(artistName) + ' failed: ' + (error && error.reason) + ' ' + (error && error.message));
       return null;
     }
+  },
+
+  // ── An artist's top tracks (capabilities.artistTopTracks) ──────────────────
+  // The plug-in side of "Play top tracks" on an artist, Add Top 10 to Queue,
+  // Spinoff's top-up and an artist-only radio seed (docs/architecture/
+  // plugins.md, "An artist's top tracks"; #1539 step 2 put the capability on
+  // the plug-ins, and this makes a music plug-in the answer when the account
+  // has neither Last.fm nor ListenBrainz). The host asks every plug-in
+  // declaring the capability and plays the FIRST non-empty list in the user's
+  // order — never a merge — so the list's own ranking is what matters:
+  // Amazon's Popular Songs for the artist, top to bottom.
+  //
+  // Contract: getArtistTopTracks({ name, mbid?, limit? }, config) →
+  // [{ title, artist, album?, duration? (ms), mbid?, listens? }], most
+  // played first; a miss is [] and a readiness failure THROWS notReady (the
+  // probe rule every capability here follows — an empty answer is a real one
+  // and must never stand in for "signed out"). mbid is accepted and unused:
+  // Amazon keys its catalogue by ASIN, and the name→ASIN hop is the artist
+  // search (artistAsinFor). Only the artist's name is matched, so nothing is
+  // guessed from an id Amazon never issued.
+  //
+  // NOT plan-gated: this is discovery, like the album catalog, artist photos
+  // and the recommendations — a Prime account's artist page still lists its
+  // popular songs. The rows carry no source, so what plays is chosen per
+  // track by the app's own resolution (on Prime that means the account's
+  // bought tracks, through the plug-in's plan-gated search), never a promise
+  // this plug-in cannot keep.
+  getArtistTopTracks: async function (artist, config) {
+    try {
+      if (!this.hostBridge('webSession')) {
+        console.warn('Amazon Music: webSession bridge not available');
+        return [];
+      }
+      const lib = this.requireLib();
+      const name = String((artist && artist.name) || '').trim();
+      // A name is all this can be asked with: no artist, no list (never a
+      // throw — the caller has nothing to fix).
+      if (name.length < 2) return [];
+      const wanted = Number(artist && artist.limit);
+      const limit = Number.isFinite(wanted) && wanted > 0
+        ? Math.min(Math.floor(wanted), lib.TOP_SONGS_MAX_LIMIT)
+        : lib.TOP_SONGS_DEFAULT_LIMIT;
+      // Signed out is notReady('not-signed-in') — the artist page's Play must
+      // offer the sign-in, never "no top tracks" (the rule every Amazon
+      // capability follows; sign-out also drops the plan cache).
+      if (!(await this.isSignedIn())) {
+        this._planState = null;
+        throw lib.notReady('not-signed-in', 'Sign in and choose an Amazon Music profile');
+      }
+      const asin = await this.artistAsinFor(name);
+      if (!asin) {
+        console.log('[Amazon] top tracks for ' + name + ': no Amazon artist match');
+        return [];
+      }
+      // The cache answers only when it COVERS the caller's limit: a list read
+      // for Play's 10 is not "the artist has 10 popular songs", so a later ask
+      // for 50 re-reads rather than reporting a short list.
+      const cached = this.topSongsCache().get(asin);
+      if (cached && Date.now() - cached.fetchedAt < lib.TOP_SONGS_CACHE_TTL_MS && cached.rows.length >= limit) {
+        console.log('[Amazon] top tracks for ' + name + ' (' + asin + ') from the cache: ' + cached.rows.length);
+        return cached.rows.slice(0, limit);
+      }
+      const rows = await this.topSongs(asin, limit);
+      // A successful answer — empty included — is kept: an artist with no
+      // popular list is a real answer, and re-asking on every Play would pay
+      // a page load each time. Failures threw above and cache nothing.
+      this.rememberTopSongs(asin, rows);
+      console.log('[Amazon] top tracks for ' + name + ' (' + asin + '): ' + rows.length);
+      // The capability's own fields, nothing else: the app maps title,
+      // artist, album, duration, listens and mbid, so an extra flag here
+      // would only be dead weight. `duration` is present only when the
+      // service reported one — the TopSongsPage nodes carry none (a search's
+      // edges do, in seconds), and the mapper's 0 means "not reported",
+      // never a length.
+      return rows.slice(0, limit).map(function (t) {
+        return Number(t.duration) > 0
+          ? { title: t.title, artist: t.artist, album: t.album || '', duration: t.duration }
+          : { title: t.title, artist: t.artist, album: t.album || '' };
+      });
+    } catch (error) {
+      if (error && error.notReady) throw error;
+      var reason = error && error.reason;
+      // Readiness failures are never a miss (the rule search() spells out):
+      // not-signed-in asks for the sign-in, the rest are transient.
+      if (
+        reason === 'not-ready' ||
+        reason === 'not-signed-in' ||
+        reason === 'load-failed' ||
+        reason === 'superseded'
+      ) {
+        var err = new Error('Amazon Music not ready');
+        err.notReady = true;
+        err.code = reason;
+        throw err;
+      }
+      console.error('Amazon Music top tracks error:', error);
+      var unknownErr = new Error('Amazon Music not ready');
+      unknownErr.notReady = true;
+      unknownErr.code = reason || 'not-ready';
+      throw unknownErr;
+    }
+  },
+
+  // The name → artist ASIN hop, through the artists tab of the same spec
+  // search the artist-photo lookup uses (amazonArtistSearchUrl + the one
+  // name matcher, artistMatchFromGqlSearch) — the artist page's URL is keyed
+  // on the ASIN and the plugin has no other way to name an artist. Kept per
+  // instance: an ASIN never changes, so a hit lasts a week and a miss an hour
+  // (a fresh account or a newly covered artist must be found without waiting
+  // a day). Returns null for "Amazon doesn't know this name" — a miss, not a
+  // failure; a structural search failure throws (the runner's notReady), and
+  // the caller maps it.
+  artistAsinFor: async function (name) {
+    const lib = this.requireLib();
+    const key = lib.amazonNormalizeArtistName(name) || String(name || '').toLowerCase();
+    if (!key) return null;
+    this.artistAsinCache();
+    const cached = this._artistAsinCache.get(key);
+    if (cached) {
+      const ttl = cached.asin ? lib.ARTIST_ASIN_TTL_MS : lib.ARTIST_ASIN_MISS_TTL_MS;
+      if (Date.now() - cached.at < ttl) return cached.asin;
+      this._artistAsinCache.delete(key);
+    }
+    const spec = lib.amazonArtistSearchUrl(name);
+    if (!spec) return null;
+    const rows = await this.specSearch({
+      url: spec.url,
+      searchText: spec.searchText,
+      specType: 'artist',
+      noun: 'artist match',
+      parse: (data) => {
+        const out = lib.artistMatchFromGqlSearch(data, name);
+        return { rows: out.artist ? [out.artist] : [], envelope: out.envelope };
+      }
+    });
+    const hit = (rows && rows[0]) || null;
+    const asin = (hit && hit.asin) || lib.amazonArtistAsinFromUrl(hit && hit.url) || null;
+    this.rememberArtistAsin(key, asin);
+    return asin;
+  },
+
+  topSongsCache: function () {
+    if (!this._topSongsCache) this._topSongsCache = new Map();
+    return this._topSongsCache;
+  },
+
+  // Bounded like every other per-session cache here: the oldest entry goes.
+  rememberTopSongs: function (asin, rows) {
+    const lib = this.requireLib();
+    const cache = this.topSongsCache();
+    cache.delete(asin);
+    cache.set(asin, { rows: Array.isArray(rows) ? rows : [], fetchedAt: Date.now() });
+    while (cache.size > lib.TOP_SONGS_CACHE_MAX) {
+      const oldest = cache.keys().next();
+      if (oldest.done) break;
+      cache.delete(oldest.value);
+    }
+  },
+
+  artistAsinCache: function () {
+    if (!this._artistAsinCache) this._artistAsinCache = new Map();
+    return this._artistAsinCache;
+  },
+
+  rememberArtistAsin: function (key, asin) {
+    const lib = this.requireLib();
+    const cache = this.artistAsinCache();
+    cache.delete(key);
+    cache.set(key, { asin: asin || null, at: Date.now() });
+    while (cache.size > lib.ARTIST_ASIN_CACHE_MAX) {
+      const oldest = cache.keys().next();
+      if (oldest.done) break;
+      cache.delete(oldest.value);
+    }
+  },
+
+  // An artist's popular songs: the warm template first (no page load), and on
+  // any template miss the queued page flow, whose capture re-mints it — the
+  // spec-search runner's shape, and its lane (BACKGROUND: a Play on an artist
+  // page is speculative next to a playlist the user opened).
+  topSongs: async function (asin, limit) {
+    const fast = await this.tryTopSongsReplay(asin, limit);
+    if (fast !== null) return fast;
+    const run = this.enqueuePageFlow(async () => {
+      // The page flow that ran while this one waited may have minted a
+      // template — one refresh serves every ask queued behind it.
+      const warmed = await this.tryTopSongsReplay(asin, limit);
+      if (warmed !== null) return warmed;
+      return this.topSongsPageFlow(asin, limit);
+    });
+    return run;
+  },
+
+  // topSongs' fast path: replay the cached TopSongsPage with the artist, page
+  // size and cursor patched, from the still-warm view. Returns the rows, or
+  // null for ANY template miss (none, stale, cold/parked view, a wall URL, a
+  // replay error, a response that isn't the connection) — the caller then runs
+  // the page flow, which makes the structural call with a fresh capture. A
+  // wall URL is a MISS and never a throw: a token-refresh redirect can park
+  // the view on a wall with a LIVE session, and a throw here would block the
+  // very page flow that navigates it off.
+  tryTopSongsReplay: async function (asin, limit) {
+    const lib = this.requireLib();
+    const template = this._topSongsTemplate;
+    if (!lib.specTemplateIsFresh(template, Date.now())) return null;
+    const state = await this.sessionState();
+    if (!state) return null;
+    // The generation check inside sessionState may have dropped the template
+    // (a sign-out the plugin cannot see the event of): a template replaced
+    // meanwhile is simply a miss.
+    if (this._topSongsTemplate !== template) return null;
+    const href = state.url;
+    if (!href || !lib.isAmazonMusicPage(href)) return null;
+    if (lib.pageBlocksPlayback(href)) {
+      console.warn('[Amazon] top tracks replay blocked: ' + href + '; the page flow will navigate it off');
+      return null;
+    }
+    try {
+      return await this.walkTopSongs(template, asin, limit);
+    } catch (error) {
+      // A busy gate is a miss that KEEPS the template (the M5 rule): the page
+      // flow queues behind the same navigation anyway.
+      if (error && error.busy) return null;
+      console.warn('[Amazon] top tracks walk failed (' + ((error && error.message) || error) + '); refreshing via a page load');
+      if (this._topSongsTemplate === template) this._topSongsTemplate = null;
+      return null;
+    }
+  },
+
+  // The connection walk: ask for the caller's limit on the first page (the
+  // page itself asks for 20; firstLimit is honored well past that, but a
+  // paged answer keeps one request from carrying a list nobody asked for) and
+  // follow pageInfo.token as the afterCursor until the list runs out, the
+  // cursor repeats (no advance), the page cap is hit or the limit is met.
+  // Throws plain Errors for a replay failure and for a non-connection
+  // response; the callers decide which of those is a drop-the-template miss
+  // and which is structural.
+  walkTopSongs: async function (template, asin, limit) {
+    const lib = this.requireLib();
+    const wanted = Math.max(1, Math.min(Number(limit) || lib.TOP_SONGS_DEFAULT_LIMIT, lib.TOP_SONGS_MAX_LIMIT));
+    // The page's own page size is 20; asking for at least that keeps a single
+    // request for the app's usual 10 (and its 20) instead of paging for them.
+    const firstLimit = Math.max(20, Math.min(wanted, lib.TOP_SONGS_MAX_LIMIT));
+    const rows = [];
+    let cursor = null;
+    for (let i = 0; i < lib.TOP_SONGS_MAX_PAGES; i++) {
+      const body = lib.topSongsBodyWithVars(template.body, { artistAsin: asin, firstLimit, afterCursor: cursor });
+      let outcome;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          outcome = await this.replayGql(template, body);
+        } catch (error) {
+          // A HARD rejection — the invoke refused, the view destroyed
+          // mid-replay — is the same as an error envelope.
+          outcome = { error: (error && error.message) || String(error) };
+        }
+        if (outcome.error !== 'busy') break;
+        const wait = attempt < 3 ? 400 : 1000;
+        if (attempt >= 3 && (attempt - 3 + 1) * 1000 > 12000) break;
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
+      if (outcome.error) {
+        const err = new Error(outcome.error);
+        err.status = outcome.status;
+        if (outcome.error === 'busy') err.busy = true;
+        throw err;
+      }
+      const page = lib.topSongsFromGql(outcome.parsed && outcome.parsed.data);
+      if (!page.envelope) throw new Error('top songs response was not the expected connection');
+      rows.push(...page.tracks);
+      if (rows.length >= wanted) break;
+      if (!page.nextCursor || page.nextCursor === cursor) break;
+      cursor = page.nextCursor;
+    }
+    return rows;
+  },
+
+  // The queued page flow behind topSongs: load the artist's popular-songs page
+  // through the bridge with the capture window inside the load, take the
+  // page's OWN TopSongsPage request (the freshest csrf-ts among them — the
+  // operation's variables are constant, so our own concurrent replay echoes in
+  // byte-identical and its session-aged headers must never be re-certified;
+  // an echo never mints), mint the template, and walk it. The page loads this
+  // route through the shared load chain, so it serializes with every other
+  // flow on the one hidden view.
+  topSongsPageFlow: async function (asin, limit) {
+    const lib = this.requireLib();
+    const ws = this.hostBridge('webSession');
+    if (!ws) throw lib.notReady('not-ready', 'Amazon webSession bridge not available');
+    const url = lib.amazonTopSongsUrl(asin);
+    if (!url) throw lib.notReady('not-ready', 'Not an Amazon artist id');
+    const load = await ws.load(lib.SESSION, url, {
+      capture: {
+        urlPrefixes: [lib.GQL_URL + '*'],
+        quietMs: lib.PAGE_CAPTURE_QUIET_MS,
+        budgetMs: lib.PAGE_CAPTURE_BUDGET_MS
+      }
+    });
+    if (!load || !load.success) {
+      // A refused load: 'load-failed' (the page never finished), 'superseded'
+      // (a sign-out cleared the session mid-load), 'not-ready' (no host
+      // window). Transient/wiring classes, never a miss and never a sign-in
+      // prompt.
+      throw lib.notReady((load && load.reason) || 'load-failed', (load && load.error) || 'Amazon artist page did not finish loading');
+    }
+    // The after-load URL re-check: a genuinely dead session is caught
+    // mid-flight (the page redirected to a sign-in wall while it loaded).
+    if (lib.pageBlocksPlayback(load.finalUrl)) {
+      console.warn('[Amazon] top tracks blocked: ' + load.finalUrl);
+      throw lib.notReady('not-signed-in', 'Choose an Amazon Music profile');
+    }
+    const captured = (load.captures || []).filter(r => r.headers && !r.echo);
+    let entry = null;
+    let request = null;
+    let bestTs = -1;
+    for (const r of captured) {
+      const req = lib.amazonTopSongsRequest([r.body], asin);
+      if (!req) continue;
+      const ts = Number(r.headers['csrf-ts'] || r.headers['Csrf-ts']) || 0;
+      if (ts >= bestTs) { bestTs = ts; entry = r; request = req; }
+    }
+    if (!entry || !request) {
+      // The page loaded but never ran its top-songs read: a hornet rename (or
+      // an SPA failure). Log what it did fire — from the UNFILTERED captures,
+      // echoes included — so a rename reads as a rename instead of a silent
+      // run of empty lists.
+      const ops = lib.capturedOperationNames((load.captures || []).map(r => r.body)).join(', ') || 'none';
+      console.warn('[Amazon] ' + url + ' never fired ' + lib.TOP_SONGS_OP + ' for ' + asin + '; gql operations seen: ' + ops);
+      throw lib.notReady('not-ready', 'Amazon artist page never issued its top songs query');
+    }
+    const template = lib.makeSpecSearchTemplate({ url: entry.url, headers: entry.headers, body: request, capturedAt: Date.now() });
+    if (!template) throw lib.notReady('not-ready', 'Amazon artist page capture could not build a template');
+    this._topSongsTemplate = template;
+    let rows;
+    try {
+      rows = await this.walkTopSongs(template, asin, limit);
+    } catch (error) {
+      console.warn('[Amazon] top tracks walk failed after a fresh capture: ' + ((error && error.message) || error));
+      throw lib.notReady('not-ready', 'Amazon top songs response was not the expected shape');
+    }
+    return rows;
   },
 
   // The album-lookup entry (lookupAlbum's flow, moved from
