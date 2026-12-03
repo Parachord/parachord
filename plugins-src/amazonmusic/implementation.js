@@ -722,6 +722,22 @@ module.exports = {
       return { asin: node.id, name: String(node.name).slice(0, 200), imageUrl: picked ? picked.url : null };
     }
 
+    // The identity key for a name → ARTIST hop, where the match decides whose
+    // catalogue is read rather than which photo is shown: case, diacritics and
+    // punctuation folded, but a leading "The" and "&" KEPT. They are
+    // cosmetic for a photo pick and are exactly what folds two different
+    // artists into one key — "Cure"/"The Cure", "Band"/"The Band",
+    // "Used"/"The Used" — and Amazon's own ranking puts the folded twin
+    // first ('warning' leads with 'The Warning', the case the photo lookup's
+    // comment records), so the lenient fold would play a namesake's popular
+    // songs. The plugin plays exactly the artist it was asked about, or
+    // nothing.
+    function amazonArtistIdentityKey(name) {
+      let out = String(name || '');
+      try { out = out.normalize('NFKD').replace(/\p{M}/gu, ''); } catch (e) { /* old engines */ }
+      return out.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+    }
+
     // The artist-spec response → the artist whose normalized name equals the
     // requested one: { artist: { asin, name, imageUrl } | null, envelope }.
     // Same envelope semantics as searchAlbumsFromGql. The edges are ranked by
@@ -730,9 +746,10 @@ module.exports = {
     // comes only from the FIRST node whose normalized name equals the
     // requested one — never from another artist the search happened to rank
     // higher, however similar ('Fates Warning' is not 'Warning'). The one
-    // matcher serves both callers: the artist photo (searchArtistImageFromGql)
-    // and the artist entry the top-songs flow needs (an artist's ASIN).
-    function artistMatchFromGqlSearch(data, artistName) {
+    // matcher serves both callers: the artist photo (searchArtistImageFromGql,
+    // the LENIENT fold — a photo is cosmetic) and the artist entry the
+    // top-songs flow needs ({ strict: true }, the identity fold above).
+    function artistMatchFromGqlSearch(data, artistName, { strict = false } = {}) {
       const search = data && data.specificationSearch;
       if (!search || typeof search !== 'object') return { artist: null, envelope: false };
       const results = Array.isArray(search.result) ? search.result : [];
@@ -748,9 +765,10 @@ module.exports = {
       const artists = ((spec && spec.edges) || [])
         .map(e => artistFromGqlSearchNode(e && e.node))
         .filter(Boolean);
-      const wanted = amazonNormalizeArtistName(artistName);
+      const key = strict ? amazonArtistIdentityKey : amazonNormalizeArtistName;
+      const wanted = key(artistName);
       if (!wanted) return { artist: null, envelope: true };
-      const match = artists.find(a => amazonNormalizeArtistName(a.name) === wanted);
+      const match = artists.find(a => key(a.name) === wanted);
       return { artist: match || null, envelope: true };
     }
 
@@ -919,7 +937,7 @@ module.exports = {
     // every other connection walk here.
     const TOP_SONGS_MAX_PAGES = 3;
     const TOP_SONGS_DEFAULT_LIMIT = 10;
-    const TOP_SONGS_MAX_LIMIT = 50;
+    const TOP_SONGS_MAX_LIMIT = 100;
     // An artist's popular list is Amazon's ranking of the artist's catalogue,
     // not the account's own data: it changes over weeks, not seconds. Kept 30
     // min like the recommendations' parsed home (RECOMMENDATIONS_CACHE_TTL_MS),
@@ -994,15 +1012,19 @@ module.exports = {
     }
 
     // The TopSongsPage response → the next page of an artist's popular songs.
-    // `data.artist` present is the envelope (an absent one is a hornet rename:
-    // the caller throws not-ready, never "no top tracks"). `artist.tracks`
-    // NULL is a real empty answer (an artist with nothing popular to list);
-    // the KEY being absent is structural, because that is what a renamed
-    // connection looks like and an empty answer is never worth guessing.
+    // `artist` PRESENT is half the envelope and `artist.tracks` must be a KEY
+    // (either way): an absent `data.artist` is a hornet rename and a missing
+    // `tracks` key is a renamed connection — both structural, so the caller
+    // throws not-ready and never answers "no top tracks". `data.artist: null`
+    // (an ASIN Amazon has no artist for) and `artist.tracks: null` (an artist
+    // with nothing popular to list) are real empty answers — a miss is empty,
+    // a failure throws, and re-paying a page load on every press for an answer
+    // Amazon has already given is not a failure.
     function topSongsFromGql(data) {
-      const artist = data && data.artist;
-      if (!artist || typeof artist !== 'object') return { tracks: [], nextCursor: null, envelope: false };
-      if (!('tracks' in artist)) return { tracks: [], nextCursor: null, envelope: false };
+      if (!data || typeof data !== 'object' || !('artist' in data)) return { tracks: [], nextCursor: null, envelope: false };
+      const artist = data.artist;
+      if (artist === null) return { tracks: [], nextCursor: null, envelope: true };
+      if (typeof artist !== 'object' || !('tracks' in artist)) return { tracks: [], nextCursor: null, envelope: false };
       const tracks = artist.tracks && typeof artist.tracks === 'object' ? artist.tracks : null;
       const edges = tracks && Array.isArray(tracks.edges) ? tracks.edges : [];
       const pageInfo = (tracks && tracks.pageInfo) || {};
@@ -1014,14 +1036,6 @@ module.exports = {
         nextCursor: nextCursor,
         envelope: true
       };
-    }
-
-    // The artist ASIN out of a music.amazon.com artist URL (the search
-    // response's node.url carries a ?ref= tracker; both that and the bare
-    // canonical form yield the id).
-    function amazonArtistAsinFromUrl(url) {
-      const m = String(url || '').match(/music\.amazon\.com\/artists\/([A-Za-z0-9]{5,32})(?:[/?#]|$)/i);
-      return m ? m[1].toUpperCase() : null;
     }
 
     // ── The playlist import (M7) ────────────────────────────────────────────
@@ -2971,6 +2985,7 @@ module.exports = {
       searchArtistImageFromGql,
       artistMatchFromGqlSearch,
       artistFromGqlSearchNode,
+      amazonArtistIdentityKey,
       TOP_SONGS_OP,
       TOP_SONGS_MAX_PAGES,
       TOP_SONGS_DEFAULT_LIMIT,
@@ -2984,7 +2999,6 @@ module.exports = {
       amazonTopSongsRequest,
       topSongsBodyWithVars,
       topSongsFromGql,
-      amazonArtistAsinFromUrl,
       amazonAlbumDetailCandidates,
       albumTracksConnectionIn,
       albumDetailFromGql,
@@ -5497,7 +5511,7 @@ module.exports = {
       const cached = this.topSongsCache().get(asin);
       if (cached && Date.now() - cached.fetchedAt < lib.TOP_SONGS_CACHE_TTL_MS && cached.rows.length >= limit) {
         console.log('[Amazon] top tracks for ' + name + ' (' + asin + ') from the cache: ' + cached.rows.length);
-        return cached.rows.slice(0, limit);
+        return cached.rows.slice(0, limit).map((t) => this.topSongsContractRow(t));
       }
       const rows = await this.topSongs(asin, limit);
       // A successful answer — empty included — is kept: an artist with no
@@ -5505,17 +5519,7 @@ module.exports = {
       // a page load each time. Failures threw above and cache nothing.
       this.rememberTopSongs(asin, rows);
       console.log('[Amazon] top tracks for ' + name + ' (' + asin + '): ' + rows.length);
-      // The capability's own fields, nothing else: the app maps title,
-      // artist, album, duration, listens and mbid, so an extra flag here
-      // would only be dead weight. `duration` is present only when the
-      // service reported one — the TopSongsPage nodes carry none (a search's
-      // edges do, in seconds), and the mapper's 0 means "not reported",
-      // never a length.
-      return rows.slice(0, limit).map(function (t) {
-        return Number(t.duration) > 0
-          ? { title: t.title, artist: t.artist, album: t.album || '', duration: t.duration }
-          : { title: t.title, artist: t.artist, album: t.album || '' };
-      });
+      return rows.slice(0, limit).map((t) => this.topSongsContractRow(t));
     } catch (error) {
       if (error && error.notReady) throw error;
       var reason = error && error.reason;
@@ -5551,7 +5555,10 @@ module.exports = {
   // the caller maps it.
   artistAsinFor: async function (name) {
     const lib = this.requireLib();
-    const key = lib.amazonNormalizeArtistName(name) || String(name || '').toLowerCase();
+    // Keyed on the STRICT identity fold for the same reason the match is: with
+    // the lenient fold a miss cached for "Warning" would answer "The Warning"
+    // (and a hit for one would answer the other) without a request.
+    const key = lib.amazonArtistIdentityKey(name) || String(name || '').toLowerCase();
     if (!key) return null;
     this.artistAsinCache();
     const cached = this._artistAsinCache.get(key);
@@ -5567,13 +5574,16 @@ module.exports = {
       searchText: spec.searchText,
       specType: 'artist',
       noun: 'artist match',
+      // The STRICT identity fold: this match decides whose catalogue is read,
+      // so a namesake Amazon ranks first must never answer for the artist
+      // asked about ('Cure' is not 'The Cure').
       parse: (data) => {
-        const out = lib.artistMatchFromGqlSearch(data, name);
+        const out = lib.artistMatchFromGqlSearch(data, name, { strict: true });
         return { rows: out.artist ? [out.artist] : [], envelope: out.envelope };
       }
     });
     const hit = (rows && rows[0]) || null;
-    const asin = (hit && hit.asin) || lib.amazonArtistAsinFromUrl(hit && hit.url) || null;
+    const asin = (hit && hit.asin) || null;
     this.rememberArtistAsin(key, asin);
     return asin;
   },
@@ -5684,27 +5694,16 @@ module.exports = {
     let cursor = null;
     for (let i = 0; i < lib.TOP_SONGS_MAX_PAGES; i++) {
       const body = lib.topSongsBodyWithVars(template.body, { artistAsin: asin, firstLimit, afterCursor: cursor });
-      let outcome;
-      for (let attempt = 0; ; attempt++) {
-        try {
-          outcome = await this.replayGql(template, body);
-        } catch (error) {
-          // A HARD rejection — the invoke refused, the view destroyed
-          // mid-replay — is the same as an error envelope.
-          outcome = { error: (error && error.message) || String(error) };
-        }
-        if (outcome.error !== 'busy') break;
-        const wait = attempt < 3 ? 400 : 1000;
-        if (attempt >= 3 && (attempt - 3 + 1) * 1000 > 12000) break;
-        await new Promise((resolve) => setTimeout(resolve, wait));
-      }
+      // The shared patient replay: the bounded busy-gate backoff every flow
+      // here rides (a concurrent navigation holds the host's readers/writer
+      // gate), and the errors-with-no-data rule as the same error class.
+      const outcome = await this.replayGqlPatiently(template, body);
       if (outcome.error) {
         const err = new Error(outcome.error);
-        err.status = outcome.status;
         if (outcome.error === 'busy') err.busy = true;
         throw err;
       }
-      const page = lib.topSongsFromGql(outcome.parsed && outcome.parsed.data);
+      const page = lib.topSongsFromGql(outcome.data);
       if (!page.envelope) throw new Error('top songs response was not the expected connection');
       rows.push(...page.tracks);
       if (rows.length >= wanted) break;
@@ -5712,6 +5711,20 @@ module.exports = {
       cursor = page.nextCursor;
     }
     return rows;
+  },
+
+  // One row of the capability's answer, from a parsed TopSongsPage track.
+  // The contract's own fields only (resolver-loader.js getArtistTopTracks, and
+  // findArtistTopTracks maps title, artist, album, duration, listens, mbid),
+  // so both the cached read and a cold one answer the same shape.
+  //
+  // `duration` is deliberately absent: these nodes carry no length at all (a
+  // search's edges do, in SECONDS — not this contract's ms), so there is
+  // nothing to report, and a blank length the playbar repairs beats a wrong
+  // one. `listens` is absent for the same reason (Amazon ranks the list but
+  // publishes no counts on it), and `mbid` because Amazon's ids are ASINs.
+  topSongsContractRow: function (track) {
+    return { title: track.title, artist: track.artist, album: track.album || '' };
   },
 
   // The queued page flow behind topSongs: load the artist's popular-songs page

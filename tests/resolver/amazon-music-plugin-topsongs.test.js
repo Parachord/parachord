@@ -3,11 +3,11 @@
  * docs/architecture/plugins.md "An artist's top tracks", amazon-music.md
  * "Artist top tracks").
  *
- * Why this exists: the capability already had two implementors (Last.fm,
+ * Why this exists: the capability had two implementors (Last.fm,
  * ListenBrainz) and BOTH are opt-in accounts — a person with neither a Last.fm
  * key nor a ListenBrainz sign-in had no plug-in to ask, so "Play top tracks"
  * on an artist (and Add Top 10 to Queue, Spinoff's top-up, an artist radio
- * seed) answered "No top tracks found". A music plug-in can answer it from its
+ * seed) could not be answered at all. A music plug-in can answer it from its
  * own catalogue: Amazon's Popular Songs for the artist, which the artist page
  * reads with ONE gql operation (TopSongsPage), live-captured 2026-12:
  *   variables { id: <artist ASIN>, firstLimit: 20, isAuthenticated }
@@ -16,17 +16,19 @@
  * Pinned here:
  *   - the manifest declares the capability and the method exists (the loader
  *     only hands a plug-in to the app's provider list when both do)
- *   - the two hops: name → artist ASIN (the artists tab's one name matcher,
- *     shared with the artist photo) → the popular-songs page's own
- *     TopSongsPage capture, replayed verbatim (the "replay verbatim" rule)
- *   - the list is NOT plan-gated (discovery, like the album catalog and the
- *     recommendations) and rows carry no source (so what plays is the app's
+ *   - the two hops: name → artist ASIN through the artists tab's STRICT
+ *     identity fold (a namesake Amazon ranks first must never answer), then
+ *     the popular-songs page's own TopSongsPage capture, replayed verbatim
+ *   - the result is NOT plan-gated (discovery, like the album catalog and the
+ *     recommendations) and rows carry no source (what plays is the app's own
  *     per-track resolution, never a promise a Prime account can't keep)
- *   - a miss is [] and every readiness failure THROWS notReady — signed out
- *     asks for the sign-in, it never reads as "no top tracks"
+ *   - a miss is [] and every readiness failure THROWS notReady; the answer is
+ *     the capability contract's own fields only (title, artist, album — these
+ *     nodes carry no length), the same shape from the cache as from a read
  *   - paging by pageInfo.token as afterCursor, the no-advance guard, the page
- *     cap; the 30-minute list cache and the week-long name → ASIN map, both
- *     dropped on a session generation change
+ *     cap; the 30-minute list cache (served only when it covers the caller's
+ *     limit) and the week-long name → ASIN map, both dropped on a session
+ *     generation change
  */
 
 const {
@@ -53,19 +55,25 @@ const SONGS = [
 
 const TOP_SONGS_URL = 'https://music.amazon.com/browse/tracks/artist/' + ARTIST.asin + '/popular-songs';
 
+const CONTRACT_ROWS = [
+  { title: 'Wish You Were Here', artist: 'Pink Floyd', album: 'Wish You Were Here' },
+  { title: 'Comfortably Numb', artist: 'Pink Floyd', album: 'The Wall' }
+];
+
 // A bridge whose two hops answer separately: the artists tab with the artist
-// spec envelope, the popular-songs page with TopSongsPage. `pages` is the
-// connection's page sequence, served in order (the afterCursor the plugin sent
-// is recorded on ws.replayedPages for the paging assertions).
+// spec envelope, the popular-songs page with TopSongsPage. `pageFor(variables,
+// nth)` serves the connection's pages — keyed on the afterCursor the plug-in
+// actually sent, so a walk that drops the cursor answers page 1 again and the
+// test sees it in ws.replayedPages.
 function bridge(opts = {}) {
   const ws = amazonWebSessionMock({
-    artists: opts.artists === undefined ? [ARTIST] : opts.artists,
+    artists: [ARTIST],
     tracks: [],
     ...opts.mock,
     capturesFor: (url) => {
       if (url.includes('/popular-songs')) {
         return opts.topSongsCaptures === undefined
-          ? [amazonTopSongsCapture(ARTIST.asin)]
+          ? [amazonTopSongsCapture(opts.asin || ARTIST.asin, { csrfTs: opts.csrfTs })]
           : opts.topSongsCaptures;
       }
       const m = decodeURIComponent(String(url)).match(/\/search\/(.+)\/artists$/);
@@ -74,7 +82,7 @@ function bridge(opts = {}) {
     }
   });
   ws.replayedPages = [];
-  const pages = opts.pages || [amazonTopSongsData(SONGS, { hasNextPage: false, token: null })];
+  const pageFor = opts.pageFor || (() => amazonTopSongsData(SONGS, { hasNextPage: false, token: null }));
   ws.pageFetch.mockImplementation(async (id, request) => {
     if (id !== 'amazon-music') throw new Error('the plugin must drive its own session id');
     const body = JSON.parse(request.body);
@@ -83,7 +91,7 @@ function bridge(opts = {}) {
     }
     if (body.operationName === 'TopSongsPage') {
       ws.replayedPages.push(body.variables);
-      const page = pages[Math.min(ws.replayedPages.length - 1, pages.length - 1)];
+      const page = pageFor(body.variables, ws.replayedPages.length);
       return { success: true, status: 200, text: JSON.stringify(page) };
     }
     return { success: true, status: 200, text: JSON.stringify({ data: {} }) };
@@ -101,9 +109,6 @@ describe('the capability is declared', () => {
     const resolver = instantiateAmazonPlugin(axe);
     expect(axe.capabilities.artistTopTracks).toBe(true);
     expect(typeof resolver.getArtistTopTracks).toBe('function');
-    // The loader's own filter (resolver-loader.js getArtistTopTracksResolvers).
-    const asked = [resolver].filter((r) => r.capabilities?.artistTopTracks && typeof r.getArtistTopTracks === 'function');
-    expect(asked.map((r) => r.id)).toEqual(['amazonmusic']);
   });
 });
 
@@ -163,7 +168,11 @@ describe('the pure helpers', () => {
   test('topSongsFromGql separates an empty answer from a renamed connection', () => {
     // artist.tracks null: a real "nothing popular to list".
     expect(lib.topSongsFromGql({ artist: { id: 'B1', tracks: null } })).toEqual({ tracks: [], nextCursor: null, envelope: true });
-    // The KEY absent is what a renamed connection looks like — structural.
+    // artist null: an ASIN Amazon has no artist for — an empty answer, so it is
+    // remembered rather than re-paid on every press.
+    expect(lib.topSongsFromGql({ artist: null })).toEqual({ tracks: [], nextCursor: null, envelope: true });
+    // A missing tracks KEY, or a missing artist key, is what a renamed
+    // connection looks like — structural.
     expect(lib.topSongsFromGql({ artist: { id: 'B1' } }).envelope).toBe(false);
     expect(lib.topSongsFromGql({}).envelope).toBe(false);
     expect(lib.topSongsFromGql(null).envelope).toBe(false);
@@ -175,7 +184,21 @@ describe('the pure helpers', () => {
     expect(wrong.envelope).toBe(true);
   });
 
-  test('artistMatchFromGqlSearch matches the name exactly, and the photo lookup still answers through it', () => {
+  test('the identity fold keeps a leading "The" and "&", the photo fold does not', () => {
+    // The photo matcher's lenient fold is unchanged (#1135/#1356 M6).
+    expect(lib.amazonNormalizeArtistName('The Warning')).toBe(lib.amazonNormalizeArtistName('Warning'));
+    expect(lib.amazonNormalizeArtistName('Cure')).toBe(lib.amazonNormalizeArtistName('The Cure'));
+    expect(lib.amazonNormalizeArtistName('Band')).toBe(lib.amazonNormalizeArtistName('The Band'));
+    // The identity fold — whose match decides WHOSE CATALOGUE is read — never
+    // folds two different artists into one key.
+    expect(lib.amazonArtistIdentityKey('The  Warning!')).toBe('thewarning');
+    expect(lib.amazonArtistIdentityKey('Cure')).not.toBe(lib.amazonArtistIdentityKey('The Cure'));
+    expect(lib.amazonArtistIdentityKey('Band & Co')).not.toBe(lib.amazonArtistIdentityKey('Band and Co'));
+    // Diacritics and case still fold: "Björk" is "bjork".
+    expect(lib.amazonArtistIdentityKey('BJÖRK')).toBe(lib.amazonArtistIdentityKey('bjork'));
+  });
+
+  test('artistMatchFromGqlSearch matches the name, strictly on request, and the photo lookup still answers through it', () => {
     const data = amazonArtistSpecEnvelope([
       { asin: 'B00V07PBMY', name: 'The Warning', images: [] },
       { asin: ARTIST.asin, name: 'Pink Floyd', images: ARTIST.images }
@@ -184,20 +207,18 @@ describe('the pure helpers', () => {
     expect(out.envelope).toBe(true);
     expect(out.artist).toEqual({ asin: ARTIST.asin, name: 'Pink Floyd', imageUrl: ARTIST.images[0].url });
     expect(lib.artistMatchFromGqlSearch(data, 'Fates Warning').artist).toBeNull();
+    // Amazon ranks "The Warning" first for a search of "Warning": the lenient
+    // (photo) match takes it, the strict (identity) match refuses it.
+    expect(lib.artistMatchFromGqlSearch(data, 'Warning').artist.name).toBe('The Warning');
+    expect(lib.artistMatchFromGqlSearch(data, 'Warning', { strict: true }).artist).toBeNull();
     // The artist-image parser is the same matcher (one copy, #1451's rule).
     expect(lib.searchArtistImageFromGql(data, 'Pink Floyd')).toEqual({ url: ARTIST.images[0].url, envelope: true });
     expect(lib.searchArtistImageFromGql(data, 'Nobody Known').url).toBeNull();
   });
-
-  test('amazonArtistAsinFromUrl reads the id out of an artist link', () => {
-    expect(lib.amazonArtistAsinFromUrl('https://music.amazon.com/artists/b000qjpqk4?ref=x')).toBe('B000QJPQK4');
-    expect(lib.amazonArtistAsinFromUrl('https://music.amazon.com/artists/B000QJPQK4')).toBe('B000QJPQK4');
-    expect(lib.amazonArtistAsinFromUrl('https://music.amazon.com/albums/B019HKJW4S')).toBeNull();
-  });
 });
 
 describe('getArtistTopTracks', () => {
-  test('signed out asks for the sign-in — never an empty list', async () => {
+  test('signed out is notReady(not-signed-in) — never an empty list, and no request', async () => {
     const ws = bridge({ mock: { signedIn: false } });
     const resolver = instantiateAmazonPlugin(axe);
     const err = await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {}).catch((e) => e);
@@ -211,8 +232,18 @@ describe('getArtistTopTracks', () => {
     const ws = bridge({ searchArtists: [{ asin: 'B000OTHER1', name: 'Someone Else', images: [] }] });
     const resolver = instantiateAmazonPlugin(axe);
     await expect(resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {})).resolves.toEqual([]);
-    const loads = ws.load.mock.calls.map((c) => c[1]);
-    expect(loads.some((u) => u.includes('/popular-songs'))).toBe(false);
+    expect(ws.load.mock.calls.map((c) => c[1]).some((u) => u.includes('/popular-songs'))).toBe(false);
+  });
+
+  test('a namesake Amazon ranks first never answers for the artist asked about', async () => {
+    // The search ranks "The Warning" over "Warning"; the strict fold means the
+    // former's popular songs are never read for the latter.
+    const ws = bridge({ searchArtists: [{ asin: 'B00V07PBMY', name: 'The Warning', images: [] }], asin: 'B00V07PBMY' });
+    const resolver = instantiateAmazonPlugin(axe);
+    await expect(resolver.getArtistTopTracks({ name: 'Warning' }, {})).resolves.toEqual([]);
+    expect(ws.load.mock.calls.map((c) => c[1]).some((u) => u.includes('/popular-songs'))).toBe(false);
+    // Asked about the artist Amazon knows, the same page answers.
+    await expect(resolver.getArtistTopTracks({ name: 'The Warning' }, {})).resolves.toEqual(CONTRACT_ROWS);
   });
 
   test('name → artist ASIN → the page’s own TopSongsPage, replayed verbatim, mapped to the capability contract', async () => {
@@ -220,12 +251,9 @@ describe('getArtistTopTracks', () => {
     const resolver = instantiateAmazonPlugin(axe);
     const rows = await resolver.getArtistTopTracks({ name: 'Pink Floyd', mbid: '83d91898-7763-47d7-b03b-b92132375c47', limit: 10 }, {});
 
-    // Rows are the contract's fields only: no source (the app resolves each
-    // track itself), and no duration the page never sent.
-    expect(rows).toEqual([
-      { title: 'Wish You Were Here', artist: 'Pink Floyd', album: 'Wish You Were Here' },
-      { title: 'Comfortably Numb', artist: 'Pink Floyd', album: 'The Wall' }
-    ]);
+    // The contract's fields only: no source (the app resolves each track
+    // itself), no duration (these nodes carry none), no internal ASINs.
+    expect(rows).toEqual(CONTRACT_ROWS);
 
     // Hop 1: the artists tab, quoted name (the artist-image search's own URL).
     expect(ws.load.mock.calls[0][1]).toBe('https://music.amazon.com/search/' + encodeURIComponent('"Pink Floyd"') + '/artists');
@@ -241,18 +269,52 @@ describe('getArtistTopTracks', () => {
     expect(body.extensions.persistedQuery.sha256Hash).toBe('topsongshash');
   });
 
+  test('a node that DOES carry a duration is not passed on (the unit would be the search’s, not the contract’s)', async () => {
+    bridge({
+      pageFor: () => ({ data: { artist: { tracks: { edges: [{ node: { __typename: 'Track', id: 'B1', title: 'X', duration: 240, contributingArtists: { edges: [{ role: 'PRIMARY', node: { name: 'Pink Floyd' } }] }, album: { shortTitle: 'A' } } }] } } } })
+    });
+    const resolver = instantiateAmazonPlugin(axe);
+    const rows = await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {});
+    expect(rows).toEqual([{ title: 'X', artist: 'Pink Floyd', album: 'A' }]);
+    expect('duration' in rows[0]).toBe(false);
+  });
+
+  test('the freshest csrf-ts mints the template, and an echo never mints at all', async () => {
+    // Two of the page's own captures: the replay must ride the newer headers.
+    const ws = bridge({
+      topSongsCaptures: [
+        amazonTopSongsCapture(ARTIST.asin, { csrfTs: '100' }),
+        amazonTopSongsCapture(ARTIST.asin, { csrfTs: '900' })
+      ]
+    });
+    const resolver = instantiateAmazonPlugin(axe);
+    await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {});
+    const topSongsReplay = ws.pageFetch.mock.calls.find((c) => JSON.parse(c[1].body).operationName === 'TopSongsPage');
+    expect(String(topSongsReplay[1].headers['csrf-ts'])).toBe('900');
+  });
+
+  test('an echo-only capture is a structural not-ready — our own replay never mints a template', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    bridge({ topSongsCaptures: [amazonTopSongsCapture(ARTIST.asin, { echo: true })] });
+    const resolver = instantiateAmazonPlugin(axe);
+    const err = await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {}).catch((e) => e);
+    expect(err.notReady).toBe(true);
+    expect(resolver._topSongsTemplate).toBeFalsy();
+    expect(warn).toHaveBeenCalled();
+  });
+
   test('a second ask is answered from the 30-minute cache without another page load', async () => {
     const ws = bridge();
     const resolver = instantiateAmazonPlugin(axe);
     await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {});
     const loadsAfterFirst = ws.load.mock.calls.length;
-    await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {});
+    expect(await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {})).toEqual(CONTRACT_ROWS);
     expect(ws.load.mock.calls.length).toBe(loadsAfterFirst);
   });
 
   test('the cache answers only when it covers the limit — a bigger ask re-reads', async () => {
     const many = Array.from({ length: 20 }, (_, i) => ({ asin: 'B0000000' + String(i).padStart(2, '0'), title: 'Song ' + i, artist: 'Pink Floyd', album: 'Album' }));
-    const ws = bridge({ pages: [amazonTopSongsData(many, { hasNextPage: false, token: null })] });
+    const ws = bridge({ pageFor: () => amazonTopSongsData(many, { hasNextPage: false, token: null }) });
     const resolver = instantiateAmazonPlugin(axe);
     // Play's 10: the request asks the page's own 20, so the cache holds 20.
     expect(await resolver.getArtistTopTracks({ name: 'Pink Floyd', limit: 10 }, {})).toHaveLength(10);
@@ -266,6 +328,7 @@ describe('getArtistTopTracks', () => {
     // as the whole answer.
     expect(await resolver.getArtistTopTracks({ name: 'Pink Floyd', limit: 50 }, {})).toHaveLength(20);
     expect(ws.pageFetch.mock.calls.length).toBeGreaterThan(replaysAfterFirst);
+    expect(ws.replayedPages[ws.replayedPages.length - 1].firstLimit).toBe(50);
   });
 
   test('with a warm template the flow replays from the view and loads nothing', async () => {
@@ -276,45 +339,41 @@ describe('getArtistTopTracks', () => {
     resolver._topSongsCache = null;
     const loadsBefore = ws.load.mock.calls.length;
     const replaysBefore = ws.pageFetch.mock.calls.length;
-    const rows = await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {});
-    expect(rows).toHaveLength(2);
+    expect(await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {})).toEqual(CONTRACT_ROWS);
     expect(ws.load.mock.calls.length).toBe(loadsBefore);
     expect(ws.pageFetch.mock.calls.length).toBe(replaysBefore + 1);
-    // The fast path replays the warm template with the artist patched in.
     expect(ws.replayedPages[ws.replayedPages.length - 1].id).toBe(ARTIST.asin);
   });
 
-  test('the caller’s limit rides one request (firstLimit is honored, live-verified), with no cursor', async () => {
-    const many = Array.from({ length: 20 }, (_, i) => ({ asin: 'B0000000' + String(i).padStart(2, '0'), title: 'Song ' + i, artist: 'Pink Floyd', album: 'Album' }));
-    const ws = bridge({ pages: [amazonTopSongsData(many, { hasNextPage: true, token: 'tcs-page-2' })] });
-    const resolver = instantiateAmazonPlugin(axe);
-    const rows = await resolver.getArtistTopTracks({ name: 'Pink Floyd', limit: 10 }, {});
-    expect(rows).toHaveLength(10);
-    // The page's own 20 is the floor: the app's usual 10 costs one request.
-    expect(ws.replayedPages).toHaveLength(1);
-    expect(ws.replayedPages[0].firstLimit).toBe(20);
-    expect('afterCursor' in ws.replayedPages[0]).toBe(false);
-  });
-
-  test('a server that caps a page is followed by pageInfo.token as afterCursor, and the walk stops at a repeated cursor', async () => {
-    // A capped page: 5 rows and a token, though 20 were asked for. The walk
-    // follows it until the limit is met — and a page that hands back the
-    // cursor it was sent would loop forever, so that ends the walk.
+  test('a capped page is followed by pageInfo.token as afterCursor, and a repeated cursor ends the walk', async () => {
     const cap = (prefix, i) => ({ asin: prefix + String(i).padStart(2, '0'), title: prefix + ' ' + i, artist: 'Pink Floyd', album: 'Album' });
+    const rowsFor = (from) => [0, 1, 2, 3, 4].map((i) => cap('B000000', from + i));
+    // Cursor-keyed pages: page 1 → token A, A → token B, B → token C (never
+    // served, the page cap is 3). A walk that dropped the cursor would be
+    // served page 1 every time and ws.replayedPages would show it.
     const ws = bridge({
-      pages: [
-        amazonTopSongsData([0, 1, 2, 3, 4].map((i) => cap('B000000', i)), { hasNextPage: true, token: 'tcs-page-2' }),
-        amazonTopSongsData([5, 6, 7, 8, 9].map((i) => cap('B000000', i)), { hasNextPage: true, token: 'tcs-page-2' }),
-        amazonTopSongsData([10, 11, 12, 13, 14].map((i) => cap('B000000', i)), { hasNextPage: true, token: 'tcs-page-4' })
-      ]
+      pageFor: (vars) => {
+        if (!vars.afterCursor) return amazonTopSongsData(rowsFor(0), { hasNextPage: true, token: 'A' });
+        if (vars.afterCursor === 'A') return amazonTopSongsData(rowsFor(5), { hasNextPage: true, token: 'B' });
+        if (vars.afterCursor === 'B') return amazonTopSongsData(rowsFor(10), { hasNextPage: true, token: 'C' });
+        return amazonTopSongsData(rowsFor(15), { hasNextPage: true, token: 'D' });
+      }
     });
     const resolver = instantiateAmazonPlugin(axe);
     const rows = await resolver.getArtistTopTracks({ name: 'Pink Floyd', limit: 50 }, {});
-    // Page 1 (5) + page 2 (5, then the cursor repeats → stop): 10 rows, no
-    // third request, and never an infinite walk.
+    expect(rows).toHaveLength(15);
+    expect(ws.replayedPages.map((v) => v.afterCursor)).toEqual([undefined, 'A', 'B']);
+  });
+
+  test('a page that hands back the cursor it was sent ends the walk (no advance)', async () => {
+    const row = (i) => ({ asin: 'B00000' + String(i).padStart(2, '0'), title: 'Song ' + i, artist: 'Pink Floyd', album: 'Album' });
+    const ws = bridge({
+      pageFor: () => amazonTopSongsData([0, 1, 2, 3, 4].map(row), { hasNextPage: true, token: 'same' })
+    });
+    const resolver = instantiateAmazonPlugin(axe);
+    const rows = await resolver.getArtistTopTracks({ name: 'Pink Floyd', limit: 50 }, {});
     expect(rows).toHaveLength(10);
     expect(ws.replayedPages).toHaveLength(2);
-    expect(ws.replayedPages[1]).toMatchObject({ afterCursor: 'tcs-page-2' });
   });
 
   test('a page that never fires its top-songs read is a structural not-ready, with the ops logged', async () => {
@@ -329,7 +388,7 @@ describe('getArtistTopTracks', () => {
   });
 
   test('a response that isn’t the connection is not-ready, never an empty list', async () => {
-    bridge({ pages: [{ data: {} }] });
+    bridge({ pageFor: () => ({ data: {} }) });
     const resolver = instantiateAmazonPlugin(axe);
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     const err = await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {}).catch((e) => e);
@@ -337,8 +396,37 @@ describe('getArtistTopTracks', () => {
     expect(warn).toHaveBeenCalled();
   });
 
-  test('a successful empty answer is kept as an answer (not a failure), and an artist with no name asks nothing', async () => {
-    const ws = bridge({ pages: [amazonTopSongsData([], null)] });
+  test('a failed page load and a sign-in wall are readiness failures, not misses', async () => {
+    const failed = bridge({ mock: { loadResult: { success: false, reason: 'load-failed', error: 'nope' } } });
+    let resolver = instantiateAmazonPlugin(axe);
+    let err = await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {}).catch((e) => e);
+    expect([err.notReady, err.code]).toEqual([true, 'load-failed']);
+    expect(failed.load).toHaveBeenCalled();
+
+    delete global.window;
+    bridge({ mock: { finalUrl: 'https://www.amazon.com/ap/signin' } });
+    resolver = instantiateAmazonPlugin(axe);
+    err = await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {}).catch((e) => e);
+    expect([err.notReady, err.code]).toEqual([true, 'not-signed-in']);
+  });
+
+  test('a busy gate on the replay is ridden out, not reported as a failure', async () => {
+    const ws = bridge();
+    const pageFetch = ws.pageFetch.getMockImplementation();
+    let busyOnce = true;
+    ws.pageFetch.mockImplementation(async (id, request) => {
+      if (busyOnce && JSON.parse(request.body).operationName === 'TopSongsPage') {
+        busyOnce = false;
+        return { success: true, error: 'busy' };
+      }
+      return pageFetch(id, request);
+    });
+    const resolver = instantiateAmazonPlugin(axe);
+    await expect(resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {})).resolves.toEqual(CONTRACT_ROWS);
+  });
+
+  test('a successful empty answer is kept as an answer, and an artist with no name asks nothing', async () => {
+    const ws = bridge({ pageFor: () => amazonTopSongsData([], null) });
     const resolver = instantiateAmazonPlugin(axe);
     await expect(resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {})).resolves.toEqual([]);
     const loads = ws.load.mock.calls.length;
@@ -353,8 +441,17 @@ describe('getArtistTopTracks', () => {
   test('not plan-gated: a Prime account still gets the artist’s popular songs', async () => {
     bridge({ mock: { tier: 'PRIME' } });
     const resolver = instantiateAmazonPlugin(axe);
-    const rows = await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {});
-    expect(rows).toHaveLength(2);
+    expect(await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {})).toEqual(CONTRACT_ROWS);
+  });
+
+  test('the limit is the caller’s, floored at the page’s own 20 and capped at 100', async () => {
+    const ws = bridge({ pageFor: () => amazonTopSongsData(SONGS, { hasNextPage: false, token: null }) });
+    const resolver = instantiateAmazonPlugin(axe);
+    await resolver.getArtistTopTracks({ name: 'Pink Floyd', limit: 3 }, {});
+    expect(ws.replayedPages[0].firstLimit).toBe(20);
+    resolver._topSongsCache = null;
+    await resolver.getArtistTopTracks({ name: 'Pink Floyd', limit: 500 }, {});
+    expect(ws.replayedPages[ws.replayedPages.length - 1].firstLimit).toBe(100);
   });
 
   test('a sign-out drops the list, the name map and the template', async () => {
@@ -374,8 +471,9 @@ describe('getArtistTopTracks', () => {
     });
     const loadsBefore = ws.load.mock.calls.length;
     await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {});
-    // Everything is re-read under the new session rather than replayed from
-    // the old account's headers.
+    // The old account's headers and lists are gone: the read starts over (this
+    // call's own state read already dropped everything, and the fresh page
+    // flow re-mints).
     expect(ws.load.mock.calls.length).toBeGreaterThan(loadsBefore);
   });
 

@@ -44,7 +44,8 @@ describe('similarProviders', () => {
     expect(ids).toEqual(['spotify', 'listenbrainz']);
   });
 
-  test('by capability', () => {    expect(similarProviders(loader, 'similarTracks', base).map((r) => r.id)).toEqual(['lastfm']);
+  test('by capability', () => {
+    expect(similarProviders(loader, 'similarTracks', base).map((r) => r.id)).toEqual(['lastfm']);
     expect(similarProviders(loader, 'artistTopTracks', base).map((r) => r.id)).toEqual(['listenbrainz', 'lastfm']);
     expect(similarProviders(loader, 'artistReleases', base).map((r) => r.id)).toEqual(['spotify']);
     // Bios (#1539 step 6): a meta-service missing from metaIds isn't asked.
