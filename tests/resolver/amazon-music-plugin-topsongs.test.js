@@ -572,6 +572,34 @@ describe('getArtistTopTracks', () => {
     expect(rows[1].source.amazonAsin).toBe(SONGS[1].asin);
   });
 
+  test('each source describes the row it rides on', async () => {
+    bridge();
+    const resolver = instantiateAmazonPlugin(axe);
+    const rows = await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {});
+    for (const row of rows) {
+      // The contract's rule: a mismatched record is worse than none, because
+      // the app re-scores it and the row is then left with nothing.
+      expect(row.source.title).toBe(row.title);
+      expect(row.source.artist).toBe(row.artist);
+      expect(row.source.album).toBe(row.album);
+    }
+  });
+
+  test('a purchases failure is remembered, not re-paid on the next Play', async () => {
+    bridge({ mock: { tier: 'PRIME' } });
+    const resolver = instantiateAmazonPlugin(axe);
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const read = jest.fn(async () => { throw new Error('purchases unavailable'); });
+    resolver.getOwnedTracks = read;
+    // Two different artists, so neither ask is answered by the list cache.
+    await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {});
+    resolver._topSongsCache = null;
+    resolver._artistAsinCache = null;
+    await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {});
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(resolver._topSongsOwnedFailedAt).toEqual(expect.any(Number));
+  });
+
   test('a plan or purchases read that fails attaches no source, and still answers the list', async () => {
     bridge({ mock: { tier: 'PRIME' } });
     const resolver = instantiateAmazonPlugin(axe);

@@ -857,8 +857,11 @@ class ResolverLoader {
    * @param {{ name: string, mbid?: string, limit?: number }} artist
    * @param {object} configOverride - the plug-in's config
    * @returns {Promise<object[]>} [{ title, artist, album?, duration? (ms),
-   *          mbid?, listens? }], most played first; [] when the plug-in lacks
-   *          the capability or has none. REJECTS when the plug-in throws.
+   *          mbid?, listens?, source? }], most played first; `source` is the
+   *          plug-in's own source record for that row when it can play it (the
+   *          app attaches it under the plug-in's id, so the row plays without
+   *          a resolution pass). [] when the plug-in lacks the capability or
+   *          has none. REJECTS when the plug-in throws.
    */
   async getArtistTopTracks(resolverId, artist, configOverride = null) {
     const resolver = this.resolvers.get(resolverId);
