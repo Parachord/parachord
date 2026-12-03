@@ -150,6 +150,48 @@ function amazonArtistSpecEnvelope(artists) {
   };
 }
 
+// ── An artist's popular songs (capabilities.artistTopTracks) ──────────────
+// One captured TopSongsPage request body — the artist page's own popular-songs
+// read (live-captured 2026-12: variables.id is the artist ASIN, firstLimit 20,
+// isAuthenticated the session's own).
+function amazonTopSongsCapture(artistAsin, { firstLimit = 20, csrfTs = '3000', echo = false, hash = 'topsongshash' } = {}) {
+  return {
+    url: 'https://gql.music.amazon.com/',
+    method: 'POST',
+    echo,
+    body: JSON.stringify({
+      operationName: 'TopSongsPage',
+      variables: { id: artistAsin, firstLimit, isAuthenticated: true },
+      extensions: { clientLibrary: { name: '@apollo/client', version: '4.1.6' }, persistedQuery: { version: 1, sha256Hash: hash } }
+    }),
+    headers: { 'x-api-key': 'amzn1.application.x', 'csrf-token': 't', 'csrf-rnd': 'r', 'csrf-ts': csrfTs, 'music-territory': 'US' }
+  };
+}
+
+// The TopSongsPage response for bridge-shaped tracks
+// ({ asin, title, artist, album, albumAsin?, albumArt?, explicit? }) — the
+// live shape is data.artist.tracks { edges[] of Track nodes, pageInfo }. Its
+// nodes carry NO duration (a search's edges do, in seconds), which is why the
+// fixture leaves it out; pageInfo(null) means the connection sent none.
+function amazonTopSongsData(tracks, pageInfo) {
+  const tracks_ = {
+    edges: tracks.map((t) => ({
+      node: {
+        __typename: 'Track',
+        id: t.asin,
+        title: t.explicit ? t.title + ' [Explicit]' : t.title,
+        contributingArtists: { edges: [{ role: 'PRIMARY', node: { name: t.artist, __typename: 'Artist' } }] },
+        album: { id: t.albumAsin || null, shortTitle: t.album || 'Album', __typename: 'Album' },
+        images: t.albumArt ? [{ url: t.albumArt, width: 1400, height: 1400, imageType: 'PRIMARY' }] : undefined,
+        parentalSettings: { hasExplicitLanguage: !!t.explicit }
+      }
+    })),
+    __typename: 'SearchTrackResults'
+  };
+  if (pageInfo) tracks_.pageInfo = pageInfo;
+  return { data: { artist: { id: 'B000ARTIST', tracks: tracks_, __typename: 'Artist' } } };
+}
+
 // Whether a capture satisfies a doneWhen record — the host's own predicate
 // (captureSatisfiesDoneWhen in main-process/web-session.js), mirrored here so
 // the mock simulates the host's early stop by the host's rule: header-complete
@@ -394,6 +436,8 @@ module.exports = {
   amazonArtistSpecEnvelope,
   amazonPlaylistDetailCapture,
   amazonPlaylistPage,
+  amazonTopSongsCapture,
+  amazonTopSongsData,
   amazonWebSessionMock,
   captureSatisfiesDoneWhen,
   amazonMusicHomeCapture,

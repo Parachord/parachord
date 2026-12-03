@@ -54,6 +54,23 @@ describe('similarProviders', () => {
     expect(similarProviders(loader, 'nope', base)).toEqual([]);
     expect(similarProviders(null, 'similarArtists', base)).toEqual([]);
   });
+
+  test('a music plug-in that lists an artist’s top tracks is asked — the capability is not the meta-services’ alone', () => {
+    // Amazon Music (a CONTENT resolver, capabilities.artistTopTracks since
+    // plug-in 1.28.0) is the answer for a person with no Last.fm key and no
+    // ListenBrainz sign-in: the artist page's Play would otherwise have no
+    // plug-in to ask.
+    const content = fakeLoader([
+      { id: 'amazonmusic', capabilities: { artistTopTracks: true } },
+      { id: 'lastfm', capabilities: { artistTopTracks: true } },
+    ]);
+    const opts = { activeIds: ['amazonmusic'], order: ['amazonmusic', 'lastfm'], metaIds: ['lastfm'] };
+    expect(similarProviders(content, 'artistTopTracks', opts).map((r) => r.id)).toEqual(['amazonmusic', 'lastfm']);
+    // Switched off by its "Use metadata from" switch (#1505): not asked.
+    expect(similarProviders(content, 'artistTopTracks', { ...opts, isOff: (id) => id === 'amazonmusic' }).map((r) => r.id)).toEqual(['lastfm']);
+    // A music plug-in that isn't on is not asked (it can't play or search).
+    expect(similarProviders(content, 'artistTopTracks', { ...opts, activeIds: [] }).map((r) => r.id)).toEqual(['lastfm']);
+  });
 });
 
 describe('askEach', () => {
