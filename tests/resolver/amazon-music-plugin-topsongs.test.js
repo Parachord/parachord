@@ -381,6 +381,22 @@ describe('getArtistTopTracks', () => {
     expect(ws.replayedPages.map((v) => v.afterCursor)).toEqual([undefined, 'A', 'B']);
   });
 
+  test('a null page MID-walk is not the list running out — its answer is not cached as final', async () => {
+    const row = (i) => ({ asin: 'B00000' + String(i).padStart(2, '0'), title: 'Song ' + i, artist: 'Pink Floyd', album: 'Album' });
+    const ws = bridge({
+      pageFor: (vars) => (vars.afterCursor
+        ? { data: { artist: { tracks: null } } }
+        : amazonTopSongsData([0, 1, 2, 3, 4].map(row), { hasNextPage: true, token: 'A' }))
+    });
+    const resolver = instantiateAmazonPlugin(axe);
+    const rows = await resolver.getArtistTopTracks({ name: 'Pink Floyd', limit: 50 }, {});
+    expect(rows).toHaveLength(5);
+    expect(ws.replayedPages).toHaveLength(2);
+    // Short and NOT final: the next press re-reads rather than reporting that
+    // this artist has five popular songs.
+    expect(resolver._topSongsCache.get(ARTIST.asin)).toMatchObject({ complete: false });
+  });
+
   test('a page that hands back the cursor it was sent ends the walk (no advance)', async () => {
     const row = (i) => ({ asin: 'B00000' + String(i).padStart(2, '0'), title: 'Song ' + i, artist: 'Pink Floyd', album: 'Album' });
     const ws = bridge({
