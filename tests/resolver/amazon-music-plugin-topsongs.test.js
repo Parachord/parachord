@@ -26,9 +26,9 @@
  *     the capability contract's own fields only (title, artist, album — these
  *     nodes carry no length), the same shape from the cache as from a read
  *   - paging by pageInfo.token as afterCursor, the no-advance guard, the page
- *     cap; the 30-minute list cache (served only when it covers the caller's
- *     limit) and the week-long name → ASIN map, both dropped on a session
- *     generation change
+ *     cap; the 30-minute list cache (served when the walk ran the connection
+ *     out, or when it covers the caller's limit) and the week-long name → ASIN
+ *     map, both dropped on a session generation change
  */
 
 const {
@@ -168,7 +168,7 @@ describe('the pure helpers', () => {
   test('topSongsFromGql separates the one empty answer from a renamed connection', () => {
     // artist.tracks null: a real "nothing popular to list" — the only empty
     // answer there is.
-    expect(lib.topSongsFromGql({ artist: { id: 'B1', tracks: null } })).toEqual({ tracks: [], nextCursor: null, envelope: true });
+    expect(lib.topSongsFromGql({ artist: { id: 'B1', tracks: null } })).toEqual({ tracks: [], nextCursor: null, envelope: true, empty: true });
     // artist null: an id Amazon doesn't know. With the strict name hop that
     // means our own ASIN is wrong, so it is structural — and a partial
     // answer's null is never memoized as a real empty.
@@ -470,12 +470,16 @@ describe('getArtistTopTracks', () => {
   test('a skipped job reaches the app as “no list” and caches nothing', async () => {
     bridge();
     const resolver = instantiateAmazonPlugin(axe);
+    // An entry already in the map, so "caches nothing" is about THIS artist
+    // rather than about a map that never existed.
+    resolver.rememberTopSongs('B000OTHER1', [{ title: 'other' }], true);
     // The budget's skip (above) must never land in the list cache: an empty
     // answer kept for 30 minutes would tell every surface this artist has no
     // popular songs.
     resolver.topSongs = async () => null;
     await expect(resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {})).resolves.toEqual([]);
-    expect(resolver._topSongsCache && resolver._topSongsCache.has(ARTIST.asin)).toBeFalsy();
+    expect(resolver._topSongsCache.has('B000OTHER1')).toBe(true);
+    expect(resolver._topSongsCache.has(ARTIST.asin)).toBe(false);
   });
 
   test('a successful empty answer is kept as an answer, and an artist with no name asks nothing', async () => {

@@ -1027,7 +1027,7 @@ module.exports = {
       const artist = data.artist;
       if (!artist || typeof artist !== 'object' || !('tracks' in artist)) return { tracks: [], nextCursor: null, envelope: false };
       const tracks = artist.tracks;
-      if (tracks === null) return { tracks: [], nextCursor: null, envelope: true };
+      if (tracks === null) return { tracks: [], nextCursor: null, envelope: true, empty: true };
       if (!tracks || typeof tracks !== 'object' || !Array.isArray(tracks.edges)) return { tracks: [], nextCursor: null, envelope: false };
       const edges = tracks.edges;
       const pageInfo = (tracks && tracks.pageInfo) || {};
@@ -5738,7 +5738,13 @@ module.exports = {
       if (!page.envelope) throw new Error('top songs response was not the expected connection');
       rows.push(...page.tracks);
       if (rows.length >= wanted) break;
-      if (!page.nextCursor) { complete = true; break; }
+      if (!page.nextCursor) {
+        // The connection's own end. A page that came back with `tracks: null`
+        // MID-walk also has no cursor, but it is not the list running out —
+        // only a null on the first page means "this artist has none".
+        complete = !page.empty || i === 0;
+        break;
+      }
       // A cursor repeated is the no-advance guard, NOT completeness: the
       // server said more exist and then refused to advance, so this answer is
       // a short page and must not be cached as the whole list.
