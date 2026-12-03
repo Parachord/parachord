@@ -3366,6 +3366,11 @@ const CHAT_CARD_STYLE = {
   borderRadius: '8px', cursor: 'pointer', minWidth: 0, maxWidth: '100%'
 };
 
+// How long, after launch, "the browser extension isn't connected" means "not
+// yet" rather than "not installed": two of its 5s reconnect attempts
+// (parachord-extension/background.js RECONNECT_DELAY).
+const EXTENSION_CONNECT_GRACE_MS = 10000;
+
 const Parachord = () => {
   // Spinoff mode - radio-like playback of similar tracks
   const [spinoffMode, setSpinoffMode] = useState(false);
@@ -5988,6 +5993,7 @@ const Parachord = () => {
   const resolversInitRef = useRef(null);
 
   // Browser extension state (null = unknown/checking, false = not connected, true = connected)
+  // null until known: Home's setup pill counts unknown as done (lib/home-setup.js).
   const [extensionConnected, setExtensionConnected] = useState(null);
   // (browser/extension playback session states moved into use-playback-engine)
   const pendingCloseTabIdRef = useRef(null);
@@ -10542,10 +10548,22 @@ const Parachord = () => {
       }
     });
 
-    // Check initial connection status
+    // Check initial connection status. Right after launch the extension
+    // hasn't reconnected yet (it retries every 5s, parachord-extension
+    // background.js RECONNECT_DELAY), so "not connected" then can't tell
+    // "not yet" from "not installed". Until the grace runs out it stays
+    // unknown (null), which Home's setup pill counts as done: the pill showed
+    // "Finish setting up · 0 of 1" for a moment on every launch before the
+    // extension connected (2026-12-02). onConnected / onDisconnected still
+    // set it at once.
+    let extensionGraceTimer = null;
     window.electron.extension.getStatus().then(status => {
-      setExtensionConnected(status.connected);
+      if (status.connected) { setExtensionConnected(true); return; }
+      extensionGraceTimer = setTimeout(() => {
+        setExtensionConnected((prev) => (prev === null ? false : prev));
+      }, EXTENSION_CONNECT_GRACE_MS);
     });
+    return () => { if (extensionGraceTimer) clearTimeout(extensionGraceTimer); };
   }, []);
 
   // Embedded player event handlers
@@ -12594,7 +12612,8 @@ ${trackListXml}
             showToast('You have the latest version');
             break;
           case 'downloading':
-            showToast(`Downloading update: ${Math.round(status.percent || 0)}%`);
+            // One toast whose number changes, not a new toast per progress event.
+            showToast(`Downloading update: ${Math.round(status.percent || 0)}%`, 'neutral', null, { id: 'update-download' });
             break;
           case 'downloaded':
             showToast('Update downloaded. Restart to install.', 'success', null, { duration: 8000 });
@@ -13410,8 +13429,10 @@ ${trackListXml}
 
   // `type`: 'error' | 'warning' | 'info' colour the toast; 'success' and no
   // type are neutral (lib/toast-style.js).
-  const showToast = useCallback((message, type = 'neutral', action = null, { persistent = false, duration } = {}) => {
-    setToast({ message, type, action, persistent, duration });
+  // `id`: a toast whose text changes in place (a progress count) keeps one
+  // element while it does, so it doesn't flicker (components/toast.js toastKey).
+  const showToast = useCallback((message, type = 'neutral', action = null, { persistent = false, duration, id } = {}) => {
+    setToast({ message, type, action, persistent, duration, id });
   }, []);
 
   // Spotify's rate-limit pause (installSpotifyPause above): say so once per

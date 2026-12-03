@@ -125,3 +125,25 @@ describe('HomeSetupButton without a release version', () => {
     expect(html).toContain('v1.2.3');
   });
 });
+
+// At launch the browser extension hasn't reconnected yet, and the first status
+// check says "not connected". Read as "not installed", that flashed "Finish
+// setting up · 0 of 1" on every launch before the extension connected
+// (2026-12-02). Unknown (null) counts as done, so the status stays null for a
+// grace period that covers the extension's 5s reconnect.
+test('a "not connected" at launch waits out the extension\'s reconnect before it counts', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const app = fs.readFileSync(path.join(__dirname, '../../src/renderer/app.js'), 'utf8');
+  const ext = fs.readFileSync(path.join(__dirname, '../../parachord-extension/background.js'), 'utf8');
+  const grace = Number(app.match(/const EXTENSION_CONNECT_GRACE_MS = (\d+);/)[1]);
+  const retry = Number(ext.match(/const RECONNECT_DELAY = (\d+);/)[1]);
+  expect(grace).toBeGreaterThan(retry);
+  const start = app.indexOf('window.electron.extension.getStatus().then(');
+  const body = app.slice(start, app.indexOf('}, []);', start));
+  expect(body).toMatch(/if \(status\.connected\) \{ setExtensionConnected\(true\); return; \}/);
+  expect(body).toMatch(/setExtensionConnected\(\(prev\) => \(prev === null \? false : prev\)\)/);
+  expect(body).not.toMatch(/setExtensionConnected\(status\.connected\)/);
+  const { homeSetupItems } = require('../../src/renderer/lib/home-setup');
+  expect(homeSetupItems({ extensionConnected: null }).mode).toBe('whats-new');
+});
