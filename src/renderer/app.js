@@ -31654,7 +31654,16 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
         playCount: Number(t.listens) || 0,
         position: index + 1,
         ...(t.mbid ? { mbid: t.mbid } : {}),
-        sources: {} // Empty sources triggers on-demand resolution in handlePlay
+        // A plug-in that ranks its OWN catalogue can hand back the source
+        // record for each row (the contract's optional `source`, the same
+        // shape the loves import carries): the track plays from that plug-in
+        // at once instead of costing a resolution pass over a list the service
+        // itself just ranked. Anything else — a plug-in that only knows names
+        // and titles — leaves it empty, and handlePlay resolves on demand,
+        // which is every other implementor's behaviour (Last.fm, ListenBrainz).
+        sources: t.source && typeof t.source === 'object' && !Array.isArray(t.source)
+          ? { [first.id]: { ...t.source } }
+          : {}
       }));
       console.log(`🎤 ${tracks.length} top tracks for "${name}" from ${first.id}`);
       return { tracks, source: first.id, failed: false };

@@ -55,10 +55,28 @@ const SONGS = [
 
 const TOP_SONGS_URL = 'https://music.amazon.com/browse/tracks/artist/' + ARTIST.asin + '/popular-songs';
 
+// The same two rows as the capability answers them on Music Unlimited: each
+// carries its own source record, so Play starts at once (see the source tests
+// at the bottom for the plan-dependent half).
+const sourceFor = (song) => ({
+  id: 'amazonmusic-' + song.asin,
+  title: song.title,
+  artist: song.artist,
+  album: song.album,
+  duration: 0,
+  sources: ['amazonmusic'],
+  amazonAsin: song.asin,
+  albumAsin: song.albumAsin || null,
+  albumArt: song.albumArt || null,
+  explicit: !!song.explicit,
+  confidence: 0.95
+});
 const CONTRACT_ROWS = [
-  { title: 'Wish You Were Here', artist: 'Pink Floyd', album: 'Wish You Were Here' },
-  { title: 'Comfortably Numb', artist: 'Pink Floyd', album: 'The Wall' }
+  { title: 'Wish You Were Here', artist: 'Pink Floyd', album: 'Wish You Were Here', source: sourceFor(SONGS[0]) },
+  { title: 'Comfortably Numb', artist: 'Pink Floyd', album: 'The Wall', source: sourceFor(SONGS[1]) }
 ];
+// A row without a playable source (off Music Unlimited, or an unread plan).
+const bareRows = (rows) => (rows || []).map((row) => ({ title: row.title, artist: row.artist, album: row.album }));
 
 // A bridge whose two hops answer separately: the artists tab with the artist
 // spec envelope, the popular-songs page with TopSongsPage. `pageFor(variables,
@@ -278,8 +296,11 @@ describe('getArtistTopTracks', () => {
     });
     const resolver = instantiateAmazonPlugin(axe);
     const rows = await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {});
-    expect(rows).toEqual([{ title: 'X', artist: 'Pink Floyd', album: 'A' }]);
+    expect(bareRows(rows)).toEqual([{ title: 'X', artist: 'Pink Floyd', album: 'A' }]);
     expect('duration' in rows[0]).toBe(false);
+    // The source record reports the length as UNKNOWN (0), never the node's
+    // seconds dressed up as ms.
+    expect(rows[0].source.duration).toBe(0);
   });
 
   test('the freshest csrf-ts mints the template, and an echo never mints at all', async () => {
@@ -513,10 +534,58 @@ describe('getArtistTopTracks', () => {
     await expect(resolver.getArtistTopTracks(null, {})).resolves.toEqual([]);
   });
 
-  test('not plan-gated: a Prime account still gets the artist’s popular songs', async () => {
+  test('not plan-gated: a Prime account still gets the artist’s popular songs — just no sources it can’t play', async () => {
     bridge({ mock: { tier: 'PRIME' } });
     const resolver = instantiateAmazonPlugin(axe);
-    expect(await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {})).toEqual(CONTRACT_ROWS);
+    // The purchases read is the real flow, which this bridge can't serve: it
+    // fails, so no source is attached — and the LIST still comes back, which
+    // is the point (discovery isn't gated).
+    const rows = await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {});
+    expect(bareRows(rows)).toEqual(bareRows(CONTRACT_ROWS));
+    expect(rows.every((r) => !('source' in r))).toBe(true);
+  });
+
+  test('on Unlimited every row carries its own source record', async () => {
+    bridge();
+    const resolver = instantiateAmazonPlugin(axe);
+    const rows = await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {});
+    expect(rows).toEqual(CONTRACT_ROWS);
+    // The app's own source shape, so the row plays without a resolution pass.
+    expect(rows[0].source).toMatchObject({
+      amazonAsin: SONGS[0].asin,
+      albumAsin: SONGS[0].albumAsin,
+      albumArt: SONGS[0].albumArt,
+      confidence: 0.95,
+      duration: 0
+    });
+    expect(rows[0].source.title).toBe('Wish You Were Here');
+    expect(rows[1].source.explicit).toBe(true);
+  });
+
+  test('off Music Unlimited only the bought rows carry a source', async () => {
+    bridge({ mock: { tier: 'PRIME' } });
+    const resolver = instantiateAmazonPlugin(axe);
+    resolver.getOwnedTracks = async () => ({ byAsin: new Set([SONGS[1].asin]) });
+    const rows = await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {});
+    expect(bareRows(rows)).toEqual(bareRows(CONTRACT_ROWS));
+    expect('source' in rows[0]).toBe(false);
+    expect(rows[1].source.amazonAsin).toBe(SONGS[1].asin);
+  });
+
+  test('a plan or purchases read that fails attaches no source, and still answers the list', async () => {
+    bridge({ mock: { tier: 'PRIME' } });
+    const resolver = instantiateAmazonPlugin(axe);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    resolver.getOwnedTracks = async () => { throw new Error('purchases unavailable'); };
+    let rows = await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {});
+    expect(bareRows(rows)).toEqual(bareRows(CONTRACT_ROWS));
+    expect(rows.every((r) => !('source' in r))).toBe(true);
+    // A plan that can't be read is not a licence to promise plays either.
+    resolver.getOwnedTracks = async () => ({ byAsin: new Set([SONGS[0].asin]) });
+    resolver.getPlan = async () => { throw new Error('config.json down'); };
+    rows = await resolver.getArtistTopTracks({ name: 'Pink Floyd' }, {});
+    expect(rows.every((r) => !('source' in r))).toBe(true);
+    expect(warn).toHaveBeenCalled();
   });
 
   test('the limit is the caller’s, floored at the page’s own 20 and capped at 100', async () => {
