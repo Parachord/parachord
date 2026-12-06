@@ -561,7 +561,6 @@ module.exports = {
       id: track.id,
       appleMusicId: track.appleMusicId,
       hasUrl: !!track.appleMusicUrl,
-      hasPreview: !!track.previewUrl,
     });
     var nativePlaySucceeded = false;
     if (window.electron && window.electron.musicKit && track.appleMusicId) {
@@ -644,7 +643,7 @@ module.exports = {
             }
           } else if (status.configured && !status.authorized) {
             console.log(
-              '[AppleMusic] MusicKit JS not authorized; skipping popup on non-macOS (use Settings → Apple Music → Connect to sign in via the auth window). Falling back to 30s preview.',
+              '[AppleMusic] MusicKit JS not authorized; skipping popup on non-macOS (sign in from Apple Music’s settings). Answering false so the next source plays.',
             );
           }
           if (status.configured && status.authorized) {
@@ -661,27 +660,10 @@ module.exports = {
         }
       }
     }
-    if (track.previewUrl) {
-      console.log('[AppleMusic] Trying 30-second preview in-app playback');
-      try {
-        if (!window._appleMusicPreviewAudio) {
-          window._appleMusicPreviewAudio = new Audio();
-          window._appleMusicPreviewAudio.addEventListener('ended', function () {
-            console.log('[AppleMusic] Preview ended');
-            if (window.dispatchEvent) {
-              window.dispatchEvent(new CustomEvent('applemusic-preview-ended'));
-            }
-          });
-        }
-        window._appleMusicPreviewAudio.src = track.previewUrl;
-        window._appleMusicPreviewAudio.volume = 1.0;
-        await window._appleMusicPreviewAudio.play();
-        console.log('[AppleMusic] Playing 30-second preview in-app');
-        return true;
-      } catch (audioError) {
-        console.log('[AppleMusic] Preview playback failed:', audioError);
-      }
-    }
+    // No preview fallback (2026-12): it played the track's 30 seconds and
+    // answered true, so the app counted a preview as the track and never
+    // tried another service. A play that can't be the whole track fails, and
+    // the engine plays the next source.
     console.log('[AppleMusic] All playback methods failed, returning false to try next source');
     return false;
   },

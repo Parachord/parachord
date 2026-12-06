@@ -166,7 +166,9 @@ describe('handleNext asks the rule', () => {
 describe('every caller says what moved the queue', () => {
   test('a track that ended', () => {
     expect((engine.match(/handleNextRef\.current\?\.\(false, \{ trigger: 'ended' \}\);/g) || []).length).toBe(2);
-    expect((app.match(/handleNextRef\.current\(false, \{ trigger: 'ended' \}\)/g) || []).length).toBe(6);
+    // 5 since Apple Music's 30-second preview player went (2026-12): its
+    // preview-ended handler was the sixth.
+    expect((app.match(/handleNextRef\.current\(false, \{ trigger: 'ended' \}\)/g) || []).length).toBe(5);
   });
   test('a track that couldn\'t play', () => {
     // autoSkipIfAdvancing, the skip when the no-source prompt is turned off, and one more

@@ -78,6 +78,23 @@ function clearMusicKitTokenSlots(storage) {
 }
 
 /**
+ * Remove every stored user token: the app's copy, the harvested sign-in
+ * cookies (every `music.ampwebplay.*` key the sign-in window wrote) and
+ * MusicKit's slots. For Sign out, and for a startup where Apple refused them
+ * all; the harvested copy used to stay, so the next launch offered it again.
+ * @returns {number} keys removed
+ */
+function clearStoredUserTokens(storage) {
+  let removed = 0;
+  const keys = storageKeys(storage).filter(k =>
+    k === APP_TOKEN_KEY || k.startsWith('music.ampwebplay.') || MUSICKIT_SLOT.test(k));
+  for (const key of keys) {
+    try { storage.removeItem(key); removed++; } catch (_e) { /* ignore */ }
+  }
+  return removed;
+}
+
+/**
  * Every user token on hand, best first and without repeats: the app's copy,
  * then the harvested sign-in cookie, then MusicKit's copies, then `extra`
  * (for example a token fetched from the native helper).
@@ -162,6 +179,7 @@ module.exports = {
   musicKitTokenSlots,
   syncMusicKitTokenSlots,
   clearMusicKitTokenSlots,
+  clearStoredUserTokens,
   userTokenCandidates,
   classifyStatus,
   findWorkingUserToken,

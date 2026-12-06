@@ -51,6 +51,30 @@ describe('MusicKit JS token slots', () => {
   });
 });
 
+describe('clearStoredUserTokens', () => {
+  // Sign out, and a startup where Apple refused every token, drop every copy:
+  // the app's, the harvested sign-in cookie and MusicKit's. The harvested one
+  // used to stay, so the next launch offered it again (refused: the toast
+  // again; still good after a Sign out: signed straight back in).
+  test('removes the app copy, every harvested music.ampwebplay.* key and MusicKit\'s slots', () => {
+    const s = memoryStorage({
+      musickit_user_token: 'APP',
+      'music.ampwebplay.media-user-token': 'HARVESTED',
+      'music.ampwebplay.itua': 'US',
+      'music.yr3xete537.media-user-token': 'MK',
+      musickit_developer_token: 'DEV',
+      other: 'keep',
+    });
+    expect(L.clearStoredUserTokens(s)).toBe(4);
+    expect(s.dump()).toEqual({ musickit_developer_token: 'DEV', other: 'keep' });
+    expect(L.userTokenCandidates(s)).toEqual([]);
+  });
+
+  test('empty storage is a no-op', () => {
+    expect(L.clearStoredUserTokens(memoryStorage())).toBe(0);
+  });
+});
+
 describe('userTokenCandidates', () => {
   test('app copy first, then the harvested cookie, then MusicKit\'s, then extras, without repeats', () => {
     const s = memoryStorage({
