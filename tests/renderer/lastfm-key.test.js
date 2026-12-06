@@ -543,3 +543,52 @@ describe('source check: one key chooser', () => {
     for (const f of talking) expect(known).toContain(f);
   });
 });
+
+// After the built-in key is rotated, a Last.fm session made with the previous
+// one still belongs to it: the build carries that older pair (main's
+// get-scrobbler-config, lastfmLegacyApiKey/Secret) only so those sessions keep
+// signing. Nothing new is made with it.
+describe('the previous built-in pair', () => {
+  const { createLastfmKeys: create } = require('../../src/renderer/lib/lastfm-key');
+  const NEW = { apiKey: 'new-key', apiSecret: 'new-secret' };
+  const OLD = { apiKey: 'old-key', apiSecret: 'old-secret' };
+
+  test('a session made with the old key is signed with the old pair', () => {
+    const keys = create();
+    keys.setBuiltin(NEW);
+    keys.setLegacy(OLD);
+    expect(keys.pairForKey('old-key')).toMatchObject({ apiKey: 'old-key', apiSecret: 'old-secret', own: false });
+    expect(keys.pairForKey('new-key')).toMatchObject({ apiKey: 'new-key', apiSecret: 'new-secret' });
+  });
+
+  test('a session from before the key was recorded is taken to be the old built-in one', () => {
+    const keys = create();
+    keys.setBuiltin(NEW);
+    keys.setLegacy(OLD);
+    expect(keys.storedSignedPair()).toMatchObject({ apiKey: 'old-key' });
+    keys.setOwn({ apiKey: 'mine', apiSecret: 'mine-secret' });
+    expect(keys.storedSignedPair()).toMatchObject({ apiKey: 'mine' });
+  });
+
+  test('nothing new uses it: reads and new sign-ins take the current pair', () => {
+    const keys = create();
+    keys.setBuiltin(NEW);
+    keys.setLegacy(OLD);
+    expect(keys.readPair()).toMatchObject({ apiKey: 'new-key' });
+    expect(keys.signedPair()).toMatchObject({ apiKey: 'new-key' });
+    expect(keys.isKnownKey('old-key')).toBe(true);
+  });
+
+  test('with no older pair, nothing changes', () => {
+    const keys = create();
+    keys.setBuiltin(NEW);
+    keys.setLegacy({ apiKey: null, apiSecret: null });
+    expect(keys.pairForKey('old-key')).toBeNull();
+    expect(keys.storedSignedPair()).toMatchObject({ apiKey: 'new-key' });
+  });
+
+  test('the app hands the older pair over with the built-in one', () => {
+    const app = require('fs').readFileSync(require('path').join(__dirname, '../../src/renderer/app.js'), 'utf8');
+    expect(app).toMatch(/window\.lastfmKeys\?\.setLegacy\(\{ apiKey: config\.lastfmLegacyApiKey, apiSecret: config\.lastfmLegacyApiSecret \}\)/);
+  });
+});

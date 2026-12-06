@@ -138,6 +138,8 @@ LASTFM_API_SECRET=your_shared_secret_here
 
 `LASTFM_SHARED_SECRET` is accepted as an alternative name for the secret. Get your own at https://www.last.fm/api/account/create if the shared key is rate-limited.
 
+**The built-in key isn't in the source.** Release builds get it from the `LASTFM_API_KEY` and `LASTFM_API_SECRET` GitHub secrets (`scripts/write-lastfm-keys.js` writes `resources/keys/lastfm.json`, which is gitignored and bundled with the app). A build from source with neither that file nor a `.env` pair has no built-in key, so Last.fm works there only with a key of your own (the Last.fm plug-in's Advanced settings, or `.env`). After the built-in key is rotated, `LASTFM_LEGACY_API_KEY` / `LASTFM_LEGACY_API_SECRET` carry the previous pair, which only signs the Last.fm sessions made with it.
+
 **Your own key needs Last.fm Pro.** From 1 December 2026 a Last.fm API key only works while the account that owns it has Last.fm Pro ([announcement](https://support.last.fm/t/api-keys-will-require-pro-from-1st-december/121030)). That applies to a key in `.env` and to one entered in the Last.fm plug-in's Advanced settings. If Last.fm turns down a key entered in Settings, Parachord reads with its built-in key until you save your keys again or relaunch, and says so (see "Last.fm's API key" in [docs/architecture/scrobbling.md](../architecture/scrobbling.md)). Scrobbling keeps the key your Last.fm sign-in was made with; if Last.fm turns that key down twice in a row, you'll be asked to sign in to Last.fm again, and no scrobble is lost.
 
 ---

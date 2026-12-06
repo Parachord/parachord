@@ -191,12 +191,14 @@ A file descriptor opened at line 66 is not closed in the `catch` block at line 1
 **File:** `main.js:1649-1652`
 
 ```js
-const FALLBACK_LASTFM_API_KEY = '3b09ef20686c217dbd8e2e8e5da1ec7a';
-const FALLBACK_LASTFM_API_SECRET = '37d8a3d50b2aa55124df13256b7ec929';
+const FALLBACK_LASTFM_API_KEY = '<redacted>';
+const FALLBACK_LASTFM_API_SECRET = '<redacted>';
 const FALLBACK_SPOTIFY_CLIENT_ID = 'c040c0ee133344b282e6342198bcbeea';
 ```
 
 API keys and secrets are hardcoded in source. While the Spotify client ID is safe to expose with PKCE, the Last.fm API secret should not be in source code as it's used for request signing.
+
+**Last.fm: fixed (2026-12).** The built-in Last.fm key and secret are no longer in the source. The release build writes them from GitHub secrets into `resources/keys/lastfm.json` (gitignored, bundled as `keys/`), and `main-process/lastfm-credentials.js` reads that file or a developer's `.env`. The pair that was here is in the repository's history, so it is being retired: a new pair replaces it, and the old one is kept only to sign the Last.fm sessions made with it until it is deleted on Last.fm. A desktop app can't hide a key it ships (it can be read back out of the installed app), so this keeps it out of the public repo, not out of reach.
 
 ### H13. `webviewTag: true` in BrowserWindow Configuration
 

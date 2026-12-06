@@ -77,6 +77,10 @@ const clean = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 function createLastfmKeys() {
   let own = { apiKey: null, apiSecret: null };
   let builtin = { apiKey: null, apiSecret: null };
+  // The previous built-in pair, after a rotation of the app's key: only for
+  // signing the sessions made with it (pairForKey, storedSignedPair). Never
+  // used for a read or a new sign-in (main-process/lastfm-credentials.js).
+  let legacy = { apiKey: null, apiSecret: null };
   // Keys of the person's from earlier in the session: a URL built with one
   // is still ours to re-key.
   const pastOwnKeys = new Set();
@@ -91,6 +95,8 @@ function createLastfmKeys() {
   const ownRefused = () => !!own.apiKey && own.apiKey === refusedKey;
   const ownPair = () => ({ apiKey: own.apiKey, apiSecret: own.apiSecret, own: true });
   const builtinPair = () => ({ apiKey: builtin.apiKey, apiSecret: builtin.apiSecret, own: false });
+  const legacyPair = () => ({ apiKey: legacy.apiKey, apiSecret: legacy.apiSecret, own: false, legacy: true });
+  const hasLegacy = () => !!(legacy.apiKey && legacy.apiSecret && legacy.apiKey !== builtin.apiKey);
   const emit = (set) => {
     for (const cb of Array.from(set)) {
       try { cb(ownRefused()); } catch (_e) { /* a listener's failure isn't the request's */ }
@@ -118,6 +124,10 @@ function createLastfmKeys() {
         apiSecret: clean(pair && pair.apiSecret) || builtin.apiSecret,
       };
     },
+    // The previous built-in pair (both or neither), from main at launch.
+    setLegacy(pair) {
+      legacy = { apiKey: clean(pair && pair.apiKey), apiSecret: clean(pair && pair.apiSecret) };
+    },
     // Saving the keys again (say after buying Pro) tries them again at once.
     clearRefusal() {
       refusedKey = null;
@@ -140,13 +150,17 @@ function createLastfmKeys() {
       if (!apiKey) return null;
       if (apiKey === own.apiKey && own.apiSecret) return ownPair();
       if (apiKey === builtin.apiKey && builtin.apiSecret) return builtinPair();
+      if (hasLegacy() && apiKey === legacy.apiKey) return legacyPair();
       return null;
     },
     // The pair a session from before sessionApiKey was recorded was most
     // likely made with: what signedPair() was before any refusal (a read's
-    // refusal must not move a session onto another key).
+    // refusal must not move a session onto another key). Such a session
+    // predates the key rotation, so off the person's own key it is the
+    // previous built-in pair's, when this build carries one.
     storedSignedPair() {
-      return own.apiKey && own.apiSecret ? ownPair() : builtinPair();
+      if (own.apiKey && own.apiSecret) return ownPair();
+      return hasLegacy() ? legacyPair() : builtinPair();
     },
     apiKey() {
       return keys.readPair().apiKey;
@@ -155,7 +169,7 @@ function createLastfmKeys() {
     // session, or the built-in one). The fetch interceptor only touches
     // requests made with one of these.
     isKnownKey(key) {
-      return !!key && (key === own.apiKey || key === builtin.apiKey || pastOwnKeys.has(key));
+      return !!key && (key === own.apiKey || key === builtin.apiKey || (hasLegacy() && key === legacy.apiKey) || pastOwnKeys.has(key));
     },
     // True while the person's saved key is the one turned down this session.
     ownKeyRefused: ownRefused,

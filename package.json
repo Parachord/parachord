@@ -143,7 +143,8 @@
         "from": "resources/keys/",
         "to": "keys/",
         "filter": [
-          "*.p8"
+          "*.p8",
+          "lastfm.json"
         ]
       }
     ],
