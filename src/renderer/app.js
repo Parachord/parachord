@@ -33947,7 +33947,7 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
         showConfirmDialog({
           type: 'error',
           title: 'Couldn’t connect to Apple Music',
-          message: 'This copy of Parachord has no MusicKit developer token, so it can’t sign in to Apple Music. Add one under Advanced in Settings › Plug-Ins › Apple Music, or use a release build of Parachord.'
+          message: 'This copy of Parachord has no MusicKit developer token, so it can’t sign in to Apple Music. Release builds of Parachord include one, so you don’t need your own there. To sign in from this copy, add a token under Advanced in Settings › Plug-Ins › Apple Music.'
         });
         return;
       }

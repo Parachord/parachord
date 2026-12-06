@@ -78,6 +78,8 @@ describe('Sign in without a developer token says why instead of opening the wind
     expect(guard).toContain('if (!developerToken) {');
     expect(guard).toContain('MusicKit developer token');
     expect(guard).toContain('Advanced in Settings › Plug-Ins › Apple Music');
+    // A release build carries the token: nobody needs their own there.
+    expect(guard).toContain('Release builds of Parachord include one');
     expect(guard).toContain('return;');
   });
 });
