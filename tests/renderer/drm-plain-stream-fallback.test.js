@@ -11,13 +11,13 @@ const path = require('path');
 
 const scoring = require('../../sync-providers/confidence-scoring');
 
-function engineWith({ resolvers, current, position = 42, wasPlaying = true }) {
+function engineWith({ resolvers, current, position = 42, wasPlaying = true, widevineIds = null, trackSources = {} }) {
   global.React = require('react');
   global.ReactDOM = require('react-dom');
   const ReactDOMServer = require('react-dom/server');
   global.window = global.window || {};
   global.window.ConfidenceScoring = scoring;
-  global.window.resolverLabelById = (id) => ({ drmplug: 'Amazon Music' }[id] || id);
+  global.window.resolverLabelById = (id) => ({ drmplug: 'Amazon Music', spotify: 'Spotify' }[id] || id);
   global.window.__parachordNotePlanRefusal = jest.fn(() => 'Amazon Music needs Music Unlimited.');
 
   const { usePlaybackEngine } = require('../../src/renderer/hooks/use-playback-engine.js');
@@ -70,7 +70,7 @@ function engineWith({ resolvers, current, position = 42, wasPlaying = true }) {
       resolveTrackRef: ref(async () => ({})),
       confidenceForSourceRef: ref((target, source) => scoring.calculateConfidence(target, source)),
       isHtml5StreamResolver: () => false,
-      isWidevineResolver: (id) => ids.includes(id),
+      isWidevineResolver: (id) => (widevineIds ? widevineIds.includes(id) : ids.includes(id)),
       findLoadedResolver: (id) => resolvers.find((r) => r.id === id),
       usesSharedAudio: () => false,
       embedPlayerKind: () => null,
@@ -84,7 +84,7 @@ function engineWith({ resolvers, current, position = 42, wasPlaying = true }) {
       startAutoAdvancePollingRef: ref(noop),
     },
     enrichment: {
-      trackSources: {},
+      trackSources,
       queueTrackSources: jest.fn(),
       lookupMbidMapper: async () => null,
       enrichTrackWithMbid: noop,
@@ -119,7 +119,7 @@ function engineWith({ resolvers, current, position = 42, wasPlaying = true }) {
     return null;
   };
   ReactDOMServer.renderToStaticMarkup(global.React.createElement(Probe));
-  return { handlePlay, widevine, setCurrentTrack, showConfirmDialog, showToast, pendingStartPositionRef, trackNeedsExplicitStart };
+  return { handlePlay, widevine, setCurrentTrack, showConfirmDialog, showToast, pendingStartPositionRef, trackNeedsExplicitStart, trackSources };
 }
 
 
@@ -189,6 +189,71 @@ describe('handlePlay: the DRM stream didn\'t start, the plug-in\'s plain stream 
     await e.handlePlay(track);
     await settle();
     expect(e.showConfirmDialog).toHaveBeenCalledWith(expect.objectContaining({ title: 'Couldn’t play the track' }));
+  });
+});
+
+describe('handlePlay: failed Widevine play falls back to another playable source (#1753)', () => {
+  const altPlugin = (id = 'altplug') => ({
+    id, name: id === 'spotify' ? 'Spotify' : 'Alt Service',
+    capabilities: { resolve: true, stream: true },
+    play: jest.fn(async () => true),
+  });
+  const altSource = { id: 'alt-1', artist: 'Kara Jackson', title: 'no fun', confidence: 1 };
+
+  test('when DRM fails and another active source is present, falls back instead of showing Couldn’t play', async () => {
+    const plugin = drmPlugin({ manifest: async () => { throw refusal('playback-failed', 'widevine failed'); }, streamUrl: async () => null });
+    const alt = altPlugin('spotify');
+    const e = engineWith({
+      resolvers: [plugin, alt], widevineIds: ['drmplug'], current: null, position: 0, wasPlaying: false,
+    });
+    await e.handlePlay({
+      ...track,
+      sources: { ...track.sources, spotify: altSource },
+    });
+    await settle();
+    expect(plugin.getStreamUrl).toHaveBeenCalledTimes(1);
+    expect(alt.play).toHaveBeenCalledTimes(1);
+    expect(e.showConfirmDialog).not.toHaveBeenCalled();
+    expect(e.showToast).toHaveBeenCalledWith(expect.stringMatching(/Amazon Music couldn’t play this track\. Playing via Spotify\./), 'info');
+    expect(committed(e.setCurrentTrack).pop()).toMatchObject({ id: 'bought', _activeResolver: 'spotify' });
+  });
+
+  test('falls back even without getStreamUrl, and does not re-try the failed DRM source from trackSources', async () => {
+    const plugin = drmPlugin({ manifest: async () => { throw refusal('playback-failed', 'widevine failed'); } });
+    const alt = altPlugin('spotify');
+    const sharedSources = { bought: { drmplug: track.sources.drmplug, spotify: altSource } };
+    const e = engineWith({
+      resolvers: [plugin, alt], widevineIds: ['drmplug'], trackSources: sharedSources,
+      current: null, position: 0, wasPlaying: false,
+    });
+    await e.handlePlay({ ...track, sources: { drmplug: track.sources.drmplug } });
+    await settle();
+    expect(plugin.getPlaybackManifest).toHaveBeenCalledTimes(1);
+    expect(alt.play).toHaveBeenCalledTimes(1);
+    expect(e.showConfirmDialog).not.toHaveBeenCalled();
+    expect(committed(e.setCurrentTrack).pop()).toMatchObject({ id: 'bought', _activeResolver: 'spotify' });
+  });
+
+  test('picks up sources resolved in trackSources while Widevine was in flight', async () => {
+    const sharedSources = {};
+    const plugin = drmPlugin({
+      manifest: async () => {
+        // Simulate background resolveTrack finishing while startWidevine awaits.
+        sharedSources.bought = { drmplug: track.sources.drmplug, spotify: altSource };
+        throw refusal('playback-failed', 'widevine failed');
+      },
+      streamUrl: async () => null,
+    });
+    const alt = altPlugin('spotify');
+    const e = engineWith({
+      resolvers: [plugin, alt], widevineIds: ['drmplug'], trackSources: sharedSources,
+      current: null, position: 0, wasPlaying: false,
+    });
+    await e.handlePlay({ ...track, sources: { drmplug: track.sources.drmplug } });
+    await settle();
+    expect(alt.play).toHaveBeenCalledTimes(1);
+    expect(e.showConfirmDialog).not.toHaveBeenCalled();
+    expect(committed(e.setCurrentTrack).pop()).toMatchObject({ id: 'bought', _activeResolver: 'spotify' });
   });
 });
 
