@@ -54,6 +54,43 @@ describe('similarProviders', () => {
     expect(similarProviders(loader, 'nope', base)).toEqual([]);
     expect(similarProviders(null, 'similarArtists', base)).toEqual([]);
   });
+
+  test('artistTopTracks puts meta-services before content plug-ins (only this capability)', () => {
+    // Last.fm (built-in key) and ListenBrainz answer artistTopTracks before
+    // active content plug-ins like Amazon Music, so Amazon is only asked as
+    // fallback when neither answers (e.g. Last.fm switched off). Other
+    // capabilities (such as artistReleases) keep active content plug-ins first.
+    const content = fakeLoader([
+      { id: 'amazonmusic', capabilities: { artistTopTracks: true, artistReleases: true } },
+      { id: 'lastfm', capabilities: { artistTopTracks: true, artistReleases: true } },
+      { id: 'listenbrainz', capabilities: { artistTopTracks: true } },
+    ]);
+    const opts = {
+      activeIds: ['amazonmusic'],
+      order: ['amazonmusic', 'listenbrainz', 'lastfm'],
+      metaIds: ['lastfm', 'listenbrainz'],
+    };
+    expect(similarProviders(content, 'artistTopTracks', opts).map((r) => r.id)).toEqual(['listenbrainz', 'lastfm', 'amazonmusic']);
+    // When meta-services aren't listed in `order` (as in the app's resolverOrder),
+    // they still lead in loader order ahead of active content plug-ins.
+    expect(similarProviders(content, 'artistTopTracks', { ...opts, order: ['amazonmusic'] }).map((r) => r.id))
+      .toEqual(['lastfm', 'listenbrainz', 'amazonmusic']);
+    // With Last.fm and ListenBrainz switched off, Amazon answers.
+    expect(similarProviders(content, 'artistTopTracks', {
+      ...opts,
+      isOff: (id) => id === 'lastfm' || id === 'listenbrainz',
+    }).map((r) => r.id)).toEqual(['amazonmusic']);
+    // Switched off by its "Use metadata from" switch (#1505): not asked.
+    expect(similarProviders(content, 'artistTopTracks', {
+      ...opts,
+      isOff: (id) => id === 'amazonmusic',
+    }).map((r) => r.id)).toEqual(['listenbrainz', 'lastfm']);
+    // A music plug-in that isn't on is not asked (it can't play or search).
+    expect(similarProviders(content, 'artistTopTracks', { ...opts, activeIds: [] }).map((r) => r.id))
+      .toEqual(['listenbrainz', 'lastfm']);
+    // artistReleases keeps content plug-ins ahead of meta-services.
+    expect(similarProviders(content, 'artistReleases', opts).map((r) => r.id)).toEqual(['amazonmusic', 'lastfm']);
+  });
 });
 
 describe('askEach', () => {
@@ -109,6 +146,29 @@ describe('askInTurn', () => {
     const out = await askInTurn(providers, async (p) => { asked.push(p.id); done = true; return null; }, { stop: () => done });
     expect(asked).toEqual(['a']);
     expect(out.stopped).toBe(true);
+  });
+
+  test('askInTurn with non-empty accept stops before Amazon when Last.fm answers, and falls back when it does not', async () => {
+    const providers = [{ id: 'lastfm' }, { id: 'listenbrainz' }, { id: 'amazonmusic' }];
+    const called = [];
+    const hit = await askInTurn(providers, async (p) => {
+      called.push(p.id);
+      if (p.id === 'lastfm') return [{ title: 'Creep', artist: 'Radiohead' }];
+      return [{ title: 'Karma Police', artist: 'Radiohead' }];
+    }, { accept: (v) => Array.isArray(v) && v.length > 0 });
+    expect(called).toEqual(['lastfm']);
+    expect(hit.answer.id).toBe('lastfm');
+
+    const fallbackCalled = [];
+    const fallback = await askInTurn(providers, async (p) => {
+      fallbackCalled.push(p.id);
+      if (p.id === 'lastfm') return [];
+      if (p.id === 'listenbrainz') throw new Error('signed out');
+      return [{ title: 'Time', artist: 'Pink Floyd' }];
+    }, { accept: (v) => Array.isArray(v) && v.length > 0 });
+    expect(fallbackCalled).toEqual(['lastfm', 'listenbrainz', 'amazonmusic']);
+    expect(fallback.answer).toEqual({ id: 'amazonmusic', value: [{ title: 'Time', artist: 'Pink Floyd' }] });
+    expect(fallback.failed).toBe(false);
   });
 
   test('failed only when nobody answered at all', async () => {
@@ -242,7 +302,7 @@ describe('no similar-music call by service name in the renderer', () => {
     const app = read('app.js');
     expect(app).not.toMatch(/getLastfmSimilarArtists|getListenBrainzSimilarArtists/);
     expect(app).toMatch(/similarProviders\(resolverLoaderRef\.current, capability/);
-    expect(app).toMatch(/askEach\(similarProvidersFor\('artistTopTracks'\)/);
+    expect(app).toMatch(/askInTurn\(similarProvidersFor\('artistTopTracks'\)/);
     // The artist page's discography fallback asks the plug-ins in turn (#1539)
     expect(app).toMatch(/askInTurn\(similarProvidersFor\('artistReleases'\)/);
     expect(app).not.toMatch(/fetchArtistFrom(Spotify|MusicKit|Lastfm|Discogs)\b/);
