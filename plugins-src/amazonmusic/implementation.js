@@ -1,4 +1,4 @@
-// Source of truth for plugins/amazonmusic.axe v1.28.0.
+// Source of truth for plugins/amazonmusic.axe v1.29.0.
 // Imported from the .axe by `node scripts/build-axes.js --import`.
 // Edit here, bump manifest.version in manifest.json, then run `node scripts/build-axes.js`.
 // The functions materialize fully isolated (resolver-loader.js uses
@@ -3666,6 +3666,9 @@ module.exports = {
     this._lovesEntry = null;
     this._lovesList = null;
     this._lovesOwnedFailedAt = null;
+    // The top-songs list's purchases read (plugin 1.28.x): the same remembered
+    // failure, for the same reason — and it belongs to the account too.
+    this._topSongsOwnedFailedAt = null;
     this._csrfHarvest = null;
     this._configRead = null;
     return finalPost;
@@ -5477,10 +5480,11 @@ module.exports = {
   //
   // NOT plan-gated: this is discovery, like the album catalog, artist photos
   // and the recommendations — a Prime account's artist page still lists its
-  // popular songs. The rows carry no source, so what plays is chosen per
-  // track by the app's own resolution (on Prime that means the account's
-  // bought tracks, through the plug-in's plan-gated search), never a promise
-  // this plug-in cannot keep.
+  // popular songs. What plays is the plan's own business: a row carries its
+  // `source` only when this account can play it (playableTopSongSources —
+  // everything on Music Unlimited, the bought tracks off it), and a row
+  // without one is resolved per track by the app exactly as a Last.fm list
+  // is. Never a promise this plug-in cannot keep.
   getArtistTopTracks: async function (artist, config) {
     try {
       if (!this.hostBridge('webSession')) {
@@ -5521,7 +5525,9 @@ module.exports = {
       if (cached && Date.now() - cached.fetchedAt < lib.TOP_SONGS_CACHE_TTL_MS
         && (cached.complete || cached.rows.length >= limit)) {
         console.log('[Amazon] top tracks for ' + name + ' (' + asin + ') from the cache: ' + cached.rows.length);
-        return cached.rows.slice(0, limit).map((t) => this.topSongsContractRow(t));
+        const cachedRows = cached.rows.slice(0, limit);
+        const cachedSources = await this.playableTopSongSources(cachedRows);
+        return cachedRows.map((t) => this.topSongsContractRow(t, cachedSources.get(t.asin) || null));
       }
       const answer = await this.topSongs(asin, limit);
       // A SKIP (null): the job waited past the page-flow budget, so this ask
@@ -5533,8 +5539,10 @@ module.exports = {
       // popular list is a real answer, and re-asking on every Play would pay
       // a page load each time. Failures threw above and cache nothing.
       this.rememberTopSongs(asin, answer.rows, answer.complete);
-      console.log('[Amazon] top tracks for ' + name + ' (' + asin + '): ' + answer.rows.length);
-      return answer.rows.slice(0, limit).map((t) => this.topSongsContractRow(t));
+      const rows = answer.rows.slice(0, limit);
+      const sources = await this.playableTopSongSources(rows);
+      console.log('[Amazon] top tracks for ' + name + ' (' + asin + '): ' + answer.rows.length + ', ' + sources.size + ' playable source(s)');
+      return rows.map((t) => this.topSongsContractRow(t, sources.get(t.asin) || null));
     } catch (error) {
       if (error && error.notReady) throw error;
       var reason = error && error.reason;
@@ -5755,17 +5763,98 @@ module.exports = {
   },
 
   // One row of the capability's answer, from a parsed TopSongsPage track.
-  // The contract's own fields only (resolver-loader.js getArtistTopTracks, and
-  // findArtistTopTracks maps title, artist, album, duration, listens, mbid),
-  // so both the cached read and a cold one answer the same shape.
+  // The contract's fields (resolver-loader.js getArtistTopTracks, and
+  // findArtistTopTracks maps title, artist, album, duration, listens, mbid and
+  // attaches `source` under this plug-in's id), so both the cached read and a
+  // cold one answer the same shape.
   //
   // `duration` is deliberately absent: these nodes carry no length at all (a
   // search's edges do, in SECONDS — not this contract's ms), so there is
   // nothing to report, and a blank length the playbar repairs beats a wrong
   // one. `listens` is absent for the same reason (Amazon ranks the list but
   // publishes no counts on it), and `mbid` because Amazon's ids are ASINs.
-  topSongsContractRow: function (track) {
-    return { title: track.title, artist: track.artist, album: track.album || '' };
+  //
+  // `source` is the row's own source record when this account can play it
+  // (playableTopSongSources): the app then plays from Amazon without a
+  // resolution pass, and its absence is the honest answer for an account that
+  // can't (a Prime account's unbought rows), not a claim.
+  topSongsContractRow: function (track, source = null) {
+    const row = { title: track.title, artist: track.artist, album: track.album || '' };
+    if (source) row.source = source;
+    return row;
+  },
+
+  // Which of an artist's popular songs this account can play from Amazon RIGHT
+  // NOW, as each row's source record (a Map by ASIN).
+  //
+  // The plan's own rule decides, never a guess: on Music Unlimited every row
+  // (the plan plays the catalogue), and off it only the account's bought
+  // tracks — read from the plug-in's OWN purchases list, never from the node's
+  // `purchaseContext.isPurchased`, which reads false even for bought tracks
+  // (#1494's finding: Amazon's search never says what the account owns). A
+  // purchases read that fails attaches NO source at all: the rows stay plain
+  // rows the app resolves per track, which is exactly what happened on Prime
+  // before a list existed, and never a promise this plug-in can't keep ("a
+  // source on a row is a promise this plug-in plays it", the loves rule).
+  //
+  // The record is the shape the app's own resolution would have stored — the
+  // resolver's row plus `confidence` (1.0 is a direct-ID match; 0.95 is
+  // artist+title validated, which is what an entry in the service's own
+  // ranked list is, and the floor the source icons dim below, so these never
+  // render dimmed). `duration: 0` means UNKNOWN here, exactly as a search row
+  // does: the engine reads the real length as it plays.
+  playableTopSongSources: async function (rows) {
+    const lib = this.requireLib();
+    const list = Array.isArray(rows) ? rows : [];
+    const out = new Map();
+    if (!list.length) return out;
+    let plan = null;
+    try {
+      plan = await this.getPlan();
+    } catch (error) {
+      // A plan that can't be read is not a licence to promise plays: no
+      // sources, the rows resolve per track.
+      console.warn('[Amazon] top tracks: plan read failed (' + ((error && error.code) || (error && error.message) || error) + '); attaching no sources');
+      return out;
+    }
+    let owned = null;
+    if (plan !== 'unlimited') {
+      // The loves flow's remembered failure (PLAN_UNKNOWN_TTL_MS): a read that
+      // just failed is not retried for every Play, let alone for each of
+      // Spinoff's top-ups — that queue is the same page-flow chain a play
+      // waits on.
+      const failedAt = this._topSongsOwnedFailedAt;
+      if (failedAt != null && Date.now() - failedAt < lib.PLAN_UNKNOWN_TTL_MS) {
+        owned = new Set();
+      } else {
+        try {
+          owned = (await this.getOwnedTracks()).byAsin;
+          this._topSongsOwnedFailedAt = null;
+        } catch (error) {
+          this._topSongsOwnedFailedAt = Date.now();
+          console.warn('[Amazon] top tracks: purchases read failed (' + ((error && error.code) || (error && error.message) || error) + '), so no row carries an Amazon source for ' + Math.round(lib.PLAN_UNKNOWN_TTL_MS / 1000) + 's');
+          return out;
+        }
+      }
+    }
+    for (const t of list) {
+      if (!t || !t.asin) continue;
+      if (owned && !owned.has(t.asin)) continue;
+      out.set(t.asin, {
+        id: 'amazonmusic-' + t.asin,
+        title: t.title,
+        artist: t.artist,
+        album: t.album || '',
+        duration: 0,
+        sources: ['amazonmusic'],
+        amazonAsin: t.asin,
+        albumAsin: t.albumAsin || null,
+        albumArt: t.albumArt || null,
+        explicit: !!t.explicit,
+        confidence: 0.95
+      });
+    }
+    return out;
   },
 
   // The queued page flow behind topSongs: load the artist's popular-songs page

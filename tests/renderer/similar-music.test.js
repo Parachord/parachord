@@ -303,6 +303,14 @@ describe('no similar-music call by service name in the renderer', () => {
     expect(app).not.toMatch(/getLastfmSimilarArtists|getListenBrainzSimilarArtists/);
     expect(app).toMatch(/similarProviders\(resolverLoaderRef\.current, capability/);
     expect(app).toMatch(/askInTurn\(similarProvidersFor\('artistTopTracks'\)/);
+    // A plug-in that ranks its own catalogue may hand back each row's source
+    // (the capability contract's optional `source`): the app attaches it under
+    // that plug-in's id and still runs every row through resolveTrack so the
+    // remaining active services are queried too.
+    expect(app).toMatch(/sources: t\.source && typeof t\.source === 'object'/);
+    expect(app).toMatch(/\(t\.source\b[^)]*\)\s*\n?\s*\? \{ \[answer\.id\]: \{ \.\.\.t\.source \} \}/);
+    expect(app).toMatch(/const playArtistTopTracks[\s\S]{0,600}resolveTopTracks\(tracks, name/);
+    expect(app).toMatch(/queue-artist-top-tracks[\s\S]{0,400}resolveTopTracksRef\.current\?\.\(tracks, name/);
     // The artist page's discography fallback asks the plug-ins in turn (#1539)
     expect(app).toMatch(/askInTurn\(similarProvidersFor\('artistReleases'\)/);
     expect(app).not.toMatch(/fetchArtistFrom(Spotify|MusicKit|Lastfm|Discogs)\b/);
@@ -317,5 +325,365 @@ describe('no similar-music call by service name in the renderer', () => {
     expect(app.match(/axe\.capabilities\?\.artistTopTracks && axe\.implementation\?\.getArtistTopTracks/g)).toHaveLength(2);
     expect(app.match(/axe\.capabilities\?\.artistReleases && axe\.implementation\?\.getArtistReleases/g)).toHaveLength(2);
     expect(app.match(/axe\.capabilities\?\.biography && axe\.implementation\?\.getArtistBio/g)).toHaveLength(2);
+  });
+});
+
+describe('top-tracks row with an Amazon source resolves missing active services and plays by source order (#1753)', () => {
+  const scoring = require('../../sync-providers/confidence-scoring');
+  const { isMiss, newMiss, isStaleMiss } = require('../../src/renderer/lib/cached-miss');
+  const { resolversToAskAgain, nextUnanswered } = require('../../src/renderer/lib/unanswered-resolvers');
+  const { skipsLocalFill } = require('../../src/renderer/lib/enrichment-gate');
+  const { usePlaybackEngine } = require('../../src/renderer/hooks/use-playback-engine');
+
+  const appSrc = fs.readFileSync(path.join(__dirname, '../../src/renderer/app.js'), 'utf8');
+  const start = appSrc.indexOf('const resolveTrack = async');
+  const end = appSrc.indexOf('// Keep resolveTrackRef in sync', start);
+  const fnText = appSrc.slice(start, end).replace(/^const resolveTrack = /, '').trim().replace(/;$/, '');
+
+  beforeAll(() => {
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterAll(() => jest.restoreAllMocks());
+
+  test('asks only the two other active services, merges all three, and plays in resolverOrder', async () => {
+    const amazonSource = {
+      id: 'amz-track-1', artist: 'Pink Floyd', title: 'Wish You Were Here',
+      album: 'Wish You Were Here', amazonAsin: 'B00AMZ001', confidence: 0.95,
+    };
+    const row = {
+      id: 'amazonmusic-pinkfloyd-wishyouwerehere-0',
+      title: 'Wish You Were Here',
+      artist: 'Pink Floyd',
+      album: 'Wish You Were Here',
+      sources: { amazonmusic: amazonSource },
+    };
+
+    const amazonmusic = {
+      id: 'amazonmusic', name: 'Amazon Music', version: '1.29.0',
+      capabilities: { resolve: true, widevine: true },
+      resolve: jest.fn(async () => null),
+      play: jest.fn(async () => true),
+      getPlaybackManifest: jest.fn(async () => ({ manifest: '<MPD/>', type: 'dash', drm: 'widevine', context: {} })),
+      relayLicense: () => 'x',
+    };
+    const applemusic = {
+      id: 'applemusic', name: 'Apple Music', version: '1.5.0',
+      capabilities: { resolve: true, stream: true },
+      resolve: jest.fn(async () => ({
+        id: 'am-1', artist: 'Pink Floyd', title: 'Wish You Were Here', album: 'Wish You Were Here', appleMusicId: 'am-1',
+      })),
+      play: jest.fn(async () => true),
+    };
+    const spotify = {
+      id: 'spotify', name: 'Spotify', version: '1.3.0',
+      capabilities: { resolve: true, stream: true },
+      resolve: jest.fn(async () => ({
+        id: 'sp-1', artist: 'Pink Floyd', title: 'Wish You Were Here', album: 'Wish You Were Here', spotifyUri: 'spotify:track:1', spotifyId: '1',
+      })),
+      play: jest.fn(async () => true),
+    };
+    const resolvers = [applemusic, spotify, amazonmusic];
+    const order = ['applemusic', 'spotify', 'amazonmusic'];
+    const ref = (current) => ({ current });
+    const DAY = 24 * 60 * 60 * 1000;
+    const emitted = {};
+    const scope = {
+      trackSourcesCache: ref({}),
+      markTrackSourcesDirty: jest.fn(),
+      isStaleLocalSource: () => false,
+      withoutStaleLocalSource: (s) => s,
+      libraryFilePathsRef: ref(new Set()),
+      getResolverSettingsHash: () => 'hash',
+      activeResolversRef: ref(order),
+      resolverOrderRef: ref(order),
+      loadedResolversRef: ref(resolvers),
+      playbackResolversRef: ref(order),
+      isLocalResolver: () => false,
+      CACHE_TTL: { trackSources: 7 * DAY, persistedSources: 30 * DAY },
+      CACHE_SCHEMA_VERSION: 2,
+      resolversToAskAgain, nextUnanswered, isMiss, newMiss, isStaleMiss, skipsLocalFill,
+      DEBUG_RESOLUTION: false,
+      queueTrackSources: jest.fn((id, srcs) => { emitted[id] = srcs; }),
+      whileLooking: (_id, _n, work) => work,
+      confidenceForSource: (target, source) => scoring.calculateConfidence(target, source),
+      validateCachedSources: jest.fn(),
+      pickResolveAnswer: require('../../sync-providers/resolve-answer').pickResolveAnswer,
+      pickTrackIsrc: () => null,
+      collectionTracksRef: ref([]),
+      queueCollectionSourceUpdate: jest.fn(),
+      selectedPlaylistRef: ref(null),
+      queuePlaylistSourceUpdate: jest.fn(),
+      getResolverConfig: async () => ({}),
+      calculateConfidence: scoring.calculateConfidence,
+      MIN_CONFIDENCE_THRESHOLD: scoring.MIN_CONFIDENCE_THRESHOLD,
+      sourceFromUrlHint: async () => null,
+      resolverLoaderRef: ref(null),
+      resolverBlocklistRef: ref([]),
+      sourceBlockId: () => null,
+      setCurrentQueue: jest.fn(),
+      window: {},
+    };
+    const resolveTrack = new Function('scope', `with (scope) { return (${fnText}); }`)(scope);
+
+    const resolved = await resolveTrack(row, 'Pink Floyd', { isQueueResolution: true });
+    // Amazon was already counted; only Apple Music and Spotify are queried.
+    expect(amazonmusic.resolve).not.toHaveBeenCalled();
+    expect(applemusic.resolve).toHaveBeenCalledTimes(1);
+    expect(spotify.resolve).toHaveBeenCalledTimes(1);
+    expect(Object.keys(resolved).sort()).toEqual(['amazonmusic', 'applemusic', 'spotify']);
+    expect(emitted[row.id]).toEqual(expect.objectContaining({
+      amazonmusic: expect.objectContaining({ amazonAsin: 'B00AMZ001' }),
+      applemusic: expect.objectContaining({ appleMusicId: 'am-1' }),
+      spotify: expect.objectContaining({ spotifyId: '1' }),
+    }));
+
+    // Real handlePlay plays according to the user's resolverOrder (Apple Music #1),
+    // not Amazon's list.
+    global.React = require('react');
+    global.ReactDOM = require('react-dom');
+    const ReactDOMServer = require('react-dom/server');
+    global.window = global.window || {};
+    global.window.ConfidenceScoring = scoring;
+    global.window.resolverLabelById = (id) => ({ applemusic: 'Apple Music', spotify: 'Spotify', amazonmusic: 'Amazon Music' }[id] || id);
+    const noop = () => {};
+    const setCurrentTrack = jest.fn();
+    const audioEl = { volume: 1, currentTime: 0, duration: 0, play: jest.fn(async () => {}), pause: jest.fn(), load: jest.fn(), addEventListener: jest.fn(), removeEventListener: jest.fn() };
+    let handlePlay;
+    const Probe = () => {
+      handlePlay = usePlaybackEngine({
+        volume: { volumeRef: ref(80), isMutedRef: ref(false), resolverVolumeOffsets: {}, getEffectiveVolume: (x) => x, setSpotifyVolume: noop },
+        queue: {
+          currentTrack: null, currentTrackRef: ref(null), currentQueueRef: ref([]), setCurrentTrack, setCurrentQueue: noop,
+          playbackContext: null, setPlaybackContext: noop, playHistoryRef: ref([]), playRequestedRef: ref(false),
+          shuffleModeRef: ref(false), originalQueueRef: ref([]), repeatModeRef: ref('off'), playedSinceWrapRef: ref(false),
+        },
+        ctx: {
+          resolvers: {
+            loadedResolversRef: ref(resolvers), activeResolversRef: ref(order), resolverOrderRef: ref(order),
+            resolverBlocklistRef: ref([]), resolverConfigCache: ref({}), getResolverConfigRef: ref(async () => ({})),
+            resolveTrackRef: ref(async () => ({})),
+            confidenceForSourceRef: ref((target, source) => scoring.calculateConfidence(target, source)),
+            isHtml5StreamResolver: () => false, isWidevineResolver: (id) => id === 'amazonmusic',
+            findLoadedResolver: (id) => resolvers.find((r) => r.id === id),
+            usesSharedAudio: () => false, embedPlayerKind: () => null,
+            resolveTracksInBackground: noop, buildProtocolFetchHeaders: noop,
+            findSimilarTracksRef: ref(null), findSimilarArtistsRef: ref(null),
+            getArtistTopTracksRef: ref(), keyForSpinoffDedupRef: ref(), refreshSpotifyTokenRef: ref(), startAutoAdvancePollingRef: ref(noop),
+          },
+          enrichment: {
+            trackSources: emitted, queueTrackSources: jest.fn(), lookupMbidMapper: async () => null,
+            enrichTrackWithMbid: noop, fetchArtworkViaMbid: noop, getAlbumArtRef: ref(noop),
+            getCachedAlbumArtRef: ref(noop), forgetMissingLocalFile: noop, showExternalTrackPromptUIRef: ref(noop),
+          },
+          ui: { showToastRef: ref(noop), showConfirmDialog: jest.fn(), setActiveView: noop, setSettingsTab: noop, setProgress: jest.fn() },
+          scheduling: { updateSchedulerVisibility: noop, abortSchedulerContext: noop, registerPoolContext: noop, setSchedulerPlaybackIndex: noop },
+        },
+        audioRef: ref(audioEl), localFileSeekTargetRef: ref(), progressRef: ref(0), seekingRef: ref(),
+        isPlayingRef: ref(false), streamingPlaybackActiveRef: ref(false), pendingStartPositionRef: ref(null),
+        spotifyToken: null, extensionConnected: null, audioContext: null,
+        spinoffMode: false, setSpinoffMode: noop, spinoffSourceTrack: null, setSpinoffSourceTrack: noop, setSpinoffLoading: noop,
+        spinoffModeRef: ref(false), spinoffSourceTrackRef: ref(),
+        handleNextRef: ref(noop), handlePreviousRef: ref(noop), handlePlayPauseRef: ref(noop), handlePlayRef: ref(noop),
+        startSpinoffRef: ref(), playbackPollerRef: ref(), pollingRecoveryRef: ref(), externalTrackTimeoutRef: ref(),
+        externalTrackIntervalRef: ref(), waitingForBrowserPlaybackRef: ref(), pendingCloseTabIdRef: ref(),
+        trackNeedsExplicitStart: ref(false), spotifyProgressBaselineRef: ref(),
+        listenAlongFriend: null, setListenAlongFriend: noop, listenAlongFriendRef: ref(), listenAlongLastTrackRef: ref(),
+        listenAlongPendingTrackRef: ref(), listenAlongUserPausedRef: ref(), listenAlongEndAfterSongRef: ref(),
+      }).handlePlay;
+      return null;
+    };
+    ReactDOMServer.renderToStaticMarkup(global.React.createElement(Probe));
+    await handlePlay({ ...row, sources: resolved });
+    for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
+    expect(applemusic.play).toHaveBeenCalledTimes(1);
+    expect(spotify.play).not.toHaveBeenCalled();
+    expect(amazonmusic.getPlaybackManifest).not.toHaveBeenCalled();
+    expect(setCurrentTrack.mock.calls.map(([t]) => t).filter((t) => t && typeof t === 'object').pop())
+      .toMatchObject({ id: row.id, _activeResolver: 'applemusic' });
+  });
+
+  test('cacheValid merges fresh pre-attached amazonmusic over stale cached noMatch without re-asking amazonmusic', async () => {
+    const amazonSource = {
+      id: 'amz-track-1', artist: 'Pink Floyd', title: 'Wish You Were Here',
+      album: 'Wish You Were Here', amazonAsin: 'B00AMZ001', confidence: 0.95,
+    };
+    const row = {
+      id: 'amazonmusic-pinkfloyd-wishyouwerehere-0',
+      title: 'Wish You Were Here',
+      artist: 'Pink Floyd',
+      album: 'Wish You Were Here',
+      sources: { amazonmusic: amazonSource },
+    };
+    const amazonmusic = {
+      id: 'amazonmusic', name: 'Amazon Music', version: '1.29.0',
+      capabilities: { resolve: true, widevine: true },
+      resolve: jest.fn(async () => null), play: jest.fn(async () => true),
+    };
+    const applemusic = {
+      id: 'applemusic', name: 'Apple Music', version: '1.5.0',
+      capabilities: { resolve: true, stream: true },
+      resolve: jest.fn(async () => ({ id: 'am-1', artist: 'Pink Floyd', title: 'Wish You Were Here', appleMusicId: 'am-1' })),
+      play: jest.fn(async () => true),
+    };
+    const spotify = {
+      id: 'spotify', name: 'Spotify', version: '1.3.0',
+      capabilities: { resolve: true, stream: true },
+      resolve: jest.fn(async () => ({ id: 'sp-1', artist: 'Pink Floyd', title: 'Wish You Were Here', spotifyId: '1' })),
+      play: jest.fn(async () => true),
+    };
+    const order = ['applemusic', 'spotify', 'amazonmusic'];
+    const ref = (current) => ({ current });
+    const DAY = 24 * 60 * 60 * 1000;
+    const emitted = {};
+    const whileLooking = jest.fn((_id, _n, work) => work);
+    const cache = {
+      'pink floyd|wish you were here': {
+        sources: {
+          applemusic: { id: 'am-1', artist: 'Pink Floyd', title: 'Wish You Were Here', appleMusicId: 'am-1', confidence: 1 },
+          spotify: { id: 'sp-1', artist: 'Pink Floyd', title: 'Wish You Were Here', spotifyId: '1', confidence: 1 },
+          amazonmusic: { noMatch: true, resolvedAt: Date.now() - 1000, version: '1.29.0' },
+        },
+        timestamp: Date.now() - 1000,
+        resolverHash: 'hash',
+        v: 2,
+      },
+    };
+    const markTrackSourcesDirty = jest.fn();
+    const scope = {
+      trackSourcesCache: ref(cache),
+      markTrackSourcesDirty,
+      isStaleLocalSource: () => false,
+      withoutStaleLocalSource: (s) => s,
+      libraryFilePathsRef: ref(new Set()),
+      getResolverSettingsHash: () => 'hash',
+      activeResolversRef: ref(order),
+      resolverOrderRef: ref(order),
+      loadedResolversRef: ref([applemusic, spotify, amazonmusic]),
+      playbackResolversRef: ref(order),
+      isLocalResolver: () => false,
+      CACHE_TTL: { trackSources: 7 * DAY, persistedSources: 30 * DAY },
+      CACHE_SCHEMA_VERSION: 2,
+      resolversToAskAgain, nextUnanswered, isMiss, newMiss, isStaleMiss, skipsLocalFill,
+      DEBUG_RESOLUTION: false,
+      queueTrackSources: jest.fn((id, srcs) => { emitted[id] = srcs; }),
+      whileLooking,
+      confidenceForSource: (target, source) => scoring.calculateConfidence(target, source),
+      validateCachedSources: jest.fn(),
+      pickResolveAnswer: require('../../sync-providers/resolve-answer').pickResolveAnswer,
+      pickTrackIsrc: () => null,
+      collectionTracksRef: ref([]),
+      queueCollectionSourceUpdate: jest.fn(),
+      selectedPlaylistRef: ref(null),
+      queuePlaylistSourceUpdate: jest.fn(),
+      getResolverConfig: async () => ({}),
+      calculateConfidence: scoring.calculateConfidence,
+      MIN_CONFIDENCE_THRESHOLD: scoring.MIN_CONFIDENCE_THRESHOLD,
+      sourceFromUrlHint: async () => null,
+      resolverLoaderRef: ref(null),
+      resolverBlocklistRef: ref([]),
+      sourceBlockId: () => null,
+      setCurrentQueue: jest.fn(),
+      window: {},
+    };
+    const resolveTrack = new Function('scope', `with (scope) { return (${fnText}); }`)(scope);
+    const result = await resolveTrack(row, 'Pink Floyd', { isQueueResolution: true });
+    expect(amazonmusic.resolve).not.toHaveBeenCalled();
+    expect(markTrackSourcesDirty).toHaveBeenCalled();
+    expect(whileLooking).not.toHaveBeenCalled();
+    expect(result.amazonmusic).toMatchObject({ amazonAsin: 'B00AMZ001' });
+    expect(emitted[row.id].amazonmusic).toMatchObject({ amazonAsin: 'B00AMZ001' });
+  });
+
+  test('in-flight background resolve preserves newly found sources on committed currentTrack', async () => {
+    const row = {
+      id: 'amazonmusic-pinkfloyd-wishyouwerehere-0',
+      title: 'Wish You Were Here',
+      artist: 'Pink Floyd',
+      sources: {
+        amazonmusic: { id: 'amz-track-1', artist: 'Pink Floyd', title: 'Wish You Were Here', amazonAsin: 'B00AMZ001', confidence: 0.95 },
+      },
+    };
+    const trackSources = {};
+    const amazonmusic = {
+      id: 'amazonmusic', name: 'Amazon Music', version: '1.29.0',
+      capabilities: { resolve: true, widevine: true },
+      getPlaybackManifest: jest.fn(async () => {
+        // Resolve completes while Widevine manifest is being fetched.
+        trackSources[row.id] = {
+          ...row.sources,
+          spotify: { id: 'sp-1', artist: 'Pink Floyd', title: 'Wish You Were Here', spotifyId: '1', confidence: 1 },
+        };
+        return { manifest: '<MPD/>', type: 'dash', drm: 'widevine', context: {} };
+      }),
+      relayLicense: () => 'x',
+    };
+    const spotify = { id: 'spotify', name: 'Spotify', capabilities: { resolve: true, stream: true }, play: jest.fn(async () => true) };
+    global.React = require('react');
+    global.ReactDOM = require('react-dom');
+    const ReactDOMServer = require('react-dom/server');
+    global.window = global.window || {};
+    global.window.ConfidenceScoring = scoring;
+    global.window.__parachordWidevine = {
+      claimPlayToken: () => 1,
+      playPlugin: async () => ({ token: 1 }),
+      untilAudible: () => new Promise(() => {}),
+      stop: async () => ({}),
+      getState: () => ({ activeResolverId: null }),
+    };
+    const ref = (current) => ({ current });
+    const noop = () => {};
+    const setCurrentTrack = jest.fn();
+    const audioEl = { volume: 1, currentTime: 0, duration: 0, play: jest.fn(async () => {}), pause: jest.fn(), load: jest.fn(), addEventListener: jest.fn(), removeEventListener: jest.fn() };
+    let handlePlay;
+    const Probe = () => {
+      handlePlay = usePlaybackEngine({
+        volume: { volumeRef: ref(80), isMutedRef: ref(false), resolverVolumeOffsets: {}, getEffectiveVolume: (x) => x, setSpotifyVolume: noop },
+        queue: {
+          currentTrack: null, currentTrackRef: ref(null), currentQueueRef: ref([]), setCurrentTrack, setCurrentQueue: noop,
+          playbackContext: null, setPlaybackContext: noop, playHistoryRef: ref([]), playRequestedRef: ref(false),
+          shuffleModeRef: ref(false), originalQueueRef: ref([]), repeatModeRef: ref('off'), playedSinceWrapRef: ref(false),
+        },
+        ctx: {
+          resolvers: {
+            loadedResolversRef: ref([amazonmusic, spotify]), activeResolversRef: ref(['amazonmusic', 'spotify']),
+            resolverOrderRef: ref(['amazonmusic', 'spotify']), resolverBlocklistRef: ref([]), resolverConfigCache: ref({}),
+            getResolverConfigRef: ref(async () => ({})), resolveTrackRef: ref(async () => ({})),
+            confidenceForSourceRef: ref((target, source) => scoring.calculateConfidence(target, source)),
+            isHtml5StreamResolver: () => false, isWidevineResolver: (id) => id === 'amazonmusic',
+            findLoadedResolver: (id) => (id === 'amazonmusic' ? amazonmusic : spotify),
+            usesSharedAudio: () => false, embedPlayerKind: () => null,
+            resolveTracksInBackground: noop, buildProtocolFetchHeaders: noop,
+            findSimilarTracksRef: ref(null), findSimilarArtistsRef: ref(null),
+            getArtistTopTracksRef: ref(), keyForSpinoffDedupRef: ref(), refreshSpotifyTokenRef: ref(), startAutoAdvancePollingRef: ref(noop),
+          },
+          enrichment: {
+            trackSources, queueTrackSources: jest.fn(), lookupMbidMapper: async () => null,
+            enrichTrackWithMbid: noop, fetchArtworkViaMbid: noop, getAlbumArtRef: ref(noop),
+            getCachedAlbumArtRef: ref(noop), forgetMissingLocalFile: noop, showExternalTrackPromptUIRef: ref(noop),
+          },
+          ui: { showToastRef: ref(noop), showConfirmDialog: jest.fn(), setActiveView: noop, setSettingsTab: noop, setProgress: jest.fn() },
+          scheduling: { updateSchedulerVisibility: noop, abortSchedulerContext: noop, registerPoolContext: noop, setSchedulerPlaybackIndex: noop },
+        },
+        audioRef: ref(audioEl), localFileSeekTargetRef: ref(), progressRef: ref(0), seekingRef: ref(),
+        isPlayingRef: ref(false), streamingPlaybackActiveRef: ref(false), pendingStartPositionRef: ref(null),
+        spotifyToken: null, extensionConnected: null, audioContext: null,
+        spinoffMode: false, setSpinoffMode: noop, spinoffSourceTrack: null, setSpinoffSourceTrack: noop, setSpinoffLoading: noop,
+        spinoffModeRef: ref(false), spinoffSourceTrackRef: ref(),
+        handleNextRef: ref(noop), handlePreviousRef: ref(noop), handlePlayPauseRef: ref(noop), handlePlayRef: ref(noop),
+        startSpinoffRef: ref(), playbackPollerRef: ref(), pollingRecoveryRef: ref(), externalTrackTimeoutRef: ref(),
+        externalTrackIntervalRef: ref(), waitingForBrowserPlaybackRef: ref(), pendingCloseTabIdRef: ref(),
+        trackNeedsExplicitStart: ref(false), spotifyProgressBaselineRef: ref(),
+        listenAlongFriend: null, setListenAlongFriend: noop, listenAlongFriendRef: ref(), listenAlongLastTrackRef: ref(),
+        listenAlongPendingTrackRef: ref(), listenAlongUserPausedRef: ref(), listenAlongEndAfterSongRef: ref(),
+      }).handlePlay;
+      return null;
+    };
+    ReactDOMServer.renderToStaticMarkup(global.React.createElement(Probe));
+    await handlePlay(row);
+    for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
+    const committed = setCurrentTrack.mock.calls.map(([t]) => t).filter((t) => t && typeof t === 'object').pop();
+    expect(committed).toMatchObject({ id: row.id, _activeResolver: 'amazonmusic' });
+    expect(Object.keys(committed.sources).sort()).toEqual(['amazonmusic', 'spotify']);
   });
 });

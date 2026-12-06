@@ -6021,6 +6021,7 @@ const Parachord = () => {
   const keyForSpinoffDedupRef = useRef(null);
   const getArtistTopTracksRef = useRef(null);
   const findArtistTopTracksRef = useRef(null);
+  const resolveTopTracksRef = useRef(null);
   // Spinoff's similar-music lookups (lib/similar-music.js, #1539), declared
   // far below the engine hook.
   const findSimilarTracksRef = useRef(null);
@@ -14561,6 +14562,7 @@ ${trackListXml}
           const { tracks, failed } = await findArtistTopTracksRef.current(data.artist);
           if (tracks.length > 0) {
             addToQueue(tracks, { type: 'artist', name });
+            resolveTopTracksRef.current?.(tracks, name, { includeFirst: true });
           } else {
             showToast(failed ? `Couldn’t load ${name}’s top tracks. Try again.` : `No top tracks found for ${name}`, 'error');
           }
@@ -15871,6 +15873,7 @@ ${trackListXml}
   useEffect(() => { keyForSpinoffDedupRef.current = keyForSpinoffDedup; });
   useEffect(() => { getArtistTopTracksRef.current = getArtistTopTracks; });
   useEffect(() => { findArtistTopTracksRef.current = findArtistTopTracks; });
+  useEffect(() => { resolveTopTracksRef.current = resolveTopTracks; });
   useEffect(() => { findSimilarTracksRef.current = findSimilarTracks; });
   useEffect(() => { findSimilarArtistsRef.current = findSimilarArtists; });
   useEffect(() => { setSchedulerPlaybackIndexRef.current = setSchedulerPlaybackIndex; });
@@ -22120,6 +22123,7 @@ ${trackListXml}
     // Set on a real cache hit that still has services to ask again; the
     // ask-again branch below then queries only those.
     let askAgainOnly = false;
+    let remainingMissing = missingResolvers;
     // What to save as the entry's `unanswered` map after a lookup: a service
     // asked this time with no entry in `sources` threw or timed out.
     const unansweredAfter = (prev, asked, sources) => nextUnanswered(prev, {
@@ -22191,6 +22195,19 @@ ${trackListXml}
       // played fine pre-fix would be silently dropped at click time → "No
       // Enabled Source" dialog despite the source data being valid.
       const filteredCached = filterNoMatch(cachedData.sources);
+      let persistedMergedIntoCache = false;
+      for (const [resolverId, source] of Object.entries(persistedSources)) {
+        const cachedEntry = cachedData.sources?.[resolverId];
+        if (source && !source.noMatch && (!cachedEntry || (cachedEntry.noMatch && !source.resolvedAt))) {
+          filteredCached[resolverId] = source;
+          if (!cachedData.sources) cachedData.sources = {};
+          cachedData.sources[resolverId] = source;
+          persistedMergedIntoCache = true;
+        }
+      }
+      if (persistedMergedIntoCache) {
+        markTrackSourcesDirty();
+      }
       const displaySources = {};
       const targetTrackForScoring = { artist: artistName || track.artist || '', title: track.title || '' };
       for (const [resolverId, source] of Object.entries(filteredCached)) {
@@ -22213,6 +22230,12 @@ ${trackListXml}
           setTimeout(() => validateCachedSources(track, artistName, cachedData.sources, cacheKey, trackKey), 1000);
         }
 
+        return displaySources;
+      }
+      remainingMissing = persistedMergedIntoCache
+        ? missingResolvers.filter(id => !(cachedData.sources?.[id] && !cachedData.sources[id].noMatch))
+        : missingResolvers;
+      if (remainingMissing.length === 0) {
         return displaySources;
       }
       // Some services never answered: the cached sources are on screen, and
@@ -22414,14 +22437,14 @@ ${trackListXml}
 
     // If cache is valid but missing resolvers, query only the missing ones
     if (askAgainOnly) {
-      console.log(`🔍 Cache valid but missing ${missingResolvers.length} resolver(s), querying: ${missingResolvers.join(', ')}`);
+      console.log(`🔍 Cache valid but missing ${remainingMissing.length} resolver(s), querying: ${remainingMissing.join(', ')}`);
 
       // Start with cached sources, minus the stale misses being asked again
       const sources = { ...cachedData.sources };
-      for (const id of missingResolvers) if (isMiss(sources[id])) delete sources[id];
+      for (const id of remainingMissing) if (isMiss(sources[id])) delete sources[id];
 
       // Query only missing resolvers
-      const missingResolverInstances = missingResolvers
+      const missingResolverInstances = remainingMissing
         .map(id => currentResolvers.find(r => r.id === id))
         .filter(Boolean);
 
@@ -22430,6 +22453,7 @@ ${trackListXml}
         if (signal?.aborted) return;
 
         if (!resolver.capabilities.resolve || !resolver.play) return;
+        if (sources[resolver.id] && !isMiss(sources[resolver.id])) return;
 
         try {
           const config = await getResolverConfig(resolver.id);
@@ -31612,6 +31636,30 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
   // asks this; it reads the loader at call time, so once is enough).
   useEffect(() => { setSellerColorLookup(getServiceColor); }, []);
 
+  // Resolve top-tracks rows through resolveTrack in the background so every
+  // active service is queried alongside any pre-attached source (missingResolvers
+  // asks only the other services, same path a Spotify-synced playlist row takes).
+  // firstTrack with empty sources is already resolved immediately by handlePlay;
+  // firstTrack with a pre-attached source still resolves in the background so it
+  // gains the user's other services while starting playback from what it has.
+  const resolveTopTracks = (rows, artistName, { includeFirst = true } = {}) => {
+    const hasPreAttached = (t) => t?.sources && Object.keys(t.sources).length > 0;
+    rows.forEach((track, idx) => {
+      if (idx === 0 && !includeFirst && !hasPreAttached(track)) return;
+      Promise.resolve(resolveTrack(track, track.artist || artistName, { isQueueResolution: true }))
+        .then((found) => {
+          if (idx !== 0 || !found || typeof found !== 'object') return;
+          setCurrentTrack(prev => {
+            if (!prev || prev.id !== track.id) return prev;
+            const merged = mergeFoundSources(prev.sources, found);
+            if (Object.keys(merged).length === Object.keys(prev.sources || {}).length) return prev;
+            return { ...prev, sources: merged };
+          });
+        })
+        .catch(() => {});
+    });
+  };
+
   const playArtistTopTracks = async (artist) => {
     const name = typeof artist === 'string' ? artist : artist?.name;
     if (!name) return;
@@ -31622,6 +31670,7 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
       const [firstTrack, ...remainingTracks] = tracks;
       setQueueWithContext(remainingTracks, context, true);
       handlePlay({ ...firstTrack, _playbackContext: context });
+      resolveTopTracks(tracks, name, { includeFirst: false });
     } else {
       setTrackLoading(false);
       showToast(failed ? `Couldn’t load ${name}’s top tracks. Try again.` : `No top tracks found for ${name}`, 'error');
@@ -31660,7 +31709,16 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
         playCount: Number(t.listens) || 0,
         position: index + 1,
         ...(t.mbid ? { mbid: t.mbid } : {}),
-        sources: {} // Empty sources triggers on-demand resolution in handlePlay
+        // A plug-in that ranks its OWN catalogue can hand back the source
+        // record for each row (the contract's optional `source`, the same
+        // shape the loves import carries): the track plays from that plug-in
+        // at once instead of costing a resolution pass over a list the service
+        // itself just ranked. Anything else — a plug-in that only knows names
+        // and titles — leaves it empty, and handlePlay resolves on demand,
+        // which is every other implementor's behaviour (Last.fm, ListenBrainz).
+        sources: t.source && typeof t.source === 'object' && !Array.isArray(t.source)
+          ? { [answer.id]: { ...t.source } }
+          : {}
       }));
       console.log(`🎤 ${tracks.length} top tracks for "${name}" from ${answer.id}`);
       return { tracks, source: answer.id, failed: false };
@@ -32110,7 +32168,10 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
       if (queueTrack.id) {
         const resolvedSources = trackSources[queueTrack.id];
 
-        if (resolvedSources && Object.keys(resolvedSources).length > Object.keys(queueTrack.sources || {}).length) {
+        if (resolvedSources && (
+          Object.keys(resolvedSources).length > Object.keys(queueTrack.sources || {}).length ||
+          Object.keys(resolvedSources).some(k => !k.startsWith('__') && !queueTrack.sources?.[k])
+        )) {
           hasUpdates = true;
           return { ...queueTrack, sources: { ...queueTrack.sources, ...resolvedSources } };
         }
