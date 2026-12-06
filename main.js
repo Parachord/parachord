@@ -7099,12 +7099,30 @@ const APPLE_AUTH_COOKIE_NAMES = [
 
 let appleAuthWindow = null;
 
+const { clearAppleSignIn } = require('./main-process/apple-sign-in-reset');
+
+// Sign out (and a saved token Apple refused) clears Apple's sign-in from the
+// shared session too, or the next Sign in quietly takes the same account back.
+ipcMain.handle('applemusic:clear-sign-in', async () => {
+  const result = await clearAppleSignIn(session.defaultSession);
+  console.log(`[AppleMusic] Cleared the Apple sign-in (${result.cookies} cookies)`);
+  return { success: true };
+});
+
 ipcMain.handle('applemusic:open-auth-window', async () => {
   // Coalesce repeat clicks while a window is already open.
   if (appleAuthWindow && !appleAuthWindow.isDestroyed()) {
     appleAuthWindow.focus();
     return { success: true, alreadyOpen: true };
   }
+
+  // Start from a signed-out Apple: the window's sign-in check would otherwise
+  // take the last sign-in's cookie the moment it loads and close, so a token
+  // Apple no longer accepts could never be replaced (2026-12). Only Apple's
+  // cookies and Apple Music's own origins go; see
+  // main-process/apple-sign-in-reset.js.
+  const cleared = await clearAppleSignIn(session.defaultSession);
+  console.log(`[AppleMusic Auth] Cleared the previous Apple sign-in (${cleared.cookies} cookies)`);
 
   return new Promise((resolve) => {
     appleAuthWindow = new BrowserWindow({
@@ -7127,18 +7145,13 @@ ipcMain.handle('applemusic:open-auth-window', async () => {
       }
     });
 
-    // NOTE: We deliberately do NOT clearStorageData() on the auth window's
-    // session here. The auth window uses defaultSession (no partition), which
-    // is shared with the main window — clearing it would wipe Spotify
-    // cookies, other resolver state, etc. The trade-off is that a previously-
-    // signed-in user gets auto-completed by MusicKit's
-    // authorizationStatusDidChange listener firing immediately on the
-    // existing cookie state. Harmless: the harvest re-writes the same
-    // values to localStorage, the reload picks them up, end-state correct.
-    //
-    // If we ever need a true "fresh sign-in" flow (e.g. user-initiated
-    // sign-out), do a SCOPED cookie-clear targeting `.apple.com` /
-    // `.music.apple.com` rather than a blanket clearStorageData.
+    // The auth window uses defaultSession (no partition), shared with the
+    // main window, so a blanket clearStorageData() would wipe Spotify and
+    // every other service. The scoped clear above (Apple's cookies and Apple
+    // Music's origins only) runs instead. Without it, a previously signed-in
+    // user was auto-completed on the old cookie, which was not harmless: a
+    // dead token came straight back and the window closed before anyone
+    // could sign in again.
 
     // Apple rejects Electron's default UA. Safari UA makes sign-in render.
     appleAuthWindow.webContents.setUserAgent(APPLE_AUTH_USER_AGENT);

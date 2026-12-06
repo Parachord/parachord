@@ -76,7 +76,6 @@ const Playbar = React.memo(function Playbar(props) {
     fetchArtistData,
     formatTime,
     getChatServices,
-    getEffectiveVolume,
     handleDragEnter,
     handleDragLeave,
     handleDragOver,
@@ -775,10 +774,6 @@ const Playbar = React.memo(function Playbar(props) {
                 if (activeResolverId === 'spotify') {
                   setSpotifyVolume(restoredVolume, true);
                 }
-                if (activeResolverId === 'applemusic' && window._appleMusicPreviewAudio) {
-                  const effectiveVol = getEffectiveVolume(restoredVolume, 'applemusic', currentTrackRef.current?.id);
-                  window._appleMusicPreviewAudio.volume = effectiveVol / 100;
-                }
               } else {
                 // Mute: save current volume and set to 0
                 preMuteVolumeRef.current = volume;
@@ -789,9 +784,6 @@ const Playbar = React.memo(function Playbar(props) {
                 }
                 if (activeResolverId === 'spotify') {
                   setSpotifyVolume(0, false);
-                }
-                if (activeResolverId === 'applemusic' && window._appleMusicPreviewAudio) {
-                  window._appleMusicPreviewAudio.volume = 0;
                 }
               }
             };
@@ -861,11 +853,6 @@ const Playbar = React.memo(function Playbar(props) {
                     // Spotify: debounced API call to prevent rate limiting
                     if (activeResolverId === 'spotify') {
                       setSpotifyVolumeDebounced(newVolume, true);
-                    }
-                    // Apple Music: apply volume to preview audio only (native uses system volume)
-                    if (activeResolverId === 'applemusic' && window._appleMusicPreviewAudio) {
-                      const effectiveVol = getEffectiveVolume(newVolume, 'applemusic', currentTrackRef.current?.id);
-                      window._appleMusicPreviewAudio.volume = effectiveVol / 100;
                     }
                   },
                 className: `w-20 ${isDisabled ? 'opacity-50' : ''}`

@@ -10924,7 +10924,7 @@ const Parachord = () => {
               confirmedMs = Math.round(seekEl.currentTime * 1000);
             }
             if (activeResolver === 'applemusic') {
-              // Three sequential `if`s (NOT an else-if chain) is deliberate:
+              // Sequential `if`s (NOT an else-if chain) are deliberate:
               // each engine's seek can silently fail (e.g. native bridge
               // exists but isn't authorized for the current track) and the
               // try/catch swallows the error. With independent `if`s, a later
@@ -10934,10 +10934,6 @@ const Parachord = () => {
               // engine's read-back. parachord#858 (nit 2) noted the pattern
               // looks brittle but the alternative (early else-if returns)
               // regresses the silent-failure recovery path.
-              if (window._appleMusicPreviewAudio && !window._appleMusicPreviewAudio.paused) {
-                window._appleMusicPreviewAudio.currentTime = positionSec;
-                confirmedMs = Math.round(window._appleMusicPreviewAudio.currentTime * 1000);
-              }
               if (window.electron?.musicKit?.seek) {
                 try {
                   await window.electron.musicKit.seek(positionSec);
@@ -12714,10 +12710,8 @@ ${trackListXml}
         // Only update progress if Apple Music is the active resolver
         const track = currentTrackRef.current;
         if (track?._activeResolver === 'applemusic' && typeof data.position === 'number') {
-          // Skip if preview audio is actively playing (it has its own timeupdate listener)
           // Skip if user is dragging the progress slider
-          const previewPlaying = window._appleMusicPreviewAudio && !window._appleMusicPreviewAudio.paused;
-          if (!previewPlaying && !seekingRef.current) {
+          if (!seekingRef.current) {
             setProgress(data.position);
           }
           // Always update interpolation baseline for smooth progress between polls
@@ -12766,14 +12760,6 @@ ${trackListXml}
       }
     };
 
-    const handlePreviewEnded = () => {
-      const track = currentTrackRef.current;
-      if (track?._activeResolver === 'applemusic') {
-        console.log('[AppleMusic] Preview ended, advancing to next');
-        if (handleNextRef.current) handleNextRef.current(false, { trigger: 'ended' });
-      }
-    };
-
     // Apple Music session error (error 6: the Mac's player isn't ready, as
     // after a macOS update until the Music app has run once, or terms not
     // accepted). The plug-in falls back to MusicKit JS, so the track still
@@ -12784,62 +12770,17 @@ ${trackListXml}
     };
 
     window.addEventListener('musickit-track-ended', handleMusicKitTrackEnded);
-    window.addEventListener('applemusic-preview-ended', handlePreviewEnded);
     window.addEventListener('applemusic-session-error', handleAppleMusicSessionError);
     return () => {
       window.removeEventListener('musickit-track-ended', handleMusicKitTrackEnded);
-      window.removeEventListener('applemusic-preview-ended', handlePreviewEnded);
       window.removeEventListener('applemusic-session-error', handleAppleMusicSessionError);
     };
   }, []);
 
-  // Apple Music preview audio progress tracking
-  // The preview audio element (window._appleMusicPreviewAudio) is created lazily in the
-  // resolver's play method, separate from audioRef.current, so it needs its own timeupdate listener.
-  // This covers the fallback path when both native MusicKit and MusicKit JS are unavailable.
-  useEffect(() => {
-    if (!currentTrack || currentTrack._activeResolver !== 'applemusic' || !isPlaying) return;
-
-    let listenerAttached = false;
-    let checkInterval = null;
-
-    const handlePreviewTimeUpdate = () => {
-      if (window._appleMusicPreviewAudio && !window._appleMusicPreviewAudio.paused && !seekingRef.current) {
-        const currentTime = window._appleMusicPreviewAudio.currentTime;
-        setProgress(currentTime);
-        if (window.scrobbleManager) {
-          window.scrobbleManager.onProgressUpdate(currentTime);
-        }
-      }
-    };
-
-    // Attach immediately if element exists, otherwise poll for lazy creation
-    if (window._appleMusicPreviewAudio) {
-      window._appleMusicPreviewAudio.addEventListener('timeupdate', handlePreviewTimeUpdate);
-      listenerAttached = true;
-    } else {
-      checkInterval = setInterval(() => {
-        if (window._appleMusicPreviewAudio && !listenerAttached) {
-          window._appleMusicPreviewAudio.addEventListener('timeupdate', handlePreviewTimeUpdate);
-          listenerAttached = true;
-          clearInterval(checkInterval);
-          checkInterval = null;
-        }
-      }, 200);
-    }
-
-    return () => {
-      if (checkInterval) clearInterval(checkInterval);
-      if (window._appleMusicPreviewAudio && listenerAttached) {
-        window._appleMusicPreviewAudio.removeEventListener('timeupdate', handlePreviewTimeUpdate);
-      }
-    };
-  }, [currentTrack, isPlaying]);
-
   // Apple Music native MusicKit smooth progress interpolation
   // Native MusicKit polls every 5 seconds from the main process. This effect interpolates
   // between polls for smooth 1-second progress bar updates (same pattern as Spotify).
-  // Skipped when preview audio or MusicKit JS is providing real-time updates.
+  // Skipped when MusicKit JS is providing real-time updates.
   useEffect(() => {
     const isAppleMusicActive = currentTrack?._activeResolver === 'applemusic';
     const hasValidDuration = currentTrack?.duration && currentTrack.duration > 0;
@@ -12849,12 +12790,9 @@ ${trackListXml}
         const baseline = appleMusicProgressBaselineRef.current;
         // Only interpolate when:
         // 1. We have a valid baseline from native polling (timestamp > 0)
-        // 2. Preview audio is NOT actively playing (it has its own timeupdate)
-        // 3. Baseline indicates playback is happening
+        // 2. Baseline indicates playback is happening
         // A loading track holds its position: the old one is already paused
         // (lib/progress-interpolation.js).
-        const previewPlaying = window._appleMusicPreviewAudio && !window._appleMusicPreviewAudio.paused;
-        if (previewPlaying) return;
         const position = interpolatedProgress({ baseline, now: Date.now(), duration: currentTrack.duration, seeking: seekingRef.current, loading: trackLoading });
         if (position !== null) {
           setProgress(position);
@@ -33759,11 +33697,15 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
       if (tokenCheck.verdict === 'rejected') {
         // Every stored token is dead: drop them all, so MusicKit JS starts
         // signed out and nothing counts the account as connected on them.
-        AppleMusicUserToken.clearMusicKitTokenSlots(localStorage);
-        localStorage.removeItem('musickit_user_token');
+        // Every copy: the app's, the harvested sign-in and MusicKit's (the
+        // harvested one used to stay and was offered again at every launch).
+        AppleMusicUserToken.clearStoredUserTokens(localStorage);
         if (window.electron?.store) {
           await window.electron.store.delete('applemusic_user_token').catch(() => {});
         }
+        // And Apple's own sign-in in the shared session, or the sign-in
+        // window takes the same dead token back and closes (2026-12).
+        await window.electron?.musicKit?.clearSignIn?.().catch(() => {});
       }
       const userToken = localStorage.getItem('musickit_user_token') || '';
       // The app's copy is the one of record: put it in MusicKit JS's own slot
@@ -33997,6 +33939,18 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
 
     if (!tryNativeFirst) {
       // Non-macOS, or no native helper available. Use the auth-window flow.
+      // It needs MusicKit JS, and MusicKit JS needs a developer token: without
+      // one the sign-in "worked", the app reloaded, and nothing could connect,
+      // with no word why (a copy run from source has no key, 2026-12). Say so
+      // instead of opening the window.
+      if (!developerToken) {
+        showConfirmDialog({
+          type: 'error',
+          title: 'Couldn’t connect to Apple Music',
+          message: 'This copy of Parachord has no MusicKit developer token, so it can’t sign in to Apple Music. Add one under Advanced in Settings › Plug-Ins › Apple Music, or use a release build of Parachord.'
+        });
+        return;
+      }
       if (await tryAuthWindowFlow()) return;
       // Fell through — the user cancelled or there was an error; the helper
       // already toasted. Don't error-dialog over that.
@@ -34200,8 +34154,10 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
   const disconnectAppleMusic = async () => {
     setAppleMusicConnected(false);
 
-    // Clear MusicKit JS user token
-    localStorage.removeItem('musickit_user_token');
+    // Clear every stored user token: the app's copy, the harvested sign-in
+    // and MusicKit's own. Leaving the harvested one let the next launch adopt
+    // it and sign straight back in.
+    AppleMusicUserToken.clearStoredUserTokens(localStorage);
 
     // Sign out of MusicKit JS
     const musicKitWeb = window.getMusicKitWeb ? window.getMusicKitWeb() : null;
@@ -34229,6 +34185,15 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
     if (window.electron?.store) {
       await window.electron.store.set('applemusic_authorized', false);
       await window.electron.store.delete('applemusic_user_token');
+    }
+
+    // Apple's sign-in in the shared session (cookies and Apple Music's own
+    // origins). Without this the next Sign in found the old cookie and took
+    // the same account back without showing Apple's sign-in form.
+    try {
+      await window.electron?.musicKit?.clearSignIn?.();
+    } catch (e) {
+      console.log('[AppleMusic] Clearing the Apple sign-in failed:', e);
     }
 
     // Its sources leave every track, and it leaves both active lists.
@@ -34883,11 +34848,8 @@ useEffect(() => {
       }
       seekEl.currentTime = newPosition;
     }
-    // Apple Music (native MusicKit, MusicKit JS, or preview audio)
+    // Apple Music (native MusicKit or MusicKit JS)
     if (activeResolver === 'applemusic') {
-      if (window._appleMusicPreviewAudio && !window._appleMusicPreviewAudio.paused) {
-        window._appleMusicPreviewAudio.currentTime = newPosition;
-      }
       // Reset interpolation baseline so the bar holds the dragged position until the next poll
       appleMusicProgressBaselineRef.current = { progress: newPosition, timestamp: Date.now(), isPlaying: true };
       if (window.electron?.musicKit?.seek) {
@@ -36582,7 +36544,6 @@ useEffect(() => {
       dropZoneTarget,
       exitSpinoff,
       formatTime,
-      getEffectiveVolume,
       handleNext,
       handlePlay,
       handlePlayPause,

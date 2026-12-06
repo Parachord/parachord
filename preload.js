@@ -642,6 +642,10 @@ contextBridge.exposeInMainWorld('electron', {
     // renderer writes them to localStorage (where MusicKit JS reads them on
     // init) and reloads so the next boot starts already-authorized.
     openAuthWindow: () => ipcRenderer.invoke('applemusic:open-auth-window'),
+    // Clears Apple's sign-in (Apple's cookies and Apple Music's web origins,
+    // nothing else) from the shared session: Sign out, and a saved token
+    // Apple refused. main-process/apple-sign-in-reset.js.
+    clearSignIn: () => ipcRenderer.invoke('applemusic:clear-sign-in'),
     onAuthCookies: (callback) => {
       const handler = (event, cookies) => callback(cookies);
       ipcRenderer.on('applemusic:recv-cookies', handler);
