@@ -36,13 +36,13 @@ class MetadataReader {
       title: metadata.common.title || this.titleFromFilename(filePath),
       artist: metadata.common.artist || 'Unknown Artist',
       album: metadata.common.album || null,
-      albumArtist: metadata.common.albumartist || null,
-      trackNumber: metadata.common.track?.no || null,
-      discNumber: metadata.common.disk?.no || null,
+      albumArtist: metadata.common.albumArtist || null,
+      trackNumber: metadata.common.trackNumber || null,
+      discNumber: metadata.common.discNumber || null,
       year: metadata.common.year || null,
-      genre: metadata.common.genre?.[0] || null,
+      genre: metadata.common.genres?.[0] || null,
       duration,
-      // music-metadata returns ISRC as common.isrc (array of strings — a
+      // music-metadata returns ISRC as common.isrcs (array of strings — a
       // recording can technically have multiple registered ISRCs; the first
       // is the canonical one used everywhere downstream). Normalize to
       // upper-case once at capture so the renderer-side helpers don't have
@@ -50,7 +50,7 @@ class MetadataReader {
       // poison the source record (resolveMbidViaIsrc would just no-op on a
       // bad value anyway, but explicit-skip is clearer).
       isrc: (() => {
-        const raw = metadata.common.isrc?.[0];
+        const raw = metadata.common.isrcs?.[0];
         if (typeof raw !== 'string' || !raw) return null;
         const norm = raw.trim().toUpperCase();
         return /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(norm) ? norm : null;
