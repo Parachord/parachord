@@ -2683,9 +2683,25 @@ ipcMain.handle('crypto-md5', (event, input) => {
   return crypto.createHash('md5').update(input).digest('hex');
 });
 
-// Fallback API keys for services that support shared app credentials
-const FALLBACK_LASTFM_API_KEY = '3b09ef20686c217dbd8e2e8e5da1ec7a';
-const FALLBACK_LASTFM_API_SECRET = '37d8a3d50b2aa55124df13256b7ec929';
+// The app's built-in Last.fm key and secret: a developer's .env, else the
+// lastfm.json the release build writes from GitHub secrets (bundled as keys/).
+// Never in the source: the repository is public (main-process/lastfm-credentials.js).
+// `legacy` is the previous built-in pair after a rotation, kept only so the
+// Last.fm sessions made with it keep signing.
+const { loadLastfmCredentials, LASTFM_CREDENTIALS_FILE } = require('./main-process/lastfm-credentials');
+const LASTFM_CREDENTIALS = loadLastfmCredentials({
+  env: process.env,
+  paths: [
+    path.join(__dirname, 'resources', 'keys', LASTFM_CREDENTIALS_FILE),
+    path.join(process.resourcesPath || __dirname, 'keys', LASTFM_CREDENTIALS_FILE),
+  ],
+  readFile: (p) => fs.readFileSync(p, 'utf8'),
+});
+if (LASTFM_CREDENTIALS.current) {
+  console.log(`Last.fm: built-in key from ${LASTFM_CREDENTIALS.current.source === 'environment' ? '.env' : 'the build'}${LASTFM_CREDENTIALS.legacy ? ' (and the previous key, for older sessions)' : ''}`);
+} else {
+  console.warn('Last.fm: this build has no built-in key, so Last.fm needs a key of your own (the Last.fm plug-in\'s Advanced settings)');
+}
 // Spotify requires BYOK (Bring Your Own Key) — each user must register their own app
 // at developer.spotify.com/dashboard due to Spotify's 5-user dev mode limit
 // SoundCloud fallback credentials - app's registered OAuth client
@@ -3136,9 +3152,14 @@ function getSoundCloudCredentials() {
 // The secret supports a fallback to LASTFM_SHARED_SECRET for compatibility with different env var naming.
 // Falls back to app's default API keys if user hasn't configured their own.
 ipcMain.handle('get-scrobbler-config', () => {
+  const current = LASTFM_CREDENTIALS.current;
+  const legacy = LASTFM_CREDENTIALS.legacy;
   return {
-    lastfmApiKey: process.env.LASTFM_API_KEY || FALLBACK_LASTFM_API_KEY,
-    lastfmApiSecret: process.env.LASTFM_API_SECRET || process.env.LASTFM_SHARED_SECRET || FALLBACK_LASTFM_API_SECRET
+    lastfmApiKey: current ? current.apiKey : null,
+    lastfmApiSecret: current ? current.apiSecret : null,
+    // The previous built-in pair, for sessions made with it (lib/lastfm-key.js).
+    lastfmLegacyApiKey: legacy ? legacy.apiKey : null,
+    lastfmLegacyApiSecret: legacy ? legacy.apiSecret : null
   };
 });
 
@@ -3394,8 +3415,8 @@ ipcMain.handle('announcements:record-event', async (_event, payload) => {
 // Uses fallback values for services that support shared app credentials
 const ALLOWED_CONFIG_KEYS = ['LASTFM_API_KEY', 'LASTFM_API_SECRET', 'MUSICKIT_DEVELOPER_TOKEN'];
 const CONFIG_FALLBACKS = {
-  'LASTFM_API_KEY': FALLBACK_LASTFM_API_KEY,
-  'LASTFM_API_SECRET': FALLBACK_LASTFM_API_SECRET
+  'LASTFM_API_KEY': LASTFM_CREDENTIALS.current ? LASTFM_CREDENTIALS.current.apiKey : null,
+  'LASTFM_API_SECRET': LASTFM_CREDENTIALS.current ? LASTFM_CREDENTIALS.current.apiSecret : null
 };
 ipcMain.handle('config-get', async (event, key) => {
   if (ALLOWED_CONFIG_KEYS.includes(key)) {

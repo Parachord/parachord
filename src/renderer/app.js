@@ -9011,6 +9011,9 @@ const Parachord = () => {
           // The built-in pair, and the scrobbler reads its key and secret
           // from window.lastfmKeys from now on (lib/lastfm-key.js).
           window.lastfmKeys?.setBuiltin({ apiKey: config.lastfmApiKey, apiSecret: config.lastfmApiSecret });
+          // The previous built-in pair, after a key rotation: only so the
+          // Last.fm sessions made with it keep signing.
+          window.lastfmKeys?.setLegacy({ apiKey: config.lastfmLegacyApiKey, apiSecret: config.lastfmLegacyApiSecret });
           // Last.fm's and ListenBrainz's loves, as love providers over their
           // scrobblers (lib/love-providers.js, #1559). Before the init below:
           // its failed-scrobble retry can take a while, and a heart in the
