@@ -1339,7 +1339,7 @@ const { stampPlaylist } = require('../../playlist-freshness');
 // it to every record too).
 const { isCredentialCoverUrl } = require('../../plain-cover');
 const { checkSpinoffAvailable } = require('./lib/spinoff-pool');
-const { similarProviders, askEach, askInTurn, firstAnswer, mergeSimilarArtists, mergeSimilarTracks, sourcesIn } = require('./lib/similar-music');
+const { similarProviders, askEach, askInTurn, mergeSimilarArtists, mergeSimilarTracks, sourcesIn } = require('./lib/similar-music');
 const { playlistShareTarget, notSyncedSharePrompt, playlistListenbrainzMbid, lbMbidOf } = require('./lib/playlist-share');
 // A ListenBrainz user's Achordion profile (every ListenBrainz user has one).
 const achordionUserUrl = (username) => `https://achordion.xyz/user/${encodeURIComponent(username)}`;
@@ -31625,11 +31625,13 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
     }
   };
 
-  // An artist's top tracks from every plug-in that lists them
-  // (capabilities.artistTopTracks, #1539 step 2): the first non-empty list in
-  // the user's order, never a merge, since each is ranked by its own
-  // service's plays. `artist` is a name or { name, mbid }; without an MBID the
-  // MBID mapper's cache may know it (ListenBrainz asks by MBID).
+  // An artist's top tracks from plug-ins that list them
+  // (capabilities.artistTopTracks, #1539 step 2): meta-services (Last.fm,
+  // ListenBrainz) first and content plug-ins after them, asked one at a time
+  // (askInTurn) until one returns a non-empty list — never a merge, and never
+  // hitting a content plug-in's web session when Last.fm or ListenBrainz
+  // already answered. `artist` is a name or { name, mbid }; without an MBID
+  // the MBID mapper's cache may know it (ListenBrainz asks by MBID).
   // Resolves to { tracks, source, failed }: `failed` when no plug-in answered.
   const findArtistTopTracks = async (artist, limit = 10) => {
     const name = typeof artist === 'string' ? artist : artist?.name;
@@ -31637,16 +31639,17 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
     const mbid = (typeof artist === 'object' && artist?.mbid) || getArtistMbidFromMapperCache(name) || undefined;
     const loader = resolverLoaderRef.current;
     try {
-      const { answers, failed } = await askEach(similarProvidersFor('artistTopTracks'),
-        async (p) => loader.getArtistTopTracks(p.id, { name, mbid, limit }, await configForSimilar(p.id)));
-      const first = firstAnswer(answers);
-      if (!first) {
+      const { answer, failed } = await askInTurn(similarProvidersFor('artistTopTracks'),
+        async (p) => loader.getArtistTopTracks(p.id, { name, mbid, limit }, await configForSimilar(p.id)),
+        { accept: (v) => Array.isArray(v) && v.length > 0 }
+      );
+      if (!answer) {
         console.log(`🎤 No top tracks for "${name}"${failed ? ': no plug-in answered' : ''}`);
         return { tracks: [], source: null, failed };
       }
       const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      const tracks = first.items.slice(0, limit).map((t, index) => ({
-        id: `${first.id}-${slug(name)}-${slug(t.title)}-${index}`,
+      const tracks = answer.value.slice(0, limit).map((t, index) => ({
+        id: `${answer.id}-${slug(name)}-${slug(t.title)}-${index}`,
         title: t.title,
         artist: t.artist || name,
         album: t.album || '',
@@ -31656,8 +31659,8 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
         ...(t.mbid ? { mbid: t.mbid } : {}),
         sources: {} // Empty sources triggers on-demand resolution in handlePlay
       }));
-      console.log(`🎤 ${tracks.length} top tracks for "${name}" from ${first.id}`);
-      return { tracks, source: first.id, failed: false };
+      console.log(`🎤 ${tracks.length} top tracks for "${name}" from ${answer.id}`);
+      return { tracks, source: answer.id, failed: false };
     } catch (error) {
       console.error('Failed to fetch artist top tracks:', error?.message || error);
       return { tracks: [], source: null, failed: true };

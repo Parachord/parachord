@@ -15,10 +15,14 @@
 // false` in meta_service_configs). Last.fm and ListenBrainz need no sign-in to
 // answer, so a plug-in that was never set up is still asked, as before.
 //
-// An artist's top tracks (capabilities.artistTopTracks, #1539 step 2) come
-// from the same plug-ins by the same rule, but are never merged: each list is
-// ranked by its own service's play counts, so the first plug-in in the user's
-// order with a non-empty list wins (firstAnswer).
+// An artist's top tracks (capabilities.artistTopTracks, #1539 step 2) are
+// never merged: each list is ranked by its own service's play counts, so the
+// first plug-in with a non-empty list wins. Unlike artistReleases below (which
+// asks content plug-ins first), artistTopTracks orders meta-services
+// (Last.fm, with its built-in key, and ListenBrainz) ahead of active content
+// plug-ins (Amazon Music), and asks one at a time (askInTurn) so a content
+// plug-in is only asked as fallback when neither answers — avoiding an Amazon
+// page load on the shared web session for every cold artist or Spinoff batch.
 //
 // An artist's releases (capabilities.artistReleases, #1539 step 2) fill the
 // artist page when MusicBrainz is slow or doesn't know the artist. They are
@@ -56,7 +60,13 @@ function similarProviders(loader, capability, { activeIds = [], order = [], meta
   const candidates = loader[list]()
     .filter((r) => activeIds.includes(r.id) || meta.has(r.id))
     .filter((r) => !isOff(r.id));
-  return orderCatalogResolvers(candidates, { activeIds, order });
+  const ordered = orderCatalogResolvers(candidates, { activeIds, order });
+  if (capability === 'artistTopTracks') {
+    // Meta-services (Last.fm, ListenBrainz) answer before content plug-ins
+    // (Amazon Music); artistReleases and the rest keep content plug-ins first.
+    ordered.sort((a, b) => (meta.has(a.id) ? 0 : 1) - (meta.has(b.id) ? 0 : 1));
+  }
+  return ordered;
 }
 
 // Ask every provider at once. Resolves to { answers: [{ id, items }], failed }:
