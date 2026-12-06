@@ -993,11 +993,33 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
     };
 
     // The track's other playable sources, best first, leaving out the one
-    // that refused it.
+    // that refused it (matching sortedSources' active, confidence, and
+    // blocklist filters so we never announce a fallback that handlePlay drops).
     const otherPlayableSources = (refusedId) => {
       const candidateSources = currentTrackSourcesForFallback();
-      const ids = Object.keys(candidateSources).filter(id => id !== refusedId
-        && isPlayableSource(candidateSources[id]) && activeResolversRef.current.includes(id));
+      const currentBlocklist = (resolverBlocklistRef && resolverBlocklistRef.current) || [];
+      const trackArtistNorm = (trackOrSource.artist || '').toLowerCase().trim();
+      const trackTitleNorm = (trackOrSource.title || '').toLowerCase().trim();
+      const ids = Object.keys(candidateSources).filter(id => {
+        if (id === refusedId) return false;
+        const src = candidateSources[id];
+        if (!isPlayableSource(src) || !activeResolversRef.current.includes(id)) return false;
+        if (typeof confidenceForSourceRef?.current === 'function') {
+          const confidence = confidenceForSource(
+            { artist: trackOrSource.artist, title: trackOrSource.title },
+            src
+          );
+          if (confidence < MIN_CONFIDENCE_THRESHOLD) return false;
+        }
+        const srcId = sourceBlockId(src);
+        if (currentBlocklist.some(entry =>
+          entry.resolverId === id &&
+          entry.artist === trackArtistNorm &&
+          entry.title === trackTitleNorm &&
+          entry.sourceId === srcId
+        )) return false;
+        return true;
+      });
       const order = resolverOrderRef.current;
       const rank = (id) => {
         const idx = order.indexOf(id);
@@ -1024,7 +1046,7 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
         ...trackOrSource,
         sources: Object.fromEntries(Object.entries(trackOrSource.sources).filter(([id]) => id !== refusedId)),
         _fallbackExcluded: [...excludedFallbackIds(), refusedId]
-      });
+      }, { historyHandled: true });
       return true;
     };
 
@@ -1045,7 +1067,7 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
         ...trackOrSource,
         sources: Object.fromEntries(Object.entries(candidateSources).filter(([id]) => id !== failedId)),
         _fallbackExcluded: [...excludedFallbackIds(), failedId]
-      });
+      }, { historyHandled: true });
       return true;
     };
 
@@ -2306,7 +2328,7 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
         albumArtist: trackOrSource.albumArtist,
         duration: duration,
         albumArt: getCachedAlbumArt(trackOrSource.artist, trackOrSource.album) || sourceToPlay.albumArt || trackOrSource.albumArt,
-        sources: trackOrSource.sources,
+        sources: currentTrackSourcesForFallback(),
         _playbackContext: trackOrSource._playbackContext,
         _activeResolver: resolverId
       } : { ...sourceToPlay, duration: duration, _playbackContext: trackOrSource._playbackContext, _activeResolver: resolverId };
@@ -2486,7 +2508,7 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
           albumArtist: trackOrSource.albumArtist,
           duration: duration,
           albumArt: getCachedAlbumArt(trackOrSource.artist, trackOrSource.album) || sourceToPlay.albumArt || trackOrSource.albumArt,
-          sources: trackOrSource.sources,
+          sources: currentTrackSourcesForFallback(),
           _playbackContext: trackOrSource._playbackContext,
           _activeResolver: resolverId
         } : { ...sourceToPlay, duration: duration, _playbackContext: trackOrSource._playbackContext, _activeResolver: resolverId };
@@ -2511,10 +2533,11 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
       } catch (error) {
         console.error(`❌ ${streamLabel} playback error:`, error);
         // A failed load rejects play() AND fires the element's 'error' event.
-        // The error listener owns that UX (auto-skip in advance contexts,
-        // dialog otherwise) — don't double-handle it here or auto-advance
-        // fires twice.
-        if (audioRef.current?.error) {
+        // The error listener owns that UX for html5Stream resolvers (auto-skip
+        // in advance contexts, dialog otherwise) — don't double-handle it here.
+        // Widevine drmFallback isn't an html5Stream owner in the listener, so it
+        // continues to playFallbackSource / error UI here.
+        if (audioRef.current?.error && !drmFallback) {
           setTrackLoading(false);
           return;
         }
@@ -2581,7 +2604,7 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
           albumArtist: trackOrSource.albumArtist,
           duration: playbackDurationSeconds(sourceToPlay, trackOrSource),
           albumArt: getCachedAlbumArt(trackOrSource.artist, trackOrSource.album) || sourceToPlay.albumArt || trackOrSource.albumArt,
-          sources: trackOrSource.sources,
+          sources: currentTrackSourcesForFallback(),
           _playbackContext: trackOrSource._playbackContext, // Preserve playback context
           _activeResolver: resolverId // Track which resolver is actually playing
         } :
@@ -2690,7 +2713,7 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
             albumArtist: trackOrSource.albumArtist,
             duration: playbackDurationSeconds(sourceToPlay, trackOrSource),
             albumArt: getCachedAlbumArt(trackOrSource.artist, trackOrSource.album) || sourceToPlay.albumArt || trackOrSource.albumArt,
-            sources: trackOrSource.sources,
+            sources: currentTrackSourcesForFallback(),
             _playbackContext: trackOrSource._playbackContext, // Preserve playback context
             _activeResolver: resolverId // Track which resolver is actually playing
           } :
@@ -2782,7 +2805,7 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
               album: trackOrSource.album,
               albumArtist: trackOrSource.albumArtist,
               duration: playbackDurationSeconds(sourceToPlay, trackOrSource),
-              sources: trackOrSource.sources,
+              sources: currentTrackSourcesForFallback(),
               _playbackContext: trackOrSource._playbackContext, // Preserve playback context
               _activeResolver: resolverId // Track which resolver is actually playing
             } : { ...sourceToPlay, duration: playbackDurationSeconds(sourceToPlay, trackOrSource), _playbackContext: trackOrSource._playbackContext, _activeResolver: resolverId };

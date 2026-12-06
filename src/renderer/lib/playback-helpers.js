@@ -131,7 +131,7 @@ function sourcesChangedOnRecheck(cachedSources, freshSources) {
 function trackToHoldAfterFailure(track) {
   if (!track || typeof track !== 'object') return null;
   const {
-    _activeResolver, _streamOwner, _spotifyFallback, _appleMusicFallback, status,
+    _activeResolver, _streamOwner, _spotifyFallback, _appleMusicFallback, _fallbackExcluded, status,
     ...held
   } = track;
   return held;

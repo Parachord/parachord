@@ -22123,6 +22123,7 @@ ${trackListXml}
     // Set on a real cache hit that still has services to ask again; the
     // ask-again branch below then queries only those.
     let askAgainOnly = false;
+    let remainingMissing = missingResolvers;
     // What to save as the entry's `unanswered` map after a lookup: a service
     // asked this time with no entry in `sources` threw or timed out.
     const unansweredAfter = (prev, asked, sources) => nextUnanswered(prev, {
@@ -22194,11 +22195,18 @@ ${trackListXml}
       // played fine pre-fix would be silently dropped at click time → "No
       // Enabled Source" dialog despite the source data being valid.
       const filteredCached = filterNoMatch(cachedData.sources);
+      let persistedMergedIntoCache = false;
       for (const [resolverId, source] of Object.entries(persistedSources)) {
-        if (source && !source.noMatch && !cachedData.sources?.[resolverId]) {
+        const cachedEntry = cachedData.sources?.[resolverId];
+        if (source && !source.noMatch && (!cachedEntry || (cachedEntry.noMatch && !source.resolvedAt))) {
           filteredCached[resolverId] = source;
+          if (!cachedData.sources) cachedData.sources = {};
           cachedData.sources[resolverId] = source;
+          persistedMergedIntoCache = true;
         }
+      }
+      if (persistedMergedIntoCache) {
+        markTrackSourcesDirty();
       }
       const displaySources = {};
       const targetTrackForScoring = { artist: artistName || track.artist || '', title: track.title || '' };
@@ -22222,6 +22230,12 @@ ${trackListXml}
           setTimeout(() => validateCachedSources(track, artistName, cachedData.sources, cacheKey, trackKey), 1000);
         }
 
+        return displaySources;
+      }
+      remainingMissing = persistedMergedIntoCache
+        ? missingResolvers.filter(id => !(cachedData.sources?.[id] && !cachedData.sources[id].noMatch))
+        : missingResolvers;
+      if (remainingMissing.length === 0) {
         return displaySources;
       }
       // Some services never answered: the cached sources are on screen, and
@@ -22423,14 +22437,14 @@ ${trackListXml}
 
     // If cache is valid but missing resolvers, query only the missing ones
     if (askAgainOnly) {
-      console.log(`🔍 Cache valid but missing ${missingResolvers.length} resolver(s), querying: ${missingResolvers.join(', ')}`);
+      console.log(`🔍 Cache valid but missing ${remainingMissing.length} resolver(s), querying: ${remainingMissing.join(', ')}`);
 
       // Start with cached sources, minus the stale misses being asked again
       const sources = { ...cachedData.sources };
-      for (const id of missingResolvers) if (isMiss(sources[id])) delete sources[id];
+      for (const id of remainingMissing) if (isMiss(sources[id])) delete sources[id];
 
       // Query only missing resolvers
-      const missingResolverInstances = missingResolvers
+      const missingResolverInstances = remainingMissing
         .map(id => currentResolvers.find(r => r.id === id))
         .filter(Boolean);
 
