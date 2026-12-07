@@ -28448,9 +28448,11 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
   // both callers). By default the suggestions on screen stay until the user
   // presses Refresh; with "Refresh Shuffleupagus suggestions on every visit"
   // on, each visit to Home or the Recommendations page fetches a new batch,
-  // keeping cached/previous results visible until it arrives. Either way the
-  // view fetches when it has no albums to show.
-  const fetchAiRecommendations = async () => {
+  // keeping cached/previous results visible until it arrives. The visit's own
+  // fetch is automatic; a press passes `manual`, which is the only caller that
+  // gets told what happened (a press with nothing to show for it otherwise
+  // reads as a dead button).
+  const fetchAiRecommendations = async ({ manual = false } = {}) => {
     if (aiSuggestionsRefreshing.current) return; // Already fetching
     const chatServices = getChatServices();
     const hasEnabledChat = chatServices.some(isServiceEnabled);
@@ -28472,13 +28474,21 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
     // so cached albums (with art) stay visible the entire time instead of being
     // cleared on the first fresh album arrival.
     const freshAlbums = [];
+    const freshArtists = [];
     const onUpdate = ({ artists, newAlbum }) => {
       if (artists) {
-        // Artists arrived — replace cached artists with fresh ones
-        setHomeData(prev => ({
-          ...prev,
-          aiRecommendations: { ...(prev.aiRecommendations || { albums: [] }), artists }
-        }));
+        // Artists arrive before the albums have passed their MusicBrainz
+        // checks. An answer with none new (every name was suggested before,
+        // or the model returned none) leaves the batch's artists alone: the
+        // albums below follow the same rule, and a Refresh the user pressed
+        // must not empty a row it cannot refill.
+        freshArtists.push(...artists);
+        if (artists.length > 0) {
+          setHomeData(prev => ({
+            ...prev,
+            aiRecommendations: { ...(prev.aiRecommendations || { albums: [] }), artists }
+          }));
+        }
       }
       if (newAlbum) {
         // Accumulate — don't push to state yet (cached albums stay visible)
@@ -28508,14 +28518,27 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
         return { ...prev, aiRecommendations: null };
       });
     }
+    // A press is the one path with a person waiting on it: say what came of
+    // it, since a refresh that changed nothing is otherwise indistinguishable
+    // from a button that does nothing.
+    if (manual) {
+      if (!result) {
+        // "Finish": the artists land before the albums are validated, so a
+        // failure this late leaves the new artists beside the old albums.
+        showToast('Couldn’t finish getting new suggestions. Try again in a bit.', 'error');
+      } else if (freshAlbums.length === 0 && freshArtists.length === 0) {
+        showToast('Shuffleupagus had nothing new to suggest. Try again in a bit.');
+      }
+    }
   };
 
   // Load AI suggestions when HOME or the RECOMMENDATIONS view is active and an
   // AI plugin is enabled. By default the suggestions on screen stay until the
-  // user presses Refresh; with "Refresh Shuffleupagus suggestions on every
-  // visit" on, each visit fetches a new batch, keeping cached/previous results
-  // visible until it arrives. Either way the view fetches when it has no
-  // albums to show (no Refresh button).
+  // user presses Refresh (the button in the Recommendations page's filter
+  // bar); with "Refresh Shuffleupagus suggestions on every visit" on, each
+  // visit fetches a new batch, keeping cached/previous results visible until
+  // it arrives. Either way the view fetches when it has no albums to show,
+  // which is what covers a page with nothing on it and nothing to press.
   useEffect(() => {
     if ((activeView !== 'home' && activeView !== 'recommendations') || !cacheLoaded) return;
     if (!shouldAutoRefreshHomeSuggestions({
@@ -35389,6 +35412,17 @@ useEffect(() => {
     () => getChatServices().some(isServiceEnabled),
     [metaServices, metaServiceConfigs, loadedResolvers]
   );
+  // Whether the Shuffleupagus suggestions can be asked for at all: a chat
+  // plug-in is on AND "Share my data" is on, the two gates
+  // fetchAiRecommendations checks itself. The Recommendations page's Refresh
+  // renders only when this is true: with no AI plug-in on, or sharing off, a
+  // press could only ever be a no-op. (Both are toggled in Settings, so the
+  // one-render lag between this memo's state and the fetch's ref cannot be
+  // reached by a click on this page.)
+  const aiSuggestionsAvailable = useMemo(
+    () => homeChatAvailable && aiIncludeHistory,
+    [homeChatAvailable, aiIncludeHistory]
+  );
   // What's playing and what's queued, by playback context: Jump back in
   // leaves out a tile that would repeat either. The queued context is the
   // first one in the queue; its object is shared by every track tagged with
@@ -35774,7 +35808,7 @@ useEffect(() => {
   // the service-playlist functions it passes: a hook above their
   // declarations reads them in the TDZ.
   const recommendationsPageHandlers = useStableHandlers({
-    addServicePlaylistToPlaylist, albumCardActions, cachedServicePlaylistTracks, cancelRecommendationPlaylistPrefetch, copyParachordLink, fetchAlbumTracksFromMusicBrainz, fetchArtistData, handleCollectionAlbumClick, loadPlaylist, loadRecommendations, loadWeeklyJamTracks, navigateToFriend, observedRowRef, openServicePlaylist, playArtistTopTracks, playListenerTopTracks, playServicePlaylist, playTrackRow, prefetchRecommendationPlaylist, prefetchTopAlbumTracks, queueServicePlaylist, toggleRecommendationSection, trackRowDrag,
+    addServicePlaylistToPlaylist, albumCardActions, cachedServicePlaylistTracks, cancelRecommendationPlaylistPrefetch, copyParachordLink, fetchAiRecommendations, fetchAlbumTracksFromMusicBrainz, fetchArtistData, handleCollectionAlbumClick, loadPlaylist, loadRecommendations, loadWeeklyJamTracks, navigateToFriend, observedRowRef, openServicePlaylist, playArtistTopTracks, playListenerTopTracks, playServicePlaylist, playTrackRow, prefetchRecommendationPlaylist, prefetchTopAlbumTracks, queueServicePlaylist, toggleRecommendationSection, trackRowDrag,
   });
 
   // Stable function props for the memo'd HomePage (keys must match
@@ -36307,6 +36341,7 @@ useEffect(() => {
           // come from resolverLoaderRef at render, and Last.fm / ListenBrainz
           // are meta services, which load after allResolvers.
           _metaServices: metaServices,
+          aiSuggestionsAvailable,
           allResolvers,
           collectionData,
           currentTrack,
