@@ -23,6 +23,8 @@ const { PAGE_COLORS } = require('../lib/page-colors');
 const { NO_PLUGIN_COLOR } = require('./brand-logos');
 const { ArtistCard } = require('./artist-card');
 const { AlbumCard } = require('./album-card');
+const { Button } = require('./button');
+const Icons = require('./icons');
 const { PlaylistCard } = require('./playlist-card');
 const { ListenerCard } = require('./listener-card');
 const { EmptyState, ErrorState } = require('./states');
@@ -34,6 +36,7 @@ const RECOMMENDATIONS_PAGE_HANDLERS = [
   'cachedServicePlaylistTracks',
   'cancelRecommendationPlaylistPrefetch',
   'copyParachordLink',
+  'fetchAiRecommendations',
   'fetchAlbumTracksFromMusicBrainz',
   'fetchArtistData',
   'handleCollectionAlbumClick',
@@ -57,6 +60,7 @@ const RECOMMENDATIONS_PAGE_HANDLERS = [
 const RecommendationsPage = React.memo(function RecommendationsPage(props) {
   const {
     addServicePlaylistToPlaylist,
+    aiSuggestionsAvailable,
     albumCardActions,
     allResolvers,
     cachedServicePlaylistTracks,
@@ -65,6 +69,7 @@ const RecommendationsPage = React.memo(function RecommendationsPage(props) {
     copyParachordLink,
     currentTrack,
     expandedSections,
+    fetchAiRecommendations,
     fetchAlbumTracksFromMusicBrainz,
     fetchArtistData,
     friends,
@@ -160,7 +165,12 @@ React.createElement('p', {
           // then one per source on the page, no counts. All is neutral; a
           // source shows its plugin's brand colour (manifest `color`) as a
           // dot, and fills with it when picked. One pick filters every section
-          // (filterRowBySource).
+          // (filterRowBySource). The bar carries the page's one action too:
+          // Shuffleupagus's Refresh, at the right (its picks are the only
+          // thing on this page the user can ask for again — a provider's
+          // answers have their own stale rule). It shows only when an AI
+          // plug-in and "Share my data" make a fetch possible, and a fetch
+          // already running reads as busy.
           recommendations.error !== 'not_configured' && (() => {
             const sources = pageSources(recommendations.sections);
             const active = sources.some(src => src.id === recommendationSourceFilter) ? recommendationSourceFilter : 'all';
@@ -170,11 +180,27 @@ React.createElement('p', {
             // colour the grey.
             const colorFor = (id) => (id === 'shuffleupagus' ? 'var(--accent-fill)' : (homeSourceColors && homeSourceColors[id]) || 'var(--text-secondary)');
             const chips = [{ id: 'all', label: 'All' }, ...sources.map(src => ({ id: src.id, label: src.name, color: colorFor(src.id) }))];
+            const suggestionsLoading = !!homeData.aiRecommendations?.loading;
             return React.createElement('div', {
               className: 'flex items-center px-6 py-3',
               style: { flexShrink: 0, backgroundColor: 'var(--bg-primary)', borderBottom: '1px solid var(--border-default)' }
             },
-              React.createElement(FilterChips, { chips, value: active, onChange: setRecommendationSourceFilter, pageColor: PAGE_COLORS.recommendations.color, label: 'Filter recommendations by source' })
+              React.createElement(FilterChips, { chips, value: active, onChange: setRecommendationSourceFilter, pageColor: PAGE_COLORS.recommendations.color, label: 'Filter recommendations by source' }),
+              // Fresh Drops' spacer, so the action sits at the right of the bar.
+              React.createElement('div', { className: 'flex-1' }),
+              aiSuggestionsAvailable && React.createElement(Button, {
+                variant: 'secondary',
+                size: 'sm',
+                busy: suggestionsLoading,
+                onClick: () => fetchAiRecommendations({ manual: true }),
+                className: 'flex-shrink-0',
+                'data-tooltip': 'Ask Shuffleupagus for new suggestions'
+              },
+                // The Button's busy spinner is the feedback: the glyph steps
+                // aside for it rather than sitting beside it.
+                !suggestionsLoading && React.createElement(Icons.RefreshCw, { size: 14 }),
+                'Refresh'
+              )
             );
           })(),
           // Scrollable content area: the grouped page

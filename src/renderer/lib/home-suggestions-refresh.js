@@ -1,11 +1,13 @@
-// src/renderer/lib/home-suggestions-refresh.js — whether opening Home asks the
-// AI provider for new Album and Artist Suggestions.
+// src/renderer/lib/home-suggestions-refresh.js — whether opening Home or the
+// Recommendations page asks the AI provider for a new batch of Shuffleupagus
+// suggestions.
 //
-// By default the suggestions on screen stay until the user presses Refresh;
-// the "Refresh Home suggestions on every visit" setting
-// (`home_suggestions_auto_refresh`) brings back a new batch per visit. With
-// no albums to show there is no Refresh button (it sits on the Album
-// Suggestions row), so Home fetches on its own in that case either way.
+// By default the suggestions on screen stay until the user presses Refresh
+// (the button in the Recommendations page's filter bar); the "Refresh
+// Shuffleupagus suggestions on every visit" setting
+// (`home_suggestions_auto_refresh`) brings back a new batch per visit. A page
+// with nothing to show fetches on its own rather than waiting for a press or
+// the setting.
 
 function shouldAutoRefreshHomeSuggestions({ autoRefresh, suggestions } = {}) {
   if (autoRefresh) return true;

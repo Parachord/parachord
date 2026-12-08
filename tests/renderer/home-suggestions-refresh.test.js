@@ -36,7 +36,9 @@ describe('app.js', () => {
   const src = require('../helpers/renderer-source').appWithPages();
   // The fetch flow (component scope: the auto-fetch effect and the
   // Recommendations page's Refresh button both run it; Home has no button).
-  const fnStart = src.indexOf('const fetchAiRecommendations = async () => {');
+  // The button passes `{ manual: true }`, which only decides who gets told
+  // what came of it.
+  const fnStart = src.indexOf('const fetchAiRecommendations = async (');
   const flow = src.slice(fnStart, src.indexOf('// Load AI suggestions when HOME or the RECOMMENDATIONS view is active', fnStart));
   // The auto-fetch trigger effect.
   const effectStart = src.indexOf('// Load AI suggestions when HOME or the RECOMMENDATIONS view is active');

@@ -1193,7 +1193,7 @@ React.createElement(Switch, { checked: showDiscoveryBadges, onToggle: async () =
                         }
                       } })),
                   // Refresh Shuffleupagus suggestions on every visit toggle
-                  React.createElement(SettingRow, { label: 'Refresh Shuffleupagus suggestions on every visit', hint: 'Ask Shuffleupagus for new album and artist suggestions each time you open Home or the Recommendations page. When off, they stay until you press Refresh' },
+                  React.createElement(SettingRow, { label: 'Refresh Shuffleupagus suggestions on every visit', hint: 'Ask Shuffleupagus for new album and artist suggestions each time you open Home or the Recommendations page. When off, they stay until you press Refresh on the Recommendations page' },
 React.createElement(Switch, { checked: homeSuggestionsAutoRefresh, onToggle: async () => {
                         const newValue = !homeSuggestionsAutoRefresh;
                         homeSuggestionsAutoRefreshRef.current = newValue;

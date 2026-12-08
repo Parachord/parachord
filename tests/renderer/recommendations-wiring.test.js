@@ -464,10 +464,17 @@ describe('the five-section page render', () => {
     expect(row).toMatch(/const showToggle = expanded \|\| canExpand \|\| sub\.canLoadMore;/);
   });
 
-  test('no Shuffleupagus Refresh on the page (Home keeps its own)', () => {
-    expect(view).not.toContain('fetchAiRecommendations');
-    // A whole word: the error state's Try Again passes { forceRefresh: true }.
-    expect(view).not.toMatch(/\bRefresh\b/);
+  test('the page carries one Refresh, and it is Shuffleupagus\u2019s', () => {
+    // The 2026-11-11 redesign decided this page would have no Refresh of its
+    // own (Home's "Albums you might love" row had the control); the
+    // 2026-11-12 Home redesign removed that control while pointing at this
+    // page, so for a while nothing refreshed the batch by hand at all. The
+    // control now sits in the filter bar and asks the LLM alone — never the
+    // providers, which have their own stale rule and their own Try Again.
+    expect(view).toContain('fetchAiRecommendations');
+    // One label, the button's.
+    expect(view.match(/'Refresh'/g) || []).toHaveLength(1);
+    expect(view).not.toContain('loadRecommendations({ forceRefresh: true }) &&');
     expect(view).not.toContain('Thinking…');
   });
 
@@ -485,10 +492,14 @@ describe('the five-section page render', () => {
     // A source's colour is Home's (the plugins' manifest colours), Shuffleupagus
     // the fixed accent, a source with none the grey.
     expect(bar).toContain("const colorFor = (id) => (id === 'shuffleupagus' ? 'var(--accent-fill)' : (homeSourceColors && homeSourceColors[id]) || 'var(--text-secondary)');");
-    // Fresh Drops' bar, verbatim; no page-local pill classes.
+    // Fresh Drops' bar, verbatim; no page-local pill classes. The bar carries
+    // the page's one action at its right, behind Fresh Drops' flex-1 spacer
+    // (the Shuffleupagus Refresh), so the chips and the button are one row.
     expect(bar).toContain("className: 'flex items-center px-6 py-3'");
     expect(bar).toContain("style: { flexShrink: 0, backgroundColor: 'var(--bg-primary)', borderBottom: '1px solid var(--border-default)' }");
     expect(bar).not.toMatch(/rounded-full|bg-gray-100/);
+    expect(bar).toContain("React.createElement('div', { className: 'flex-1' })");
+    expect(bar).toContain("aiSuggestionsAvailable && React.createElement(Button, {");
     // Never a service by name.
     expect(bar).not.toMatch(/'lastfm'|'listenbrainz'|'amazonmusic'/);
   });
