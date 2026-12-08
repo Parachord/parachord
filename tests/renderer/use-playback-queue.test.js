@@ -97,4 +97,59 @@ describe('usePlaybackQueue (Node render probe)', () => {
       out.playTrackCollection([]);
     }).not.toThrow();
   });
+
+  // #1761: a Play with no track picked starts on a random track when shuffle
+  // is on, and every other track (the ones before it included) is queued.
+  describe('playTrackCollection with shuffle on (#1761)', () => {
+    const tracks = ['a', 'b', 'c', 'd', 'e'].map(id => ({ id, title: id }));
+    let out;
+    let played;
+    let randomSpy;
+    const render = () => {
+      global.React = require('react');
+      const ReactDOMServer = require('react-dom/server');
+      played = [];
+      const Probe = () => {
+        out = usePlaybackQueue({
+          cacheLoaded: false,
+          rememberQueue: false,
+          handlePlayRef: { current: (t) => { played.push(t); } },
+          enrichTracksWithMbidsRef: { current: null },
+        });
+        return 0;
+      };
+      ReactDOMServer.renderToStaticMarkup(global.React.createElement(Probe));
+    };
+    afterEach(() => { if (randomSpy) randomSpy.mockRestore(); randomSpy = null; });
+
+    test('starts on the randomly picked track, not the first', () => {
+      render();
+      out.shuffleModeRef.current = true;
+      // 0.5 * 5 tracks → index 2 ('c'), for the start; the queue's own shuffle draws too.
+      randomSpy = jest.spyOn(Math, 'random').mockReturnValue(0.5);
+      const start = out.playTrackCollection(tracks, { type: 'playlist', name: 'P' });
+      expect(played).toHaveLength(1);
+      expect(played[0].id).toBe('c');
+      expect(played[0]._playbackContext).toEqual({ type: 'playlist', name: 'P' });
+      expect(start).toBe(2);
+    });
+
+    test('keeps every other track, in the list order, to restore when shuffle goes off', () => {
+      render();
+      out.shuffleModeRef.current = true;
+      randomSpy = jest.spyOn(Math, 'random').mockReturnValue(0.5);
+      out.playTrackCollection(tracks, { type: 'playlist', name: 'P' });
+      // Not "everything after track 1": that held the playing track and lost 'a'.
+      expect(out.originalQueueRef.current.map(t => t.id)).toEqual(['a', 'b', 'd', 'e']);
+    });
+
+    test('with shuffle off it plays the first track and leaves the order alone', () => {
+      render();
+      out.shuffleModeRef.current = false;
+      const start = out.playTrackCollection(tracks, { type: 'album', name: 'A' });
+      expect(played[0].id).toBe('a');
+      expect(start).toBe(0);
+      expect(out.originalQueueRef.current).toBeNull();
+    });
+  });
 });

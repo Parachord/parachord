@@ -46,7 +46,6 @@ const PlaylistsPage = React.memo(function PlaylistsPage(props) {
     allPlaylistCovers,
     copyParachordLink,
     filterPlaylists,
-    handlePlay,
     handlePlaylistDrop,
     handlePlaylistsScroll,
     linkUpdateMode,
@@ -68,7 +67,7 @@ const PlaylistsPage = React.memo(function PlaylistsPage(props) {
     setPlaylistsSearchOpen,
     setPlaylistsSort,
     setPlaylistsViewMode,
-    setQueueWithContext,
+    playTrackCollection,
     setRefreshingPlaylist,
     setShowUrlImportDialog,
     sortPlaylists,
@@ -363,10 +362,7 @@ collapsedContent: null
                           return { ...track, id: trackId, sources: {} };
                         });
                         const context = { type: 'playlist', name: playlist.title };
-                        const [firstTrack, ...remainingTracks] = tracksWithIds;
-                        const taggedFirstTrack = { ...firstTrack, _playbackContext: context };
-                        setQueueWithContext(remainingTracks, context, true);
-                        handlePlay(taggedFirstTrack);
+                        playTrackCollection(tracksWithIds, context);
                       }
                     }
                   },

@@ -55,7 +55,6 @@ const CriticsPicksPage = React.memo(function CriticsPicksPage(props) {
     fetchArtistData,
     filterCriticsPicks,
     handleCriticsScroll,
-    handlePlay,
     loadCriticsPicks,
     openCriticsPicksAlbum,
     patchListArt,
@@ -69,7 +68,7 @@ const CriticsPicksPage = React.memo(function CriticsPicksPage(props) {
     setCriticsSearch,
     setCriticsSearchOpen,
     setCriticsSort,
-    setQueueWithContext,
+    playTrackCollection,
     setTrackLoading,
     sortCriticsPicks,
   } = props;
@@ -302,11 +301,7 @@ setTrackLoading(true);
                         const tracks = await prefetchCriticsPicksTracks(album);
                         if (tracks?.length > 0) {
                           const context = { type: 'album', id: album.id, name: album.title, artist: album.artist };
-                          const [firstTrack, ...remainingTracks] = tracks;
-                          // Tag the first track with context so queue navigation works correctly
-                          const taggedFirstTrack = { ...firstTrack, _playbackContext: context };
-                          setQueueWithContext(remainingTracks, context, true);
-                          handlePlay(taggedFirstTrack);
+                          playTrackCollection(tracks, context);
                         } else {
                           setTrackLoading(false);
                         }

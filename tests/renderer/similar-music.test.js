@@ -309,7 +309,8 @@ describe('no similar-music call by service name in the renderer', () => {
     // remaining active services are queried too.
     expect(app).toMatch(/sources: t\.source && typeof t\.source === 'object'/);
     expect(app).toMatch(/\(t\.source\b[^)]*\)\s*\n?\s*\? \{ \[answer\.id\]: \{ \.\.\.t\.source \} \}/);
-    expect(app).toMatch(/const playArtistTopTracks[\s\S]{0,600}resolveTopTracks\(tracks, name/);
+    // Every row, the one a shuffled Play started on first (#1761).
+    expect(app).toMatch(/const playArtistTopTracks[\s\S]{0,800}resolveTopTracks\(startFirst\(tracks, start\), name/);
     expect(app).toMatch(/queue-artist-top-tracks[\s\S]{0,400}resolveTopTracksRef\.current\?\.\(tracks, name/);
     // The artist page's discography fallback asks the plug-ins in turn (#1539)
     expect(app).toMatch(/askInTurn\(similarProvidersFor\('artistReleases'\)/);

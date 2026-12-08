@@ -62,6 +62,7 @@ const PLAYLIST_VIEW_PAGE_HANDLERS = [
   'getPlaylistMirrorTargets',
   'handleExportPlaylist',
   'handlePlay',
+  'playTrackCollection',
   'handlePlaylistDragEnd',
   'linkUpdateMode',
   'markPlaylistAsLocallyModified',
@@ -100,6 +101,7 @@ const PlaylistViewPage = React.memo(function PlaylistViewPage(props) {
     getPlaylistMirrorTargets,
     handleExportPlaylist,
     handlePlay,
+    playTrackCollection,
     handlePlaylistDragEnd,
     handlePlaylistTracksScrollRef,
     isPlaying,
@@ -884,10 +886,7 @@ setTrackLoading(true);
                           }));
                           if (tracksWithIds.length > 0) {
                             const context = playlistPlaybackContext(selectedPlaylist);
-                            const [firstTrack, ...remainingTracks] = tracksWithIds;
-                            const taggedFirstTrack = { ...firstTrack, _playbackContext: context };
-                            setQueueWithContext(remainingTracks, context, true);
-                            handlePlay(taggedFirstTrack);
+                            playTrackCollection(tracksWithIds, context);
                           } else {
                             setTrackLoading(false);
                           }
