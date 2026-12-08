@@ -16710,13 +16710,7 @@ ${trackListXml}
           if (tracks && tracks.length > 0) {
             // Use same pattern as onAlbumPlay - let handlePlay resolve via scheduler
             const context = { type: 'album', name: title, artist: artist };
-            const [firstTrack, ...remainingTracks] = tracks;
-            const taggedFirstTrack = { ...firstTrack, _playbackContext: context };
-
-            // Set queue with remaining tracks, then play first track
-            // handlePlay will resolve the track through the proper pipeline
-            setQueueWithContext(remainingTracks, context, true);
-            await handlePlayRef.current(taggedFirstTrack);
+            playTrackCollection(tracks, context);
           } else {
             setTrackLoading(false);
             showConfirmDialog({
@@ -30028,9 +30022,7 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
         return;
       }
       const context = { type: 'friend', name, tab: 'topTracks' };
-      const [first, ...rest] = tracks;
-      setQueueWithContext(rest, context, true);
-      handlePlay({ ...first, _playbackContext: context });
+      playTrackCollection(tracks, context);
     } catch (error) {
       console.error('Failed to play listener top tracks:', error);
       setTrackLoading(false);
@@ -31539,10 +31531,7 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
       if (tracks.length === 0) return;
       setTrackLoading(true);
       const context = { type: 'playlist', id: playlist.id, name: playlist.title };
-      const [first, ...rest] = tracks;
-      // The first track carries the context so queue navigation works.
-      setQueueWithContext(rest, context, true);
-      handlePlay({ ...first, _playbackContext: context });
+      playTrackCollection(tracks, context);
     },
     onQueue: () => {
       const tracks = playlistTracksWithIds(playlist);
@@ -31621,6 +31610,10 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
     });
   };
 
+  // A list reordered so the track a Play started on comes first, the rest in
+  // their order: resolveTopTracks treats row 0 as the one playing.
+  const startFirst = (rows, start) => (start > 0 ? [rows[start], ...rows.filter((_, i) => i !== start)] : rows);
+
   const playArtistTopTracks = async (artist) => {
     const name = typeof artist === 'string' ? artist : artist?.name;
     if (!name) return;
@@ -31628,10 +31621,10 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
     const { tracks, failed } = await findArtistTopTracks(artist);
     if (tracks.length > 0) {
       const context = { type: 'artist', name };
-      const [firstTrack, ...remainingTracks] = tracks;
-      setQueueWithContext(remainingTracks, context, true);
-      handlePlay({ ...firstTrack, _playbackContext: context });
-      resolveTopTracks(tracks, name, { includeFirst: false });
+      // With shuffle on the list starts on a random track (#1761), so the
+      // background resolve is told which one handlePlay is already resolving.
+      const start = playTrackCollection(tracks, context);
+      resolveTopTracks(startFirst(tracks, start), name, { includeFirst: false });
     } else {
       setTrackLoading(false);
       showToast(failed ? `Couldn’t load ${name}’s top tracks. Try again.` : `No top tracks found for ${name}`, 'error');
@@ -34953,7 +34946,7 @@ useEffect(() => {
   // ARTIST_PAGE_HANDLERS in artist-page.js).
   const artistPageHandlers = useStableHandlers({
     addToQueue, copyParachordLink, fetchArtistData, fetchReleaseData, getArtistBio,
-    getArtistTopTracks, getRelatedArtists, handlePlay,
+    getArtistTopTracks, getRelatedArtists, handlePlay, playTrackCollection,
     handlePlaylistDragEnd, handleSearchInput, loadArtistConcerts, openAlbumVersions,
     pickArtistBioSource, playArtistTopTracks, prefetchReleaseTracks, getServiceColor, reprioritizeAlbumArtQueue, resolveRelatedArtistImages,
     retryReleaseLoad, selectAlbumVersion, setQueueWithContext,
@@ -35137,7 +35130,7 @@ useEffect(() => {
 
   const playlistViewPageHandlers = useStableHandlers({
     addToQueue, copyParachordLink, deletePlaylistLocally, fetchArtistData,
-    getPlaylistMirrorTargets, handleExportPlaylist, handlePlay, handlePlaylistDragEnd,
+    getPlaylistMirrorTargets, handleExportPlaylist, handlePlay, handlePlaylistDragEnd, playTrackCollection,
     linkUpdateMode, markPlaylistAsLocallyModified, moveInEditedPlaylist, navigateTo,
     refreshHostedPlaylist, savePlaylistToStore, saveServicePlaylist, setPlaylistUpdateMode, setQueueWithContext,
     keepSelectedTwinBoth, openSelectedTwinDialog,
@@ -36137,7 +36130,6 @@ useEffect(() => {
         _allResolvers: allResolvers,
         allPlaylistCovers,
         filterPlaylists,
-        handlePlay,
         handlePlaylistsScroll,
         playlists,
         playlistsHeaderCollapsed,
@@ -36152,7 +36144,7 @@ useEffect(() => {
         setPlaylistsSearchOpen,
         setPlaylistsSort,
         setPlaylistsViewMode,
-        setQueueWithContext,
+        playTrackCollection,
         setRefreshingPlaylist,
         setShowUrlImportDialog,
         sortPlaylists,
@@ -36269,7 +36261,6 @@ useEffect(() => {
           criticsSort,
           filterCriticsPicks,
           handleCriticsScroll,
-          handlePlay,
           prefetchedReleases,
           recommendationReleaseDates,
           setAddToPlaylistPanel,
@@ -36278,7 +36269,7 @@ useEffect(() => {
           setCriticsSearch,
           setCriticsSearchOpen,
           setCriticsSort,
-          setQueueWithContext,
+          playTrackCollection,
           setTrackLoading,
           sortCriticsPicks,
           ...criticsPicksPageHandlers

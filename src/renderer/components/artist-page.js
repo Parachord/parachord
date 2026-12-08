@@ -65,6 +65,7 @@ const ARTIST_PAGE_HANDLERS = [
   'getRelatedArtists',
   'getServiceColor',
   'handlePlay',
+  'playTrackCollection',
   'handlePlaylistDragEnd',
   'handleSearchInput',
   'loadArtistConcerts',
@@ -118,6 +119,7 @@ const ArtistPage = React.memo(function ArtistPage(props) {
     getServiceColor,
     handleArtistPageScroll,
     handlePlay,
+    playTrackCollection,
     handlePlaylistDragEnd,
     handleSearchInput,
     isCompactHeader,
@@ -650,10 +652,7 @@ const ArtistPage = React.memo(function ArtistPage(props) {
                   const albumTrack = playableAlbumTrack(t, { albumArtist: rel.artist?.name, album: rel.title, albumArt: rel.albumArt });
                   return { ...albumTrack, sources: trackSources[albumTrack.id] || {} };
                 });
-                const [firstTrack, ...remainingTracks] = tracks;
-                const taggedFirstTrack = { ...firstTrack, _playbackContext: context };
-                setQueueWithContext(remainingTracks, context, true);
-                handlePlay(taggedFirstTrack);
+                playTrackCollection(tracks, context);
               }
             },
             onAlbumAddToQueue: (rel) => {
@@ -932,22 +931,14 @@ const ArtistPage = React.memo(function ArtistPage(props) {
                     }
                     if (tracks.length > 0) {
                       const context = { type: 'album', name: rel.title, id: rel.id };
-                      const [firstTrack, ...remainingTracks] = tracks;
-                      // Tag the first track with context so queue navigation works correctly
-                      const taggedFirstTrack = { ...firstTrack, _playbackContext: context };
-                      setQueueWithContext(remainingTracks, context, true);
-                      handlePlay(taggedFirstTrack);
+                      playTrackCollection(tracks, context);
                     } else {
                       // Fetch and play if no tracks cached
                       // Its own result: the ref is only synced after the next render.
                       const newPrefetched = { tracks: await prefetchReleaseTracks(rel, currentArtist) };
                       if (newPrefetched?.tracks?.length > 0) {
                         const context = { type: 'album', name: rel.title, id: rel.id };
-                        const [firstTrack, ...remainingTracks] = newPrefetched.tracks;
-                        // Tag the first track with context so queue navigation works correctly
-                        const taggedFirstTrack = { ...firstTrack, _playbackContext: context };
-                        setQueueWithContext(remainingTracks, context, true);
-                        handlePlay(taggedFirstTrack);
+                        playTrackCollection(newPrefetched.tracks, context);
                       }
                     }
                   },
