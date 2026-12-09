@@ -3,7 +3,7 @@
     "id": "claude",
     "name": "Claude",
     "type": "meta-service",
-    "version": "1.0.3",
+    "version": "1.1.0",
     "icon": "🧡",
     "color": "#D97757",
     "author": "Parachord Team",
@@ -26,24 +26,24 @@
         "helpUrl": "https://console.anthropic.com/settings/keys"
       },
       "model": {
-        "type": "select",
+        "type": "dynamic-select",
         "label": "Model",
         "description": "The Claude model to use",
-        "options": [
+        "default": "claude-opus-5-5",
+        "fallbackOptions": [
           {
-            "value": "claude-sonnet-4-20250514",
-            "label": "Claude Sonnet 4 (Recommended)"
+            "value": "claude-opus-5-5",
+            "label": "Claude Opus 5.5"
           },
           {
-            "value": "claude-3-5-sonnet-20241022",
-            "label": "Claude 3.5 Sonnet"
+            "value": "claude-sonnet-5-5",
+            "label": "Claude Sonnet 5.5"
           },
           {
-            "value": "claude-3-5-haiku-20241022",
-            "label": "Claude 3.5 Haiku (Fast)"
+            "value": "claude-haiku-5-5",
+            "label": "Claude Haiku 5.5"
           }
-        ],
-        "default": "claude-sonnet-4-20250514"
+        ]
       }
     }
   }

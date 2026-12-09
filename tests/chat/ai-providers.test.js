@@ -185,7 +185,7 @@ describe('Claude Provider', () => {
       })
     });
 
-    await chat(sampleMessages, sampleTools, { apiKey: 'sk-ant-test', model: 'claude-sonnet-4-20250514' });
+    await chat(sampleMessages, sampleTools, { apiKey: 'sk-ant-test', model: 'claude-sonnet-5-5' });
 
     expect(mockFetch).toHaveBeenCalledWith('https://api.anthropic.com/v1/messages', expect.objectContaining({
       method: 'POST',
@@ -196,13 +196,13 @@ describe('Claude Provider', () => {
     }));
 
     const body = JSON.parse(mockFetch.mock.calls[0][1].body);
-    expect(body.model).toBe('claude-sonnet-4-20250514');
+    expect(body.model).toBe('claude-sonnet-5-5');
     expect(body.system).toBe('You are a DJ assistant.');
     // System message should NOT be in the messages array
     expect(body.messages.every(m => m.role !== 'system')).toBe(true);
     expect(body.messages).toHaveLength(1); // only user message
     expect(body.tools[0].input_schema).toBeDefined();
-    expect(body.max_tokens).toBe(1024);
+    expect(body.max_tokens).toBe(16000);
   });
 
   test('parses text response', async () => {

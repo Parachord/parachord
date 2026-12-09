@@ -90,7 +90,12 @@ module.exports = {
 
     const model = config.model || 'gemini-2.5-flash';
 
-    // Convert messages to Gemini format
+    // Convert messages to Gemini format. Gemini takes two roles, user and
+    // model. A model turn that called tools carries its functionCall parts
+    // (with any thoughtSignature Gemini gave them: Gemini 3 refuses a history
+    // without it), and the answers to those calls go back together as one
+    // user turn of functionResponse parts, one per call. Role 'function' is
+    // refused, and an empty text part is too.
     const contents = [];
     let systemInstruction = null;
 
@@ -100,19 +105,27 @@ module.exports = {
       } else if (msg.role === 'user') {
         contents.push({ role: 'user', parts: [{ text: msg.content }] });
       } else if (msg.role === 'assistant') {
-        contents.push({ role: 'model', parts: [{ text: msg.content }] });
+        const parts = [];
+        if (msg.content) parts.push({ text: msg.content });
+        for (const call of msg.tool_calls || []) {
+          const part = { functionCall: { name: call.name, args: call.arguments || {} } };
+          if (call.thoughtSignature) part.thoughtSignature = call.thoughtSignature;
+          parts.push(part);
+        }
+        if (parts.length > 0) contents.push({ role: 'model', parts: parts });
       } else if (msg.role === 'tool') {
-        contents.push({
-          role: 'function',
-          parts: [
-            {
-              functionResponse: {
-                name: msg.name || msg.tool_call_id || 'unknown',
-                response: { result: msg.content },
-              },
-            },
-          ],
-        });
+        const part = {
+          functionResponse: {
+            name: msg.name || msg.tool_call_id || 'unknown',
+            response: { result: msg.content },
+          },
+        };
+        const last = contents[contents.length - 1];
+        if (last && last.role === 'user' && last.parts.every((p) => p.functionResponse)) {
+          last.parts.push(part);
+        } else {
+          contents.push({ role: 'user', parts: [part] });
+        }
       }
     }
 
@@ -182,11 +195,14 @@ module.exports = {
       }
       if (part.functionCall) {
         if (!result.toolCalls) result.toolCalls = [];
-        result.toolCalls.push({
+        const call = {
           id: `call_${Date.now()}_${result.toolCalls.length}`,
           name: part.functionCall.name,
           arguments: part.functionCall.args || {},
-        });
+        };
+        // Sent back with the call on the next request (see above).
+        if (part.thoughtSignature) call.thoughtSignature = part.thoughtSignature;
+        result.toolCalls.push(call);
       }
     }
 

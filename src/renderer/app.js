@@ -555,6 +555,7 @@ window.musicbrainzLimiter = window.createLimiter({
 const { mbFetchWithRetries, describeMusicBrainzError } = require('./lib/musicbrainz-fetch');
 const { transition } = require('./lib/motion');
 const { describeProviderError } = require('./lib/ai-provider-errors');
+const { mergeQueueAddCalls } = require('./lib/merge-queue-add-calls');
 const { CARD_INLINE_REGEX, wholeLineCard } = require('./lib/chat-card-syntax');
 const { chatLinkTarget } = require('./lib/chat-links');
 const { pickPlaylistCovers } = require('./lib/playlist-cover-picks');
@@ -2963,22 +2964,17 @@ class AIChatService {
       iterations++;
       const calls = currentResponse.tool_calls || currentResponse.toolCalls;
 
+      // Several queue_add calls in one turn run as one. The turn recorded
+      // below lists the calls that run, so each has its answer in the
+      // history: a call with none makes the next request fail on every
+      // provider (lib/merge-queue-add-calls.js).
+      const deduplicatedCalls = mergeQueueAddCalls(calls);
+
       this.messages.push({
         role: 'assistant',
         content: currentResponse.content || '',
-        tool_calls: calls
+        tool_calls: deduplicatedCalls
       });
-
-      // Deduplicate: if model returned multiple queue_add calls, merge into one
-      const queueAddCalls = calls.filter(c => c.name === 'queue_add');
-      let deduplicatedCalls = calls;
-      if (queueAddCalls.length > 1) {
-        const mergedTracks = queueAddCalls.flatMap(c => c.arguments?.tracks || []);
-        const firstQueueAdd = queueAddCalls[0];
-        firstQueueAdd.arguments = { ...firstQueueAdd.arguments, tracks: mergedTracks };
-        deduplicatedCalls = calls.filter(c => c.name !== 'queue_add');
-        deduplicatedCalls.push(firstQueueAdd);
-      }
 
       for (const call of deduplicatedCalls) {
         // Report progress to UI
