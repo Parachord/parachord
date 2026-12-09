@@ -25068,17 +25068,13 @@ ${tracks}
     }
     playlist = stamped;
 
-    // Invalidate playlist cover cache when tracks change
-    // This ensures the 2x2 cover grid regenerates with new tracks
-    if (playlistCoverCache.current[playlist.id]) {
-      delete playlistCoverCache.current[playlist.id];
-      // Also clear from UI state so it re-fetches
-      setAllPlaylistCovers(prev => {
-        const updated = { ...prev };
-        delete updated[playlist.id];
-        return updated;
-      });
-    }
+    // The 2x2 mosaic is not dropped here. A track change moves
+    // tracksChangedAt (stamped above), which makes the cached mosaic stale
+    // and gives the cover loop a new attempt key, so it is fetched again and
+    // the old one stays up until then (lib/playlist-cover-queue.js). Dropping
+    // it on every save blanked Daily Brew on Home: a save that only records
+    // its mirrors keeps tracksChangedAt, so the loop had already tried it and
+    // never asked again.
 
     try {
       // Generate XSPF content for the playlist

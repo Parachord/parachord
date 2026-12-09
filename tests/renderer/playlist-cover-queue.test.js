@@ -87,3 +87,37 @@ describe('a mosaic built before the tracks changed is fetched again', () => {
     expect(q.coverFetchOrder(playlists, cache, new Set()).map(p => p.id)).toEqual(['daily']);
   });
 });
+
+// Daily Brew blank on Home (2026-12-09): savePlaylistToStore dropped the
+// playlist's mosaic from the cache and from state on every save, not only
+// when its tracks changed. A save that only records sync state (its mirrors,
+// a rename) keeps tracksChangedAt, so the loop's attempt key was already in
+// `tried` and the mosaic was never asked for again: the card stayed blank for
+// the rest of the session. A track change needs no delete: it moves
+// tracksChangedAt, which makes the cached mosaic stale (coverIsStale) and the
+// attempt key new, and the old mosaic stays up until the new one arrives.
+describe('saving a playlist keeps its mosaic', () => {
+  const start = app.indexOf('const savePlaylistToStore = async (playlist) => {');
+  const save = app.slice(start, app.indexOf('\n  };\n', start));
+
+  test('savePlaylistToStore does not delete the cached or shown mosaic', () => {
+    expect(start).toBeGreaterThan(-1);
+    expect(save).not.toMatch(/delete playlistCoverCache\.current\[/);
+    expect(save).not.toContain('setAllPlaylistCovers');
+  });
+
+  test('a metadata-only save keeps the attempt key, so a deleted mosaic would never come back', () => {
+    const before = { id: 'daily', tracks: [{}, {}], tracksChangedAt: 200, lastModified: 200 };
+    const afterMirrorSave = { ...before, lastModified: 900, syncedTo: { applemusic: {} } };
+    expect(q.coverAttemptKey(afterMirrorSave)).toBe(q.coverAttemptKey(before));
+  });
+
+  test('a track change makes the cached mosaic stale and the attempt key new', () => {
+    const before = { id: 'daily', tracks: [{}, {}], tracksChangedAt: 200 };
+    const cache = { daily: { covers: ['a', 'b', 'c', 'd'], timestamp: 300 } };
+    const tried = new Set([q.coverAttemptKey(before)]);
+    expect(q.coverFetchOrder([before], cache, tried)).toEqual([]);
+    const changed = { ...before, tracksChangedAt: 400 };
+    expect(q.coverFetchOrder([changed], cache, tried).map((p) => p.id)).toEqual(['daily']);
+  });
+});
