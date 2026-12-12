@@ -231,52 +231,92 @@ module.exports = {
     // teardown deleted amazon-music-logic.js) ──────────────────────────────
 
     // A loose "Stations Warning" search misses the song, so both terms are
-    // quoted — but quoting alone imposes phrase ORDER, and Amazon's matching
-    // is order-sensitive in both directions (live-verified 2026-10): Warning's
-    // "Stations" only surfaces as '"Stations" "Warning"' while ХЛЕБ's "Яйца"
-    // only surfaces as '"ХЛЕБ" "Яйца"'. So the query ORs the two orders in
-    // one page load, plus the natural-language by-form FIRST — Backstabbed's
-    // "Out Of Body Experience" is absent from the first 30 rows of both bare
-    // orders (all 30 are tracks by an artist literally named "Out of Body
-    // Experience") while the by-form returns it as row 1. The by-clause is a
-    // supplement, never a replacement: alone it returns ZERO rows for ХЛЕБ's
-    // "Яйца" and misses Warning's "Stations", so the bare orders stay. The
-    // union carries a few noise rows (titles containing "or" or "by"), which
-    // the resolver's artist+title filter and the confidence gate drop.
-    // Returns { url, searchText } — searchText is the exact string the page
-    // puts in variables.searchText, so the caller can find its own request
-    // among everything the page fires. The songs tab is always used: that is
-    // the page which fires the track search.
-    function amazonSongSearchUrl({ title, artist, query } = {}) {
+    // quoted — but quoting alone imposes phrase ORDER, and Amazon's matching is
+    // order-sensitive in both directions (live-verified 2026-10 and again
+    // 2026-12): Warning's "Stations" only surfaces as '"Stations" "Warning"'
+    // while ХЛЕБ's "Яйца" only surfaces as '"ХЛЕБ" "Яйца"'. That is why a
+    // search asks more than one question.
+    //
+    // The old answer was ONE query ORing both orders and a natural-language
+    // by-clause. It is not a union: the LEADING clause sets the ranking and the
+    // rest rewrites it, so the union is worse than its own first clause. Live
+    // 2026-12, through this plugin on a signed-in Music Unlimited account, over
+    // 52 tracks (one organ album's whole tracklist, which is the report behind
+    // this change, plus the account's resolved sources and the search cases the
+    // old union existed for) — how many put the right artist+title in the rows:
+    //
+    //   'track:"T" artist:"A"'                                     47
+    //   '"A" "T"'                                                  46
+    //   '"T" "A"'                                                  42
+    //   '"T" by "A" OR "T" "A" OR "A" "T"'  (the old query)        41
+    //   '"T" by "A"'                                              38
+    //   '"A"' alone                                                20
+    //
+    // Inge Bønnerup's "Præludium D-dur (BuxWV 139)": 18 rows with the track at
+    // row 1 for '"A" "T"', and ZERO for '"T" "A"' and for the old union —
+    // that album resolved 2 of its 14 tracks. Reversal hurts the other way: the
+    // title-first quoted order is the only one that finds Warning's "Stations"
+    // and the long Japanese titles, while '"A" "T"' finds 9 tracks it cannot.
+    // The by-clause finds nothing the two orders miss (its motivating track,
+    // Backstabbed's "Out Of Body Experience", now surfaces only for
+    // 'track:"…" artist:"…"' and for the artist alone), so it is gone rather
+    // than kept as a third request.
+    //
+    // So a title+artist search sends TWO queries and merges them (the app's
+    // matcher picks from the rows; noise is dropped there, as always):
+    //   1. the field-scoped form — Amazon's own `field:"value"` search syntax,
+    //      which its search box accepts and which answered most tracks at row 1
+    //      (all 14 of that album, at row 1);
+    //   2. the quoted title-first phrase pair, the only order that finds the
+    //      title-first class above.
+    // Together: 52 of 52, in two separate runs. Two gql replays instead of one,
+    // in parallel-safe form — the price of an answer that is the whole list and
+    // not the first clause's list. Either query failing fails the search (never a
+    // partial answer: the half that failed may be the only half that had the
+    // track, and a partial resolve is what the app caches as a miss).
+    //
+    // A free-text query (the Search page) stays one query: it is the user's own
+    // words, already ordered. Returns [{ url, searchText, kind }] — searchText is
+    // the exact string the page puts in variables.searchText, so the caller can
+    // find its own request among everything the page fires. The songs tab is
+    // always used: that is the page which fires the track search.
+    const cleanSearchText = (value) => String(value || '').replace(/[\p{Cc}]+/gu, ' ');
+    function amazonSongSearchUrls(input) {
+      const opts = typeof input === 'string' ? { query: input } : (input || {});
       // Titles and artists are track metadata, not typed text: control
       // characters never belong in them. One surviving into searchText and
       // being normalized differently by hornet would leave the runner waiting
       // out its capture window for a request it can never match — one junk
       // string tripping the shared search breaker (the same fold
-      // amazonArtistSearchUrl applies to a name).
-      const clean = (value) => String(value || '').replace(/[\p{Cc}]+/gu, ' ');
-      const quote = (value) => '"' + clean(value).replace(/"/g, '').trim() + '"';
-      let q = '';
-      if ((title && String(title).trim()) || (artist && String(artist).trim())) {
-        const titlePart = title && String(title).trim() ? quote(title) : '';
-        const artistPart = artist && String(artist).trim() ? quote(artist) : '';
-        q = titlePart && artistPart
-          ? titlePart + ' by ' + artistPart + ' OR ' + titlePart + ' ' + artistPart + ' OR ' + artistPart + ' ' + titlePart
-          : titlePart || artistPart;
+      // amazonArtistSearchUrl applies to a name). An embedded quote is stripped
+      // for the same reason in reverse: it would end the phrase early.
+      const term = (value) => cleanSearchText(value).replace(/"/g, '').trim();
+      const title = term(opts.title);
+      const artist = term(opts.artist);
+      const texts = [];
+      if (title && artist) {
+        texts.push({ text: 'track:"' + title + '" artist:"' + artist + '"', kind: 'field' });
+        texts.push({ text: '"' + title + '" "' + artist + '"', kind: 'quoted' });
+      } else if (title || artist) {
+        texts.push({ text: '"' + (title || artist) + '"', kind: 'text' });
       } else {
-        q = clean(query).trim();
+        texts.push({ text: cleanSearchText(opts.query).trim(), kind: 'text' });
       }
-      if (!q) return null;
-      let url;
-      try {
-        url = 'https://music.amazon.com/search/' + encodeURIComponent(q) + '/songs';
-      } catch (e) {
-        // A lone surrogate in metadata makes encodeURIComponent throw; a query
-        // that malformed is garbage, not a search — miss, never an exception
-        // (the callers' catch would cache it as a noMatch).
-        return null;
+      const out = [];
+      for (const entry of texts) {
+        if (!entry.text) continue;
+        let url;
+        try {
+          url = 'https://music.amazon.com/search/' + encodeURIComponent(entry.text) + '/songs';
+        } catch (e) {
+          // A lone surrogate in metadata makes encodeURIComponent throw; a
+          // query that malformed is garbage, not a search — miss, never an
+          // exception (the callers' catch would cache it as a noMatch).
+          continue;
+        }
+        out.push({ url, searchText: entry.text, kind: entry.kind });
       }
-      return { url, searchText: q };
+      return out;
     }
 
     // The search request the page fired for OUR query — matched on
@@ -309,14 +349,32 @@ module.exports = {
     }
 
     // The albums tab of the same spec search (the plugin's albumSearch
-    // capability): the same quoted-or query the songs search builds, on the
-    // /albums tab. (The host copy in amazon-music-logic.js died with the
-    // host-side album search — this is the only one now.)
+    // capability). ONE quoted pair, artist first: an album search is one album
+    // and the album tab is not the track search's order lottery — live
+    // 2026-12, the artist-first pair returned the album (and its siblings, e.g.
+    // all six Buxtehude Orgelværker volumes) where the old OR union returned one
+    // row, so there is nothing for a second request to buy here. A free-text
+    // query is the user's own words, passed through trimmed. (The host copy in
+    // amazon-music-logic.js died with the host-side album search — this is the
+    // only one now.)
     function amazonAlbumSearchUrl(input) {
-      const opts = typeof input === 'string' ? { query: input } : input;
-      const spec = amazonSongSearchUrl(opts || {});
-      if (!spec) return null;
-      return { url: spec.url.replace(/\/songs$/, '/albums'), searchText: spec.searchText };
+      const opts = typeof input === 'string' ? { query: input } : (input || {});
+      const term = (value) => cleanSearchText(value).replace(/"/g, '').trim();
+      const title = term(opts.title);
+      const artist = term(opts.artist);
+      const q = title && artist
+        ? '"' + artist + '" "' + title + '"'
+        : title || artist
+          ? '"' + (title || artist) + '"'
+          : cleanSearchText(opts.query).trim();
+      if (!q) return null;
+      let url;
+      try {
+        url = 'https://music.amazon.com/search/' + encodeURIComponent(q) + '/albums';
+      } catch (e) {
+        return null;
+      }
+      return { url, searchText: q };
     }
 
     // The artists tab URL for an artist NAME (the artist-image chain passes a
@@ -2961,7 +3019,7 @@ module.exports = {
       pageBlocksPlayback,
       amazonAuthCookieState,
       isAmazonMusicPage,
-      amazonSongSearchUrl,
+      amazonSongSearchUrls,
       amazonSpecSearchRequest,
       amazonAlbumSearchUrl,
       amazonArtistSearchUrl,
@@ -5194,26 +5252,60 @@ module.exports = {
       if (plan !== 'unlimited') {
         rows = await this.searchOwned(payload, plan);
       } else {
-        const spec = lib.amazonSongSearchUrl(
-          typeof payload === 'string' ? { query: payload } : payload
-        );
-        if (!spec) return [];
+        const specs = lib.amazonSongSearchUrls(payload);
+        if (!specs.length) return [];
         // The DRM session-context mint's benign query (#1356 M9): the plugin's
         // own most recent search text, already in the user's Amazon history via
         // this very search — the old host mint read the host store's
         // search_history for the same reason (the plugin cannot read the host
-        // store, so it keeps its own).
-        this._lastSearchText = spec.searchText;
-        rows = await this.specSearch({
-          url: spec.url,
-          searchText: spec.searchText,
-          specType: 'track',
-          noun: 'tracks',
-          parse: (data) => {
-            const out = lib.searchTracksFromGql(data);
-            return { rows: out.tracks, envelope: out.envelope };
+        // store, so it keeps its own). The natural-language one (a title+artist
+        // search's last query), never the field-scoped syntax.
+        this._lastSearchText = specs[specs.length - 1].searchText;
+        const parse = (data) => {
+          const out = lib.searchTracksFromGql(data);
+          return { rows: out.tracks, envelope: out.envelope };
+        };
+        // One lookup per query, merged by ASIN in query order (the app's matcher
+        // picks from the rows, and the plugin's own order is its tie-break).
+        // Sequential on purpose: the first search is the one that pays a page
+        // load when the template is cold, and a later one replays that template
+        // (unless its replay fails, which re-mints via the page flow) — asking
+        // them in parallel would load two pages.
+        rows = [];
+        const seen = new Set();
+        for (let i = 0; i < specs.length; i++) {
+          const spec = specs[i];
+          let part;
+          try {
+            part = await this.specSearch({
+              url: spec.url,
+              searchText: spec.searchText,
+              specType: 'track',
+              noun: 'tracks',
+              parse
+            });
+          } catch (error) {
+            // ANY query's failure fails the search — the single-query contract
+            // this replaced, kept deliberately. A partial answer would be worse
+            // than an error here: the rows in hand may be exactly the ones the
+            // failed query was needed for (the quoted order is the only one
+            // that finds Warning's "Stations"), the app would find no match,
+            // and it would cache a 30-day `noMatch` for a track the plug-in
+            // could not ask about — while a readiness failure (load-failed,
+            // not-signed-in, superseded, not-ready) is never cached and is
+            // re-asked next time. The log names the query so a failure reads as
+            // which half of the search broke.
+            console.warn('[Amazon] search: the ' + spec.kind + ' query failed (' + (error && (error.code || error.reason || error.message)) + ')');
+            throw error;
           }
-        });
+          for (const t of part) {
+            const key = t.asin || (String(t.artist || '').toLowerCase() + '|' + String(t.title || '').toLowerCase());
+            if (seen.has(key)) continue;
+            seen.add(key);
+            rows.push(t);
+          }
+          console.log('[Amazon] resolver search query (' + spec.kind + ', ' + part.length + ')', spec.searchText);
+        }
       }
       console.log('[Amazon] resolver search', payload, rows.length);
       return rows.map(function (t) {
@@ -5275,12 +5367,11 @@ module.exports = {
     // has the album, so a studio cut beats the live album's copy of it, and it
     // knows the version words a service's own catalog doesn't tag.
     //
-    // What stays is the search itself, which is service-specific: the quoted
-    // by-form over the songs spec page, the plan gate that keeps a Prime
-    // account's search to what it bought, and the not-ready throws. The
-    // OR-union brings noise rows matching the literal "or"/"by" keywords; the
-    // app's gate is what drops them now, as it always was for the rows this
-    // function never saw.
+    // What stays is the search itself, which is service-specific: the two
+    // queries a title+artist search sends (see amazonSongSearchUrls on why it
+    // is two), the plan gate that keeps a Prime account's search to what it
+    // bought, and the not-ready throws. Noise rows are the app gate's business,
+    // as they always were for the rows this function never saw.
     console.log('[Amazon] resolver resolve', artist, track);
     var results = await this.search({ title: track, artist: artist }, config);
     return results || [];

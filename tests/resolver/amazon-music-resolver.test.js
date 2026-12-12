@@ -42,7 +42,7 @@ function instantiate(axeContent) {
 describe('amazonmusic .axe structure', () => {
   test('manifest identifies the resolver', () => {
     expect(axe.manifest.id).toBe('amazonmusic');
-    expect(axe.manifest.version).toBe('1.29.0');
+    expect(axe.manifest.version).toBe('1.30.0');
   });
 
   test('declares streaming capabilities without auth', () => {
@@ -208,10 +208,13 @@ describe('amazonmusic resolve', () => {
     const resolver = instantiate(axe);
     const answer = await resolver.resolve('Daft Punk', 'Around the World', null, {});
     expect(answer.map((t) => t.amazonAsin)).toEqual(['B1', 'B2', 'B3']);
-    // The search ran for the quoted title + artist pair (the OR-union query).
+    // The search ran for the title + artist pair: the field-scoped query loads
+    // the page, then the quoted title-first pair replays the template it minted
+    // (both carry the same mocked rows, merged once by ASIN). Only ONE load:
+    // the two queries are sequential for exactly this reason.
     const ws = global.window.electron.webSession;
     expect(ws.load).toHaveBeenCalledTimes(1);
-    expect(decodeURIComponent(ws.load.mock.calls[0][1])).toContain('"Around the World" by "Daft Punk"');
+    expect(decodeURIComponent(ws.load.mock.calls[0][1])).toContain('track:"Around the World" artist:"Daft Punk"');
   });
 
   test('keeps a Cyrillic title intact in the list', async () => {
