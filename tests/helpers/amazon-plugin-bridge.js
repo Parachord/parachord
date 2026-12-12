@@ -100,6 +100,36 @@ function amazonSpecEnvelope(tracks) {
   };
 }
 
+// The `searchTracks` response envelope for the plug-in's structured track
+// search (searchOptions.searchFilters). Same bridge-shaped tracks as
+// amazonSpecEnvelope, mapped to the node the searchTracks field returns —
+// `artists`, `album.title`/`shortTitle`, and the spec entity's
+// contributingArtists too, so trackFromGqlEdge maps it unchanged.
+function amazonStructuredSearchEnvelope(tracks) {
+  return {
+    data: {
+      searchTracks: {
+        pageInfo: { hasNextPage: false },
+        edges: (tracks || []).map((t) => ({
+          node: {
+            __typename: 'Track',
+            id: t.asin,
+            title: t.title,
+            duration: t.duration || 0,
+            contributingArtists: { edges: [{ role: 'PRIMARY', node: { name: t.artist } }] },
+            artists: [{ id: t.artistAsin || null, name: t.artist }],
+            album: { id: t.albumAsin || null, title: t.album || 'Album', shortTitle: t.album || 'Album' },
+            images: t.albumArt
+              ? [{ url: t.albumArt, width: 500, height: 500, imageType: 'PRIMARY' }]
+              : [],
+            parentalSettings: { hasExplicitLanguage: !!t.explicit }
+          }
+        }))
+      }
+    }
+  };
+}
+
 // The album-spec SpecSearchSeeMorePage response envelope for bridge-shaped
 // albums ({ asin, name, artist, albumArt?, explicit? }) — the search spec
 // carries no releaseDate/trackCount and the response's own node url carries a
@@ -418,6 +448,20 @@ function amazonWebSessionMock(opts = {}) {
     }),
     pageFetch: jest.fn().mockImplementation(async (id, request) => {
       if (id !== 'amazon-music') throw new Error('the plugin must drive its own session id');
+      // The structured track search (searchTracks + searchFilters) is a body
+      // with a `query` document rather than the spec search's variables; it
+      // answers from the same tracks unless a test says the field is gone.
+      let parsedBody = null;
+      try { parsedBody = JSON.parse(String((request && request.body) || '')); } catch (e) { parsedBody = null; }
+      const isStructured = !!(parsedBody && typeof parsedBody.query === 'string' && parsedBody.query.includes('searchTracks'));
+      if (isStructured) {
+        if (opts.structured === false) return { success: true, error: 'structured search unavailable' };
+        return {
+          success: true,
+          status: 200,
+          text: JSON.stringify(amazonStructuredSearchEnvelope(opts.structuredTracks || opts.tracks || []))
+        };
+      }
       if (replayOutcome.error) return { success: true, error: replayOutcome.error };
       return { success: true, status: replayOutcome.status, text: replayOutcome.text };
     }),
@@ -432,6 +476,7 @@ module.exports = {
   instantiateAmazonPlugin,
   amazonSearchCapture,
   amazonSpecEnvelope,
+  amazonStructuredSearchEnvelope,
   amazonAlbumSpecEnvelope,
   amazonArtistSpecEnvelope,
   amazonPlaylistDetailCapture,
