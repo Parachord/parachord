@@ -259,7 +259,10 @@ describe('the page flow (webSession.load with the capture window inside it)', ()
     expect(ws.load).toHaveBeenCalledTimes(1);
     const [sessionId, url, opts] = ws.load.mock.calls[0];
     expect(sessionId).toBe('amazon-music');
-    expect(url).toBe('https://music.amazon.com/search/' + encodeURIComponent('"around the world" by "daft punk" OR "around the world" "daft punk" OR "daft punk" "around the world"') + '/songs');
+    // The FIRST of the search's two queries is the one that loads a page: the
+    // field-scoped form (amazonSongSearchUrls; the quoted title-first pair
+    // replays the template it mints).
+    expect(url).toBe('https://music.amazon.com/search/' + encodeURIComponent('track:"around the world" artist:"daft punk"') + '/songs');
     // The same capture lens and the same 15s window the old in-flow poll had.
     expect(opts.capture.urlPrefixes).toEqual(['https://gql.music.amazon.com/*']);
     expect(opts.capture.budgetMs).toBe(15000);
@@ -270,15 +273,21 @@ describe('the page flow (webSession.load with the capture window inside it)', ()
     // The budget escape is OPT-IN and the spec search never opts in: a slow
     // page stays a load-failed here, never a structural "never searched".
     expect(opts.capture.returnOnTimeout).toBeUndefined();
-    // The page's own request was replayed verbatim to the captured URL.
-    expect(ws.pageFetch).toHaveBeenCalledTimes(1);
-    const [rid, request] = ws.pageFetch.mock.calls[0];
-    expect(rid).toBe('amazon-music');
-    expect(request.url).toBe('https://gql.music.amazon.com/');
-    const body = JSON.parse(request.body);
-    expect(body.variables.searchText).toBe('"around the world" by "daft punk" OR "around the world" "daft punk" OR "daft punk" "around the world"');
-    expect(body.variables.specType).toBe('track');
-    expect(body.extensions.persistedQuery.sha256Hash).toBe('deadbeefhash');
+    // The page's own request was replayed verbatim to the captured URL, then
+    // the template it minted answered the second query — one body each.
+    expect(ws.pageFetch).toHaveBeenCalledTimes(2);
+    const bodies = ws.pageFetch.mock.calls.map(([, request]) => {
+      expect(request.url).toBe('https://gql.music.amazon.com/');
+      return JSON.parse(request.body);
+    });
+    expect(bodies.map((b) => b.variables.searchText))
+      .toEqual(['track:"around the world" artist:"daft punk"', '"around the world" "daft punk"']);
+    for (const body of bodies) {
+      expect(body.variables.specType).toBe('track');
+      expect(body.extensions.persistedQuery.sha256Hash).toBe('deadbeefhash');
+    }
+    // The same track answered both queries: merged once, by ASIN.
+    expect(rows).toHaveLength(2);
   });
 
   test('a cold view whose first gql lands after the host default quiet window is still captured and matched', async () => {
@@ -566,6 +575,48 @@ describe('the fast path (template replay via webSession.pageFetch)', () => {
     return search(resolver, 'daft punk').then(() => resolver);
   };
 
+  test('the two queries\' rows are merged by ASIN in query order — the union, the dedupe and the ordering', async () => {
+    // The whole point of the pair: a track only ONE of the orders returns must
+    // still reach the answer, a track both return must appear once, and query
+    // 1's rows stay first (the plug-in's order is the app's tie-break).
+    const ws = amazonWebSessionMock({ tracks: TRACKS });
+    const resolver = await seededResolver(ws);
+    const onlyField = { asin: 'BFIELD', title: 'Field Only', artist: 'A', album: 'X' };
+    const shared = TRACKS[0];
+    const onlyQuoted = { asin: 'BQUOTED', title: 'Quoted Only', artist: 'A', album: 'X' };
+    ws.pageFetch.mockImplementation(async (id, request) => {
+      const body = JSON.parse(request.body);
+      const rows = String(body.variables.searchText).startsWith('track:')
+        ? [onlyField, shared]
+        : [shared, onlyQuoted];
+      return { success: true, status: 200, text: JSON.stringify(amazonSpecEnvelope(rows)) };
+    });
+    ws.load.mockClear();
+    const rows = await search(resolver, { title: 'around the world', artist: 'daft punk' });
+    expect(rows.map((r) => r.amazonAsin)).toEqual(['BFIELD', 'B000SNWG5Q', 'BQUOTED']);
+  });
+
+  test('a failure of EITHER query fails the search: not-ready, never a quiet partial', async () => {
+    // A partial answer would be worse than an error: the app cannot tell it
+    // apart from a complete one and caches a 30-day noMatch when the half that
+    // failed was the only half that carried the track. Both queries' failures
+    // keep the single-query contract this replaced.
+    for (const failing of ['track:', '"']) {
+      const ws = amazonWebSessionMock({ tracks: TRACKS });
+      const resolver = await seededResolver(ws);
+      const answer = ws.pageFetch.getMockImplementation();
+      ws.pageFetch.mockImplementation(async (id, request) => {
+        const body = JSON.parse(request.body);
+        if (String(body.variables.searchText).startsWith(failing)) {
+          return { success: true, status: 200, text: JSON.stringify({ data: { specificationSearch: null } }) };
+        }
+        return answer(id, request);
+      });
+      await expect(search(resolver, { title: 'around the world', artist: 'daft punk' }))
+        .rejects.toMatchObject({ notReady: true });
+    }
+  });
+
   test('a fresh template answers with no page load: patched body replayed, hash intact', async () => {
     const ws = amazonWebSessionMock({ tracks: TRACKS });
     const resolver = await seededResolver(ws);
@@ -574,13 +625,16 @@ describe('the fast path (template replay via webSession.pageFetch)', () => {
     const rows = await search(resolver, { title: 'around the world', artist: 'daft punk' });
     expect(rows).toHaveLength(2);
     expect(ws.load).not.toHaveBeenCalled();
-    expect(ws.pageFetch).toHaveBeenCalledTimes(1);
-    const request = ws.pageFetch.mock.calls[0][1];
-    const body = JSON.parse(request.body);
-    expect(body.variables.searchText).toBe('"around the world" by "daft punk" OR "around the world" "daft punk" OR "daft punk" "around the world"');
-    expect(body.variables.specType).toBe('track');
-    expect(body.variables.firstLimit).toBe(30);
-    expect(body.extensions.persistedQuery.sha256Hash).toBe('deadbeefhash');
+    // One replay per query, the template's own hash and flags verbatim.
+    expect(ws.pageFetch).toHaveBeenCalledTimes(2);
+    const bodies = ws.pageFetch.mock.calls.map(([, request]) => JSON.parse(request.body));
+    expect(bodies.map((b) => b.variables.searchText))
+      .toEqual(['track:"around the world" artist:"daft punk"', '"around the world" "daft punk"']);
+    for (const body of bodies) {
+      expect(body.variables.specType).toBe('track');
+      expect(body.variables.firstLimit).toBe(30);
+      expect(body.extensions.persistedQuery.sha256Hash).toBe('deadbeefhash');
+    }
     // The stored template was not mutated by patching.
     expect(resolver._specSearchTemplate.body.variables.searchText).toBe('daft punk');
   });
@@ -708,9 +762,12 @@ describe('the fast path (template replay via webSession.pageFetch)', () => {
     const p2 = search(resolver, { title: 'two', artist: 'b' });
     try {
       for (let i = 0; i < 40 && replies.length < 2; i++) await new Promise(r => setTimeout(r, 10));
-      // Both fast-path replays started at once; neither ran a page flow.
+      // Both searches' FIRST query replays started at once — the second query is
+      // issued only after the first answers; neither ran a page flow.
       expect(replies).toHaveLength(2);
       expect(loads).toEqual([]);
+      // Answer everything from here on, so each search's second query resolves.
+      ws.pageFetch.mockImplementation(async () => ({ success: true, status: 200, text: JSON.stringify(amazonSpecEnvelope(TRACKS)) }));
       replies.forEach(resolve => resolve({ success: true, status: 200, text: JSON.stringify(amazonSpecEnvelope(TRACKS)) }));
       const [r1, r2] = await Promise.all([p1, p2]);
       expect(r1).toHaveLength(2);
@@ -1030,51 +1087,71 @@ describe('the plan mapping (amazonPlanFromTier / tierFromConfig)', () => {
 describe('the runner helpers (the _lib copies, ported from amazon-music-logic.test.js)', () => {
   const lib = instantiateAmazonPlugin(axe).lib;
 
-describe('amazonSongSearchUrl', () => {
-  test('quotes both terms and ORs the by-form with the two phrase orders — Amazon matching is order-sensitive in both directions', () => {
-    expect(lib.amazonSongSearchUrl({ title: 'stations', artist: 'Warning' })).toEqual({
-      url: 'https://music.amazon.com/search/' + encodeURIComponent('"stations" by "Warning" OR "stations" "Warning" OR "Warning" "stations"') + '/songs',
-      searchText: '"stations" by "Warning" OR "stations" "Warning" OR "Warning" "stations"'
-    });
-    // The case that surfaced the two-order OR: "Яйца" "ХЛЕБ" returns nothing
-    // on Amazon; the reversed clause is what surfaces ХЛЕБ — Яйца.
-    expect(lib.amazonSongSearchUrl({ title: 'Яйца', artist: 'ХЛЕБ' }).searchText)
-      .toBe('"Яйца" by "ХЛЕБ" OR "Яйца" "ХЛЕБ" OR "ХЛЕБ" "Яйца"');
-    // The case that surfaced the by-clause (live-verified 2026-11 through
-    // the app): both bare orders bury Backstabbed's "Out Of Body Experience"
-    // past the spec search's 30-row first page — every row is a track by an
-    // artist literally named "Out of Body Experience" — while the by-form
-    // returns it as row 1. The by-clause is a supplement, never a replacement:
-    // alone it returns zero rows for Яйца/ХЛЕБ and misses Stations/Warning.
-    expect(lib.amazonSongSearchUrl({ title: 'out of body experience', artist: 'backstabbed' }).searchText)
-      .toBe('"out of body experience" by "backstabbed" OR "out of body experience" "backstabbed" OR "backstabbed" "out of body experience"');
+describe('amazonSongSearchUrls', () => {
+  test('a title+artist search sends the field-scoped query than the quoted title-first pair — one query is a ranking, not a union', () => {
+    const specs = lib.amazonSongSearchUrls({ title: 'stations', artist: 'Warning' });
+    expect(specs.map((s) => s.kind)).toEqual(['field', 'quoted']);
+    expect(specs.map((s) => s.searchText)).toEqual([
+      'track:"stations" artist:"Warning"',
+      '"stations" "Warning"'
+    ]);
+    // The songs tab is the page that fires the track search.
+    expect(specs[0].url).toBe('https://music.amazon.com/search/' + encodeURIComponent('track:"stations" artist:"Warning"') + '/songs');
+    expect(specs[1].url).toBe('https://music.amazon.com/search/' + encodeURIComponent('"stations" "Warning"') + '/songs');
   });
 
-  test('still uses the songs tab when only one field is present', () => {
-    expect(lib.amazonSongSearchUrl({ title: 'stations' }).url).toMatch(/\/songs$/);
-    expect(lib.amazonSongSearchUrl({ artist: 'Warning' }).url).toMatch(/\/songs$/);
+  test('the two order-sensitive cases the old OR union existed for still both get a query', () => {
+    // "Яйца" "ХЛЕБ" returns nothing on Amazon; the reversed pair surfaces
+    // ХЛЕБ — Яйца, and the field form finds it at row 1.
+    expect(lib.amazonSongSearchUrls({ title: 'Яйца', artist: 'ХЛЕБ' }).map((s) => s.searchText))
+      .toEqual(['track:"Яйца" artist:"ХЛЕБ"', '"Яйца" "ХЛЕБ"']);
+    // The case that surfaced the by-clause: both bare orders buried
+    // Backstabbed's "Out Of Body Experience" past the 30-row first page. The
+    // by-clause is gone — live 2026-12 it finds nothing the field form and the
+    // title-first pair miss, and the field form finds this track at row 1.
+    expect(lib.amazonSongSearchUrls({ title: 'out of body experience', artist: 'backstabbed' }).map((s) => s.searchText))
+      .toEqual(['track:"out of body experience" artist:"backstabbed"', '"out of body experience" "backstabbed"']);
+  });
+
+  test('one field only gives one quoted query, on the songs tab', () => {
+    expect(lib.amazonSongSearchUrls({ title: 'stations' })).toEqual([{
+      url: 'https://music.amazon.com/search/' + encodeURIComponent('"stations"') + '/songs',
+      searchText: '"stations"',
+      kind: 'text'
+    }]);
+    expect(lib.amazonSongSearchUrls({ artist: 'Warning' })).toHaveLength(1);
   });
 
   test('a bare query goes to the songs tab too — that is the page which fires the track search', () => {
-    expect(lib.amazonSongSearchUrl({ query: 'eisenherz' })).toEqual({
+    expect(lib.amazonSongSearchUrls({ query: 'eisenherz' })).toEqual([{
       url: 'https://music.amazon.com/search/eisenherz/songs',
-      searchText: 'eisenherz'
-    });
+      searchText: 'eisenherz',
+      kind: 'text'
+    }]);
+    // Free text is the user's own words, already ordered: one query, never two.
+    expect(lib.amazonSongSearchUrls('eisenherz')).toHaveLength(1);
   });
 
-  test('returns null when there is nothing to search', () => {
-    expect(lib.amazonSongSearchUrl({ query: '   ' })).toBeNull();
-    expect(lib.amazonSongSearchUrl({})).toBeNull();
-    // A lone surrogate in metadata is a miss, not an exception (the callers'
-    // catch would cache the throw as a noMatch); a well-formed pair searches.
-    expect(lib.amazonSongSearchUrl({ title: 'AC\uD83DDC', artist: 'X' })).toBeNull();
-    expect(lib.amazonSongSearchUrl({ title: 'AC\uD83D\uDE00DC', artist: 'X' })).not.toBeNull();
-    // Control characters in metadata fold to a space — a junk string must not
-    // wedge the matcher for a request it can never match (the same fold
-    // amazonArtistSearchUrl applies to a name).
-    expect(lib.amazonSongSearchUrl({ title: 'Around\nthe World', artist: 'Daft Punk' }).searchText)
-      .toBe('"Around the World" by "Daft Punk" OR "Around the World" "Daft Punk" OR "Daft Punk" "Around the World"');
-    expect(lib.amazonSongSearchUrl({ query: 'a\tb' }).searchText).toBe('a b');
+  test('returns nothing to search as an empty list', () => {
+    expect(lib.amazonSongSearchUrls({ query: '   ' })).toEqual([]);
+    expect(lib.amazonSongSearchUrls({})).toEqual([]);
+    // A lone surrogate in metadata makes encodeURIComponent throw, so that
+    // query is skipped — a pair whose either term is malformed leaves nothing
+    // to search (a miss, never an exception the callers would cache as a
+    // noMatch); a well-formed pair searches.
+    expect(lib.amazonSongSearchUrls({ title: 'AC\uD83DDC', artist: 'X' })).toEqual([]);
+    expect(lib.amazonSongSearchUrls({ title: 'AC\uD83D\uDE00DC', artist: 'X' })).toHaveLength(2);
+  });
+
+  test('control characters fold to a space and an embedded quote is stripped', () => {
+    // A junk string must not wedge the matcher for a request it can never
+    // match (the same fold amazonArtistSearchUrl applies to a name).
+    expect(lib.amazonSongSearchUrls({ title: 'Around\nthe World', artist: 'Daft Punk' }).map((s) => s.searchText))
+      .toEqual(['track:"Around the World" artist:"Daft Punk"', '"Around the World" "Daft Punk"']);
+    expect(lib.amazonSongSearchUrls({ query: 'a\tb' })[0].searchText).toBe('a b');
+    // A quote would end the phrase early in both forms.
+    expect(lib.amazonSongSearchUrls({ title: 'Say "Hi"', artist: 'A "B" C' }).map((s) => s.searchText))
+      .toEqual(['track:"Say Hi" artist:"A B C"', '"Say Hi" "A B C"']);
   });
 });
 

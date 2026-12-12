@@ -576,7 +576,7 @@ describe('the session-context mint', () => {
     // The songs query the search built — already in the user's Amazon history.
     expect(warm.loads.length).toBeGreaterThan(1);
     const mintLoad = warm.loads[warm.loads.length - 1];
-    expect(mintLoad.url).toContain(encodeURIComponent('"Around the World" by "Daft Punk"'));
+    expect(mintLoad.url).toContain(encodeURIComponent('"Around the World" "Daft Punk"'));
     expect(resolver._lastSearchText).toContain('"Around the World"');
   });
 
