@@ -209,11 +209,13 @@ describe('amazonmusic resolve hands its results to the app', () => {
       { artist: 'Tember Blanche', title: 'На рахунок три' }).amazonAsin).toBe('B9');
   });
 
-  test('the search is still the quoted by-form over the songs page', async () => {
+  test('the search is the field-scoped query first, over the songs page', async () => {
     const { load } = serve([STUDIO]);
     await resolve('Daft Punk', 'Around the World');
     expect(load).toHaveBeenCalledTimes(1);
-    expect(decodeURIComponent(load.mock.calls[0][1])).toContain('"Around the World" by "Daft Punk"');
+    // The first of the search's two queries (amazonSongSearchUrls): the one
+    // that loads the page; the quoted title-first pair replays its template.
+    expect(decodeURIComponent(load.mock.calls[0][1])).toContain('track:"Around the World" artist:"Daft Punk"');
   });
 
   test('an empty answer is a list too', async () => {

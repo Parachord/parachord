@@ -42,7 +42,7 @@ function instantiate(axeContent) {
 describe('amazonmusic .axe structure', () => {
   test('manifest identifies the resolver', () => {
     expect(axe.manifest.id).toBe('amazonmusic');
-    expect(axe.manifest.version).toBe('1.29.0');
+    expect(axe.manifest.version).toBe('1.30.0');
   });
 
   test('declares streaming capabilities without auth', () => {
@@ -92,7 +92,7 @@ describe('amazonmusic .axe structure', () => {
       expect(typeof new Function('return ' + src)()).toBe('function');
     }
     expect(Object.keys(axe.implementation).sort()).toEqual(
-      ['_lib', 'appVersion', 'artistAsinCache', 'artistAsinFor', 'assertPlanPlaysAsin', 'cacheSeeMorePage', 'cdmAvailable', 'cleanup', 'debugCaptureGql', 'debugCapturePageFlow', 'dmls', 'dropSessionState', 'drmAsinFromTrack', 'enqueuePageFlow', 'ensureSessionContext', 'expandRecommendationSection', 'expandRecommendationSectionParsed', 'fairPlayManifest', 'fetchConfigJson', 'getArtistTopTracks', 'getLovedPage', 'getOwnedTracks', 'getPlan', 'getPlaybackManifest', 'getRecommendations', 'getStatus', 'getStreamUrl', 'handlePlayerEvent', 'homePageFlow', 'hostBridge', 'init', 'isSignedIn', 'keepCsrfHeaders', 'keptCsrfHeaders', 'likedSongsPageFlow', 'lovedGqlEntry', 'lovedListState', 'loveTrack', 'kickCertWarm', 'lookupAlbum', 'lookupAlbumFlow', 'lookupAlbumPageFlow', 'lookupPlaylist', 'lookupPlaylistFlow', 'lookupPlaylistPageFlow', 'mintCsrfHeaders', 'mintCsrfPageFlow', 'mintSessionContext', 'musicAgent', 'musicHomePageFlow', 'notePlanReading', 'ownedTracksPageFlow', 'pageSections', 'play', 'playableTopSongSources', 'playlistImportPages', 'postTelemetryEvent', 'relayLicense', 'rememberArtistAsin', 'rememberTopSongs', 'replayGql', 'replayGqlPatiently', 'requireLib', 'resolve', 'search', 'searchAlbums', 'searchArtistImage', 'searchOwned', 'seeMorePageFlow', 'sessionState', 'signIn', 'signInPromptDecision', 'signOut', 'specSearch', 'specSearchPageFlow', 'specStructuralError', 'telemetry', 'topSongs', 'topSongsCache', 'topSongsContractRow', 'topSongsPageFlow', 'tryMusicHomeWalk', 'trySeeMoreReplay', 'trySpecReplay', 'tryTopSongsReplay', 'walkMusicHomePages', 'walkTopSongs', 'wantsFairPlay', 'warmCertSession', 'withPlaylistsSection'].sort()
+      ['_lib', 'appVersion', 'artistAsinCache', 'artistAsinFor', 'assertPlanPlaysAsin', 'cacheSeeMorePage', 'cdmAvailable', 'cleanup', 'debugCaptureGql', 'debugCapturePageFlow', 'dmls', 'dropSessionState', 'drmAsinFromTrack', 'enqueuePageFlow', 'ensureSessionContext', 'expandRecommendationSection', 'expandRecommendationSectionParsed', 'fairPlayManifest', 'fetchConfigJson', 'getArtistTopTracks', 'getLovedPage', 'getOwnedTracks', 'getPlan', 'getPlaybackManifest', 'getRecommendations', 'getStatus', 'getStreamUrl', 'handlePlayerEvent', 'homePageFlow', 'hostBridge', 'init', 'isSignedIn', 'keepCsrfHeaders', 'keptCsrfHeaders', 'likedSongsPageFlow', 'lovedGqlEntry', 'lovedListState', 'loveTrack', 'kickCertWarm', 'lookupAlbum', 'lookupAlbumFlow', 'lookupAlbumPageFlow', 'lookupPlaylist', 'lookupPlaylistFlow', 'lookupPlaylistPageFlow', 'mintCsrfHeaders', 'mintCsrfPageFlow', 'mintSessionContext', 'musicAgent', 'musicHomePageFlow', 'notePlanReading', 'ownedTracksPageFlow', 'pageSections', 'play', 'playableTopSongSources', 'playlistImportPages', 'postTelemetryEvent', 'relayLicense', 'rememberArtistAsin', 'rememberTopSongs', 'replayGql', 'replayGqlPatiently', 'requireLib', 'resolve', 'search', 'searchAlbums', 'searchArtistImage', 'searchOwned', 'seeMorePageFlow', 'sessionState', 'signIn', 'signInPromptDecision', 'signOut', 'specSearch', 'specSearchPageFlow', 'specStructuralError', 'specTrackSearch', 'structuredTrackSearch', 'telemetry', 'topSongs', 'topSongsCache', 'topSongsContractRow', 'topSongsPageFlow', 'tryMusicHomeWalk', 'trySeeMoreReplay', 'trySpecReplay', 'tryTopSongsReplay', 'walkMusicHomePages', 'walkTopSongs', 'wantsFairPlay', 'warmCertSession', 'withPlaylistsSection'].sort()
     );
   });
 });
@@ -208,10 +208,13 @@ describe('amazonmusic resolve', () => {
     const resolver = instantiate(axe);
     const answer = await resolver.resolve('Daft Punk', 'Around the World', null, {});
     expect(answer.map((t) => t.amazonAsin)).toEqual(['B1', 'B2', 'B3']);
-    // The search ran for the quoted title + artist pair (the OR-union query).
+    // The search ran for the title + artist pair: the field-scoped query loads
+    // the page, then the quoted title-first pair replays the template it minted
+    // (both carry the same mocked rows, merged once by ASIN). Only ONE load:
+    // the two queries are sequential for exactly this reason.
     const ws = global.window.electron.webSession;
     expect(ws.load).toHaveBeenCalledTimes(1);
-    expect(decodeURIComponent(ws.load.mock.calls[0][1])).toContain('"Around the World" by "Daft Punk"');
+    expect(decodeURIComponent(ws.load.mock.calls[0][1])).toContain('track:"Around the World" artist:"Daft Punk"');
   });
 
   test('keeps a Cyrillic title intact in the list', async () => {

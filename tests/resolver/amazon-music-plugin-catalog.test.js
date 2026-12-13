@@ -77,13 +77,16 @@ describe('searchAlbums (the albums tab of the spec search)', () => {
     expect(ws.load).toHaveBeenCalledTimes(1);
     const [sessionId, url, opts] = ws.load.mock.calls[0];
     expect(sessionId).toBe('amazon-music');
-    // The same quoted-or query as the track search, on the /albums tab.
-    expect(url).toBe('https://music.amazon.com/search/' + encodeURIComponent('"Dulling the Horns" by "Wild Pink" OR "Dulling the Horns" "Wild Pink" OR "Wild Pink" "Dulling the Horns"') + '/albums');
+    // One quoted artist-first pair on the /albums tab: an album search is one
+    // album and the album tab is not the track search's order lottery (live
+    // 2026-12: this pair returns the album and its siblings where the old OR
+    // union returned one row).
+    expect(url).toBe('https://music.amazon.com/search/' + encodeURIComponent('"Wild Pink" "Dulling the Horns"') + '/albums');
     expect(opts.capture.urlPrefixes).toEqual(['https://gql.music.amazon.com/*']);
     // The page's own album-spec request was replayed verbatim.
     expect(ws.pageFetch).toHaveBeenCalledTimes(1);
     const body = JSON.parse(ws.pageFetch.mock.calls[0][1].body);
-    expect(body.variables.searchText).toBe('"Dulling the Horns" by "Wild Pink" OR "Dulling the Horns" "Wild Pink" OR "Wild Pink" "Dulling the Horns"');
+    expect(body.variables.searchText).toBe('"Wild Pink" "Dulling the Horns"');
     expect(body.variables.specType).toBe('album');
     expect(body.extensions.persistedQuery.sha256Hash).toBe('deadbeefhash');
   });
@@ -1096,11 +1099,16 @@ describe('lookupAlbum (the candidate-ranking flow)', () => {
   const first = (bodies, asin, opts) => lib.amazonAlbumDetailCandidates(bodies, asin, opts)[0] || null;
 
 describe('amazonAlbumSearchUrl', () => {
-  test('the albums tab carries the same quoted-or query as the songs search', () => {
+  test('the albums tab carries one quoted artist-first pair', () => {
     expect(lib.amazonAlbumSearchUrl({ title: 'Dulling the Horns', artist: 'Wild Pink' })).toEqual({
-      url: 'https://music.amazon.com/search/' + encodeURIComponent('"Dulling the Horns" by "Wild Pink" OR "Dulling the Horns" "Wild Pink" OR "Wild Pink" "Dulling the Horns"') + '/albums',
-      searchText: '"Dulling the Horns" by "Wild Pink" OR "Dulling the Horns" "Wild Pink" OR "Wild Pink" "Dulling the Horns"'
+      url: 'https://music.amazon.com/search/' + encodeURIComponent('"Wild Pink" "Dulling the Horns"') + '/albums',
+      searchText: '"Wild Pink" "Dulling the Horns"'
     });
+  });
+
+  test('a title containing quotes cannot end the phrase early', () => {
+    expect(lib.amazonAlbumSearchUrl({ title: 'Say "Hi"', artist: 'A' }).searchText)
+      .toBe('"A" "Say Hi"');
   });
 
   test('free text passes through, onto the albums tab', () => {

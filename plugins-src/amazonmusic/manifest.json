@@ -2,7 +2,7 @@
   "manifest": {
     "id": "amazonmusic",
     "name": "Amazon Music",
-    "version": "1.29.0",
+    "version": "1.30.0",
     "minAppVersion": {
       "desktop": "0.9.15",
       "android": "0.9.14",
