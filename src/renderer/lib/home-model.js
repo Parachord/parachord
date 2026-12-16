@@ -9,6 +9,7 @@
 const { normalizeAlbumTitle, normalizeArtistName } = require('./album-catalog');
 const { timeAgo } = require('./time-ago');
 const { playlistChangedAt } = require('./playlists-sort');
+const { unfinishedContexts } = require('./recent-contexts');
 
 const DAY_MS = 86400000;
 const BADGE_WINDOW_MS = 7 * DAY_MS;
@@ -129,11 +130,49 @@ function playlistSubtitle(p, now) {
   return changed === null ? null : `Refreshed ${timeAgo(changed, now)}`;
 }
 
+// "12 of 40 played": how far into an unfinished context you got.
+const progressLine = (entry) => `${entry.played.length} of ${entry.total} played`;
+const sameTitle = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+
+// The library playlist an unfinished playlist context names: by id, or by
+// title for a context played with a name only. Null when it's gone.
+function playlistForContext(playlists, ctx) {
+  const list = Array.isArray(playlists) ? playlists : [];
+  if (ctx.id != null && ctx.id !== '') return list.find((p) => p && p.id === ctx.id) || null;
+  return list.find((p) => p && sameTitle(p.title, ctx.name)) || null;
+}
+
 // Up to four tiles in the order playlist, loves, album, mix. Each kind takes
-// its first candidate that isn't playing or queued.
-function jumpBackInTiles({ playlists, loves, mixes, active, now = Date.now() } = {}) {
+// its first candidate that isn't playing or queued. The playlist, album and
+// mix tiles take the newest one you started and didn't finish first
+// (`recent`, lib/recent-contexts.js; #1768), with `resume` set so Play picks
+// up where you left off, and fall back to the freshest playlist, the album
+// behind your latest love and the first mix.
+function jumpBackInTiles({ playlists, loves, mixes, active, recent, now = Date.now() } = {}) {
   const tiles = [];
-  const playlist = freshestPlaylists(playlists, Infinity)
+  const unfinished = unfinishedContexts(recent, now);
+  const resumed = (type, find) => {
+    for (const entry of unfinished) {
+      if (entry.context.type !== type) continue;
+      const found = find(entry);
+      if (found) return { entry, found };
+    }
+    return null;
+  };
+
+  const startedPlaylist = resumed('playlist', (entry) => {
+    const p = playlistForContext(playlists, entry.context);
+    return p && !isActiveContext({ kind: 'playlist', id: p.id, title: p.title }, active) ? p : null;
+  });
+  if (startedPlaylist) {
+    tiles.push({
+      kind: 'playlist',
+      item: startedPlaylist.found,
+      subtitle: `Playlist · ${progressLine(startedPlaylist.entry)}`,
+      resume: startedPlaylist.entry,
+    });
+  }
+  const playlist = startedPlaylist ? null : freshestPlaylists(playlists, Infinity)
     .find((p) => !isActiveContext({ kind: 'playlist', id: p.id, title: p.title }, active));
   if (playlist) {
     tiles.push({
@@ -148,7 +187,19 @@ function jumpBackInTiles({ playlists, loves, mixes, active, now = Date.now() } =
   if (lovesList.length && !isActiveContext({ kind: 'loves' }, active)) {
     tiles.push({ kind: 'loves', item: lovesList, subtitle: 'Your recent loves' });
   }
-  const album = latestLoveAlbum(lovesList, active);
+  const startedAlbum = resumed('album', (entry) => {
+    const { name, artist } = entry.context;
+    return name && !isActiveContext({ kind: 'album', album: name, artist }, active) ? { album: name, artist } : null;
+  });
+  if (startedAlbum) {
+    tiles.push({
+      kind: 'album',
+      item: startedAlbum.found,
+      subtitle: `Album · ${progressLine(startedAlbum.entry)}`,
+      resume: startedAlbum.entry,
+    });
+  }
+  const album = startedAlbum ? null : latestLoveAlbum(lovesList, active);
   if (album) {
     tiles.push({
       kind: 'album',
@@ -156,7 +207,19 @@ function jumpBackInTiles({ playlists, loves, mixes, active, now = Date.now() } =
       subtitle: `${album.trackTitle} · the album behind your latest love`,
     });
   }
-  const mix = (mixes || []).find((m) => !isActiveContext({ kind: 'mix', id: m.id, url: m.url }, active));
+  const startedMix = resumed('mix', (entry) => {
+    const m = mixForContext(mixes, entry.context);
+    return m && !isActiveContext({ kind: 'mix', id: m.id, url: m.url }, active) ? m : null;
+  });
+  if (startedMix) {
+    tiles.push({
+      kind: 'mix',
+      item: startedMix.found,
+      subtitle: `Made from your listening · ${progressLine(startedMix.entry)}`,
+      resume: startedMix.entry,
+    });
+  }
+  const mix = startedMix ? null : (mixes || []).find((m) => !isActiveContext({ kind: 'mix', id: m.id, url: m.url }, active));
   if (mix) tiles.push({ kind: 'mix', item: mix, subtitle: 'Made from your listening' });
   return tiles.slice(0, 4);
 }

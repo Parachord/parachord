@@ -227,13 +227,14 @@ describe('wiring', () => {
     expect(effect).toContain('loadHomeHistoryMixes();');
     expect(page).toMatch(/onPlay: \(m\) => playServicePlaylist\(m, mixContext\(m\)\)/);
     expect(page).toMatch(/onQueue: \(m\) => queueServicePlaylist\(m, mixContext\(m\)\)/);
-    expect(page).toMatch(/else if \(tile\.kind === 'mix'\) playServicePlaylist\(tile\.item, mixContext\(tile\.item\)\);/);
+    // `options` carries Jump back in's resume point for an unfinished mix (#1768).
+    expect(page).toMatch(/else if \(tile\.kind === 'mix'\) playServicePlaylist\(tile\.item, mixContext\(tile\.item\), options\);/);
     const { HOME_PAGE_HANDLERS } = (() => { global.React = global.React || require('react'); return require('../../src/renderer/components/home-page'); })();
     for (const h of ['loadHomeHistoryMixes', 'playServicePlaylist', 'queueServicePlaylist']) {
       expect(HOME_PAGE_HANDLERS).toContain(h);
     }
     // The play path is the one the Recommendations cards use.
-    const play = app.slice(app.indexOf('const playServicePlaylist = async (item, context) => {'));
+    const play = app.slice(app.indexOf('const playServicePlaylist = async (item, context, options) => {'));
     expect(play.slice(0, 500)).toContain('await recommendationPlaylistTracks(item)');
     const queue = app.slice(app.indexOf('const queueServicePlaylist = async (item, context) => {'));
     expect(queue.slice(0, 500)).toContain('await recommendationPlaylistTracks(item)');

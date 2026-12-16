@@ -28,6 +28,10 @@ class ScrobbleManager {
     this.nowPlayingSent = false;
     this.progressCheckInterval = null;
     this.onScrobbleCallback = null; // Callback for when scrobble is submitted
+    // Told when the playing track reaches the threshold, whether or not any
+    // scrobbler is on: the app's "this counts as played" (the record of
+    // unfinished playlists and albums, lib/recent-contexts.js, #1768).
+    this.listenedListeners = new Set();
     // The failed-scrobble queue is read, changed and written back by both
     // queueFailedScrobble and retryFailedScrobbles: they run one at a time
     // (_queueTask), or one would write over what the other just saved.
@@ -41,6 +45,14 @@ class ScrobbleManager {
   // Set callback to be notified when a scrobble is submitted
   setOnScrobbleCallback(callback) {
     this.onScrobbleCallback = callback;
+  }
+
+  // Hear each track that reaches the scrobble threshold (once per play; not
+  // a resumed listen that already counted). Returns the unsubscribe.
+  addListenedListener(fn) {
+    if (typeof fn !== 'function') return () => {};
+    this.listenedListeners.add(fn);
+    return () => this.listenedListeners.delete(fn);
   }
 
   // Register a scrobbler plugin
@@ -169,6 +181,12 @@ class ScrobbleManager {
     this.scrobbleSubmitted = true;
     const track = this.currentTrack;
     const timestamp = Math.floor(this.trackStartTime / 1000); // Unix timestamp
+
+    for (const listener of this.listenedListeners) {
+      try { listener(track); } catch (error) {
+        console.error('[ScrobbleManager] listened listener failed:', error);
+      }
+    }
 
     console.log(`[ScrobbleManager] Submitting scrobble: ${track.artist} - ${track.title}`);
 

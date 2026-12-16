@@ -1,0 +1,149 @@
+// The playlists, albums and mixes you started and didn't finish (#1768), for
+// Home's Jump back in. Pure: no window, no React. The record is kept on this
+// device under `recent_play_contexts` (hooks/use-recent-contexts.js), newest
+// first, at most MAX_ENTRIES, nothing older than MAX_AGE_MS.
+//
+// An entry:
+//   key          contextKey(context): one entry per playlist, album or mix,
+//                whichever page played it
+//   context      the playback context as the queue had it (an album's gains
+//                the track's artist when it had none)
+//   lastPlayedAt epoch ms of its last track start
+//   total        how many tracks it had when it was first played (the track
+//                starting plus those queued behind it with the same context)
+//   played       track keys (trackPositionKey) that reached the scrobble
+//                threshold, each once
+//   resumeKey    the track Play starts on next time: the one playing, or,
+//                once that one counts as played, the next one queued
+//   nextKey      the next track queued with this context when the playing
+//                one started (null: it was the last)
+//
+// It is finished, and dropped, once its last queued track counts as played,
+// or once 90% of its tracks have (which covers shuffle). Mobile mirrors this
+// shape and these rules (parachord-mobile#977).
+
+'use strict';
+
+const { normalizeAlbumTitle, normalizeArtistName } = require('./album-catalog');
+const { trackPositionKey } = require('./playback-helpers');
+
+const MAX_ENTRIES = 20;
+const MAX_AGE_MS = 14 * 86400000;
+const FINISHED_SHARE = 0.9;
+
+const clean = (s) => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+// The record's key for a playback context, or null for one it doesn't keep.
+// A playlist with an id matches by id only, one without by name (some play
+// sites send no id; isActiveContext matches them the same way). An album
+// matches by artist and title, never its id: the album page, an artist's
+// discography and Home's tile play the same album with different ids or
+// none. A mix matches by its link (mixContext).
+function contextKey(context, track = null) {
+  if (!context || typeof context !== 'object') return null;
+  switch (context.type) {
+    case 'playlist':
+      if (context.id != null && context.id !== '') return `playlist:${context.id}`;
+      return clean(context.name) ? `playlist-name:${clean(context.name)}` : null;
+    case 'album': {
+      const album = normalizeAlbumTitle(context.name || context.album || '');
+      const artist = normalizeArtistName(context.artist || (track && track.artist) || '');
+      return album && artist ? `album:${artist}|${album}` : null;
+    }
+    case 'mix':
+      return context.id ? `mix:${context.id}` : null;
+    default:
+      return null;
+  }
+}
+
+const isEntry = (e) => !!(e && typeof e === 'object' && typeof e.key === 'string'
+  && e.context && typeof e.lastPlayedAt === 'number' && Array.isArray(e.played));
+
+// The saved list made safe to use: entries only, newest first, none older
+// than MAX_AGE_MS, at most MAX_ENTRIES.
+function pruneRecentContexts(list, now = Date.now()) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter(isEntry)
+    .filter((e) => now - e.lastPlayedAt <= MAX_AGE_MS)
+    .sort((a, b) => b.lastPlayedAt - a.lastPlayedAt)
+    .slice(0, MAX_ENTRIES);
+}
+
+const finished = (e) => e.resumeKey == null
+  || (e.total > 0 && e.played.length >= Math.ceil(e.total * FINISHED_SHARE));
+
+// A track of `context` started; `upcoming` are the tracks queued behind it
+// with the same context, in queue order. Returns a new list, or `list`
+// itself when the context isn't one the record keeps.
+function noteTrackStart(list, { context, track, upcoming = [] } = {}, now = Date.now()) {
+  const key = contextKey(context, track);
+  const trackKey = trackPositionKey(track);
+  if (!key || !trackKey) return list;
+  const rest = (Array.isArray(list) ? list : []).filter((e) => e.key !== key);
+  const old = (Array.isArray(list) ? list : []).find((e) => e.key === key);
+  const queued = (upcoming || []).map(trackPositionKey).filter(Boolean);
+  const ctx = context.type === 'album' && !context.artist && track.artist
+    ? { ...context, artist: track.artist } : context;
+  const played = old ? old.played : [];
+  const entry = {
+    key,
+    context: ctx,
+    lastPlayedAt: now,
+    // A resumed context starts partway, so its first size stands; one that
+    // grew since (a playlist with tracks added) takes the larger.
+    total: Math.max(old ? old.total : 0, played.length + 1 + queued.length),
+    played,
+    resumeKey: trackKey,
+    nextKey: queued[0] || null,
+  };
+  return pruneRecentContexts([entry, ...rest], now);
+}
+
+// A track of `context` reached the scrobble threshold. Its entry counts it
+// and moves the resume point to the next track, or is dropped when that
+// finishes it.
+function noteTrackPlayed(list, { context, track } = {}, now = Date.now()) {
+  const key = contextKey(context, track);
+  const trackKey = trackPositionKey(track);
+  const old = key && trackKey && Array.isArray(list) ? list.find((e) => e.key === key) : null;
+  if (!old) return Array.isArray(list) ? list : [];
+  const played = old.played.includes(trackKey) ? old.played : [...old.played, trackKey];
+  const entry = { ...old, played, lastPlayedAt: now, resumeKey: old.nextKey };
+  const rest = list.filter((e) => e.key !== key);
+  return pruneRecentContexts(finished(entry) ? rest : [entry, ...rest], now);
+}
+
+// What Jump back in can offer: unfinished entries with at least one track
+// played (one you only skipped through isn't "started"), newest first.
+function unfinishedContexts(list, now = Date.now()) {
+  return pruneRecentContexts(list, now).filter((e) => e.played.length > 0 && !finished(e));
+}
+
+// The unfinished entry for the context a tile would play, or null.
+function findRecentContext(list, context, now = Date.now()) {
+  const key = contextKey(context);
+  if (!key) return null;
+  return unfinishedContexts(list, now).find((e) => e.key === key) || null;
+}
+
+// The tracks Play resumes with. In order: from the resume point on (matched
+// by track, so a playlist that changed since still resumes at the right
+// song). With shuffle on: every track not yet played. With nothing to
+// resume, or a resume point that's gone, the list as it is.
+function resumeTracks(tracks, entry, { shuffle = false } = {}) {
+  if (!entry || !Array.isArray(tracks) || tracks.length === 0) return tracks;
+  if (shuffle) {
+    const played = new Set(entry.played || []);
+    const left = tracks.filter((tr) => !played.has(trackPositionKey(tr)));
+    return left.length > 0 ? left : tracks;
+  }
+  const at = tracks.findIndex((tr) => trackPositionKey(tr) === entry.resumeKey);
+  return at > 0 ? tracks.slice(at) : tracks;
+}
+
+module.exports = {
+  contextKey, noteTrackStart, noteTrackPlayed, unfinishedContexts, pruneRecentContexts,
+  resumeTracks, findRecentContext, MAX_ENTRIES, MAX_AGE_MS,
+};

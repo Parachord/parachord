@@ -1298,6 +1298,7 @@ const { normalizeForId, generateTrackId, generateAlbumId, generateArtistId, isPl
 const LoveImport = require('./lib/love-import');
 const { pushCollection, syncedKinds } = require('./lib/collection-push');
 const { usePluginLibraries } = require('./hooks/use-plugin-libraries');
+const { useRecentContexts } = require('./hooks/use-recent-contexts');
 const { pushLocalPlaylistsDefault, selectionExcludes, uncheckedIds } = require('./lib/sync-setup-defaults');
 const { createBlockedByRules, pushFailureBreaker, canClearLocallyModified } = require('../../sync-engine/playlist-push-candidate');
 // What a copy of a link-imported playlist names as its source (#1710).
@@ -35230,12 +35231,13 @@ useEffect(() => {
   // plays with (playlistPlaybackContext of the same record), so "Playing
   // from" in the queue reopens the playlist (#1653); it used to carry only
   // the name, and the click did nothing.
-  const playServicePlaylist = async (item, context) => {
+  // `options.resume`: Jump back in's unfinished mix (playTrackCollection).
+  const playServicePlaylist = async (item, context, options) => {
     if (!item || !item.url) return;
     setTrackLoading(true);
     try {
       const tracks = await recommendationPlaylistTracks(item);
-      playTrackCollection(tracks, context || playlistPlaybackContext(servicePlaylistRecord(item)));
+      playTrackCollection(tracks, context || playlistPlaybackContext(servicePlaylistRecord(item)), options);
     } catch (error) {
       setTrackLoading(false);
       showToast(error?.message || `Could not load ${item.name}`, 'error');
@@ -35420,6 +35422,10 @@ useEffect(() => {
     () => ({ playing: playbackContext || null, queued: homeQueuedContext }),
     [playbackContext, homeQueuedContext]
   );
+  // The playlists, albums and mixes you started and didn't finish (#1768,
+  // hooks/use-recent-contexts.js): Jump back in offers them first, and its
+  // Play picks up where you left off.
+  const recentContexts = useRecentContexts({ currentTrack, isPlaying, currentQueueRef });
   // The history mixes ("Made from your listening", and Jump back in's mix
   // tile): every provider's, round-robin in provider order, each naming its
   // service (resolverId, resolverName). Empty, the row hides.
@@ -36169,7 +36175,7 @@ useEffect(() => {
 
         // HOME view - dynamic personalized landing page
         activeView === 'home' && React.createElement(HomePage, {
-          allPlaylistCovers, appVersion, bannerItems, cacheLoaded, charts, chartsError, chartsLoaded, chartsLoading, chatAvailable: homeChatAvailable, collectionData, collectionLoading, concerts: homeConcerts, contentWidth: mainContentWidth, concertsArtistImages, concertsError, concertsLoaded, concertsLoading, concertsLocation, criticsPicks, criticsPicksError, criticsPicksLoaded, criticsPicksLoading, extensionConnected, gettingStarted: homeGettingStartedModel, homeActive, homeData, homeSetupDismissed, library, mixes: homeMixes, newReleases, newReleasesError, newReleasesLoaded, newReleasesLoading, playlists, playlistsLoading, recommendationAlbums, recommendations, setAddToPlaylistPanel, setCollectionSort, setCollectionTab, setExtensionInfoOpen, setSettingsTab, setShowUrlImportDialog, showToast, sourceColors: homeSourceColors, watchFolders, whatsNewUnread,
+          allPlaylistCovers, appVersion, bannerItems, cacheLoaded, charts, chartsError, chartsLoaded, chartsLoading, chatAvailable: homeChatAvailable, collectionData, collectionLoading, concerts: homeConcerts, contentWidth: mainContentWidth, concertsArtistImages, concertsError, concertsLoaded, concertsLoading, concertsLocation, criticsPicks, criticsPicksError, criticsPicksLoaded, criticsPicksLoading, extensionConnected, gettingStarted: homeGettingStartedModel, homeActive, homeData, homeSetupDismissed, recentContexts, library, mixes: homeMixes, newReleases, newReleasesError, newReleasesLoaded, newReleasesLoading, playlists, playlistsLoading, recommendationAlbums, recommendations, setAddToPlaylistPanel, setCollectionSort, setCollectionTab, setExtensionInfoOpen, setSettingsTab, setShowUrlImportDialog, showToast, sourceColors: homeSourceColors, watchFolders, whatsNewUnread,
           ...homePageHandlers
         }),
 
