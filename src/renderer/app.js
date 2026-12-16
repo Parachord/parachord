@@ -1298,6 +1298,7 @@ const { normalizeForId, generateTrackId, generateAlbumId, generateArtistId, isPl
 const LoveImport = require('./lib/love-import');
 const { pushCollection, syncedKinds } = require('./lib/collection-push');
 const { usePluginLibraries } = require('./hooks/use-plugin-libraries');
+const { useRecentContexts } = require('./hooks/use-recent-contexts');
 const { pushLocalPlaylistsDefault, selectionExcludes, uncheckedIds } = require('./lib/sync-setup-defaults');
 const { createBlockedByRules, pushFailureBreaker, canClearLocallyModified } = require('../../sync-engine/playlist-push-candidate');
 // What a copy of a link-imported playlist names as its source (#1710).
@@ -35230,15 +35231,36 @@ useEffect(() => {
   // plays with (playlistPlaybackContext of the same record), so "Playing
   // from" in the queue reopens the playlist (#1653); it used to carry only
   // the name, and the click did nothing.
-  const playServicePlaylist = async (item, context) => {
+  // `options.resume`: Jump back in's unfinished mix (playTrackCollection).
+  const playServicePlaylist = async (item, context, options) => {
     if (!item || !item.url) return;
     setTrackLoading(true);
     try {
       const tracks = await recommendationPlaylistTracks(item);
-      playTrackCollection(tracks, context || playlistPlaybackContext(servicePlaylistRecord(item)));
+      playTrackCollection(tracks, context || playlistPlaybackContext(servicePlaylistRecord(item)), options);
     } catch (error) {
       setTrackLoading(false);
       showToast(error?.message || `Could not load ${item.name}`, 'error');
+    }
+  };
+  // Play a playlist you haven't saved from the reference its context carries
+  // (lib/playlist-context.js playlistRef; Jump back in's unfinished playlist,
+  // #1768): a ListenBrainz one's tracks by its id, any other by its link
+  // through the plug-in registry, the lookups "Playing from" reopens it with.
+  // `context` is the one it was played under, so the record keeps one entry.
+  const playPlaylistReference = async (ref, context, options) => {
+    if (!ref) return;
+    setTrackLoading(true);
+    try {
+      const tracks = ref.listenbrainzId
+        ? await loadWeeklyJamTracks(ref.listenbrainzId)
+        : await recommendationPlaylistTracks({ url: ref.sourceUrl, name: ref.title });
+      if (!tracks || tracks.length === 0) throw userError('Couldn’t load this playlist’s tracks. Try again.');
+      playTrackCollection(tracks, context, options);
+    } catch (error) {
+      setTrackLoading(false);
+      console.error('Couldn’t play an unsaved playlist:', error);
+      showToast(errorText(error, 'Couldn’t load this playlist. Try again.'), 'error');
     }
   };
   const queueServicePlaylist = async (item, context) => {
@@ -35420,6 +35442,10 @@ useEffect(() => {
     () => ({ playing: playbackContext || null, queued: homeQueuedContext }),
     [playbackContext, homeQueuedContext]
   );
+  // The playlists, albums and mixes you started and didn't finish (#1768,
+  // hooks/use-recent-contexts.js): Jump back in offers them first, and its
+  // Play picks up where you left off.
+  const recentContexts = useRecentContexts({ currentTrack, isPlaying, currentQueueRef });
   // The history mixes ("Made from your listening", and Jump back in's mix
   // tile): every provider's, round-robin in provider order, each naming its
   // service (resolverId, resolverName). Empty, the row hides.
@@ -35953,7 +35979,7 @@ useEffect(() => {
   };
 
   const homePageHandlers = useStableHandlers({
-    addServicePlaylistToPlaylist, addToQueue, askShuffleupagus, connectPlugin, copyParachordLink, dismissHomeBanner, dismissHomeSetupItem,
+    addServicePlaylistToPlaylist, addToQueue, playPlaylistReference, askShuffleupagus, connectPlugin, copyParachordLink, dismissHomeBanner, dismissHomeSetupItem,
     fetchAlbumTracksByName, getAlbumArt, handleAddWatchFolder, handleCollectionAlbumClick, handleStartCollectionStation,
     loadCharts, loadConcerts, loadCriticsPicks, loadNewReleases, loadPlaylist,
     loadHomeHistoryMixes, loadHomeRecommendations, navigateTo, openArtistOnTour, openChartsAlbum, openCriticsPicksAlbum, openHomeBannerCta, openPluginPanel, openServicePlaylist,
@@ -36169,7 +36195,7 @@ useEffect(() => {
 
         // HOME view - dynamic personalized landing page
         activeView === 'home' && React.createElement(HomePage, {
-          allPlaylistCovers, appVersion, bannerItems, cacheLoaded, charts, chartsError, chartsLoaded, chartsLoading, chatAvailable: homeChatAvailable, collectionData, collectionLoading, concerts: homeConcerts, contentWidth: mainContentWidth, concertsArtistImages, concertsError, concertsLoaded, concertsLoading, concertsLocation, criticsPicks, criticsPicksError, criticsPicksLoaded, criticsPicksLoading, extensionConnected, gettingStarted: homeGettingStartedModel, homeActive, homeData, homeSetupDismissed, library, mixes: homeMixes, newReleases, newReleasesError, newReleasesLoaded, newReleasesLoading, playlists, playlistsLoading, recommendationAlbums, recommendations, setAddToPlaylistPanel, setCollectionSort, setCollectionTab, setExtensionInfoOpen, setSettingsTab, setShowUrlImportDialog, showToast, sourceColors: homeSourceColors, watchFolders, whatsNewUnread,
+          allPlaylistCovers, appVersion, bannerItems, cacheLoaded, charts, chartsError, chartsLoaded, chartsLoading, chatAvailable: homeChatAvailable, collectionData, collectionLoading, concerts: homeConcerts, contentWidth: mainContentWidth, concertsArtistImages, concertsError, concertsLoaded, concertsLoading, concertsLocation, criticsPicks, criticsPicksError, criticsPicksLoaded, criticsPicksLoading, extensionConnected, gettingStarted: homeGettingStartedModel, homeActive, homeData, homeSetupDismissed, recentContexts, library, mixes: homeMixes, newReleases, newReleasesError, newReleasesLoaded, newReleasesLoading, playlists, playlistsLoading, recommendationAlbums, recommendations, setAddToPlaylistPanel, setCollectionSort, setCollectionTab, setExtensionInfoOpen, setSettingsTab, setShowUrlImportDialog, showToast, sourceColors: homeSourceColors, watchFolders, whatsNewUnread,
           ...homePageHandlers
         }),
 

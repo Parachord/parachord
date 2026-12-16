@@ -151,5 +151,23 @@ describe('usePlaybackQueue (Node render probe)', () => {
       expect(start).toBe(0);
       expect(out.originalQueueRef.current).toBeNull();
     });
+
+    // #1768: Jump back in's Play on something you started picks up where
+    // you left off.
+    test('resume, shuffle off: starts at the resume point', () => {
+      render();
+      out.shuffleModeRef.current = false;
+      out.playTrackCollection(tracks, { type: 'album', name: 'A' }, { resume: { resumeKey: 'c', played: ['a', 'b'] } });
+      expect(played[0].id).toBe('c');
+    });
+
+    test('resume, shuffle on: picks only from the tracks not yet played', () => {
+      render();
+      out.shuffleModeRef.current = true;
+      randomSpy = jest.spyOn(Math, 'random').mockReturnValue(0);
+      out.playTrackCollection(tracks, { type: 'album', name: 'A' }, { resume: { resumeKey: 'e', played: ['a', 'c', 'd'] } });
+      expect(['b', 'e']).toContain(played[0].id);
+      expect(out.originalQueueRef.current.map(t => t.id).sort()).toEqual(['b', 'e'].filter(id => id !== played[0].id));
+    });
   });
 });

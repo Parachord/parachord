@@ -28,6 +28,7 @@
 // earlier changes NOTHING about what it keys on.
 
 const { markOffLap, withoutLapMark, normalizeRepeatMode, trackBehindPlaceholder } = require('../lib/playback-helpers');
+const { resumeTracks } = require('../lib/recent-contexts');
 
 function usePlaybackQueue({
   cacheLoaded,
@@ -262,7 +263,11 @@ function usePlaybackQueue({
   // shuffles only the rest always starts on track 1. Clicking a track row is
   // a different path (setQueueWithContext without respectShuffle). Returns
   // the index of the track it started on, or -1 for an empty list.
-  const playTrackCollection = (tracks, context = null) => {
+  // `resume`: an unfinished entry of the recently played record (Home's Jump
+  // back in, #1768); the list picks up where it was left (resumeTracks: from
+  // the resume point on, or with shuffle on every track not yet played).
+  const playTrackCollection = (tracks, context = null, { resume = null } = {}) => {
+    if (resume) tracks = resumeTracks(tracks, resume, { shuffle: !!shuffleModeRef.current });
     if (!tracks || tracks.length === 0) return -1;
     startNewLap();
 

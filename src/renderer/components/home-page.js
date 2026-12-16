@@ -62,6 +62,7 @@ const HOME_PAGE_HANDLERS = [
   'openServicePlaylist',
   'openTopAlbum',
   'openWhatsNew',
+  'playPlaylistReference',
   'playServicePlaylist',
   'playTrackCollection',
   'prefetchTopAlbumTracks',
@@ -141,6 +142,7 @@ const HomePage = React.memo(function HomePage(props) {
     handleCollectionAlbumClick,
     handleStartCollectionStation,
     homeActive,
+    recentContexts,
     homeData,
     homeSetupDismissed,
     library,
@@ -165,6 +167,7 @@ const HomePage = React.memo(function HomePage(props) {
     openServicePlaylist,
     openTopAlbum,
     openWhatsNew,
+    playPlaylistReference,
     playServicePlaylist,
     playTrackCollection,
     playlists,
@@ -302,9 +305,12 @@ const HomePage = React.memo(function HomePage(props) {
 
   const loves = React.useMemo(() => recentLoves(collectionData.tracks, 50), [collectionData.tracks]);
 
+  // recentContexts: the playlists, albums and mixes you started and didn't
+  // finish (hooks/use-recent-contexts.js, #1768); Jump back in offers them
+  // first.
   const tilesRaw = React.useMemo(
-    () => jumpBackInTiles({ playlists, loves, mixes, active: homeActive }),
-    [playlists, loves, mixes, homeActive],
+    () => jumpBackInTiles({ playlists, loves, mixes, active: homeActive, recent: recentContexts }),
+    [playlists, loves, mixes, homeActive, recentContexts],
   );
   const lovesCover = React.useMemo(() => (loves.length > 0
     ? { imageUrl: coverFor(loves[0].artist, loves[0].album, loves[0].albumArt), artist: loves[0].artist, title: loves[0].album }
@@ -414,8 +420,10 @@ const HomePage = React.memo(function HomePage(props) {
     else showToast(`Couldn't load the tracks on ${album.title}`, 'error');
   }).catch(() => showToast(`Couldn't load the tracks on ${album.title}`, 'error'));
   const albumContext = (album) => ({ type: 'album', name: album.title, artist: album.artist });
+  // `options.resume` (Jump back in's unfinished album) picks up where you
+  // left off; see playTrackCollection.
   const albumActions = {
-    onPlay: (album) => withAlbumTracks(album, (tracks) => playTrackCollection(tracks, albumContext(album))),
+    onPlay: (album, options) => withAlbumTracks(album, (tracks) => playTrackCollection(tracks, albumContext(album), options)),
     onQueue: (album) => withAlbumTracks(album, (tracks) => {
       addToQueue(tracks, albumContext(album));
     }),
@@ -428,10 +436,10 @@ const HomePage = React.memo(function HomePage(props) {
   };
   const openAlbum = (album) => handleCollectionAlbumClick({ title: album.title, artist: album.artist, albumArt: album.imageUrl || null });
 
-  const playPlaylist = (p) => {
+  const playPlaylist = (p, options) => {
     const tracks = playlistTracks(p);
     if (tracks.length === 0) { loadPlaylist(p); return; }
-    playTrackCollection(tracks, { type: 'playlist', id: p.id, name: p.title });
+    playTrackCollection(tracks, { type: 'playlist', id: p.id, name: p.title }, options);
   };
   const queuePlaylist = (p) => {
     const tracks = playlistTracks(p);
@@ -475,11 +483,16 @@ const HomePage = React.memo(function HomePage(props) {
       setCollectionSort((prev) => ({ ...prev, tracks: 'recent' }));
     }
   };
+  // A tile for something you started and didn't finish carries `resume`, and
+  // its Play picks up where you left off (#1768).
   const onPlayTile = (tile) => {
-    if (tile.kind === 'playlist') playPlaylist(tile.item);
+    const options = tile.resume ? { resume: tile.resume } : undefined;
+    // A playlist you haven't saved loads its tracks again from its reference.
+    if (tile.kind === 'playlist' && tile.unsaved) playPlaylistReference(tile.item, tile.resume.context, options);
+    else if (tile.kind === 'playlist') playPlaylist(tile.item, options);
     else if (tile.kind === 'loves') playTrackCollection(loves, LOVES_CONTEXT);
-    else if (tile.kind === 'album') albumActions.onPlay(tile.item);
-    else if (tile.kind === 'mix') playServicePlaylist(tile.item, mixContext(tile.item));
+    else if (tile.kind === 'album') albumActions.onPlay(tile.item, options);
+    else if (tile.kind === 'mix') playServicePlaylist(tile.item, mixContext(tile.item), options);
   };
   // The Recent Loves card does what the tile does, plus Queue and Add to
   // Playlist like every playlist card.
@@ -493,7 +506,9 @@ const HomePage = React.memo(function HomePage(props) {
   const onTileMenu = (ev, tile) => {
     if (tile.kind === 'loves') showHomeContextMenu('loves', loves);
     else if (tile.kind === 'album') showHomeContextMenu('album', tile.item);
-    else if (tile.kind !== 'mix') showHomeContextMenu('playlist', tile.item);
+    // No menu for a mix or a playlist you haven't saved: neither has a
+    // library copy to act on.
+    else if (tile.kind !== 'mix' && !tile.unsaved) showHomeContextMenu('playlist', tile.item);
   };
 
   const aiLoading = !!homeData.aiRecommendations?.loading;
