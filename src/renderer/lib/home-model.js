@@ -9,7 +9,7 @@
 const { normalizeAlbumTitle, normalizeArtistName } = require('./album-catalog');
 const { timeAgo } = require('./time-ago');
 const { playlistChangedAt } = require('./playlists-sort');
-const { unfinishedContexts, contextKey, keyLink } = require('./recent-contexts');
+const { unfinishedContexts, contextKey } = require('./recent-contexts');
 const { contextPlaylistTarget } = require('./playlist-context');
 
 const DAY_MS = 86400000;
@@ -174,9 +174,11 @@ function jumpBackInTiles({ playlists, loves, mixes, active, recent, now = Date.n
     }
     return null;
   };
+  // The mix an entry is, by key: a mix card and the same playlist's own page
+  // share one (contextKey), so either one's entry finds the mix.
   const mixFor = (entry) => {
-    const link = keyLink(entry.key);
-    if (link) return (mixes || []).find((m) => m && m.url === link) || null;
+    const byKey = (mixes || []).find((m) => m && m.url && contextKey(mixContext(m)) === entry.key);
+    if (byKey) return byKey;
     return entry.context.type === 'mix' ? mixForContext(mixes, entry.context) : null;
   };
 

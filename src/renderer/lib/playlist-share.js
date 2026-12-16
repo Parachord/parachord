@@ -14,14 +14,22 @@
 // carries it (listenbrainzMbid), a weekly playlist (listenbrainzId), or a
 // recommended one opened from its listenbrainz.org page.
 const LB_PLAYLIST_URL = /listenbrainz\.org\/playlist\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
+
+// The playlist MBID in a listenbrainz.org playlist link (with or without
+// www. or a trailing slash), lower-cased, else null.
+function lbPlaylistIdFromUrl(url) {
+  const m = typeof url === 'string' && url.match(LB_PLAYLIST_URL);
+  return m ? m[1].toLowerCase() : null;
+}
+
 function lbMbidOf(p) {
   if (!p) return null;
-  const fromUrl = p.source === 'listenbrainz' && typeof p.sourceUrl === 'string' && p.sourceUrl.match(LB_PLAYLIST_URL);
+  const fromUrl = p.source === 'listenbrainz' && lbPlaylistIdFromUrl(p.sourceUrl);
   return (p.syncedTo && p.syncedTo.listenbrainz && p.syncedTo.listenbrainz.externalId)
     || (p.syncedFrom && p.syncedFrom.resolver === 'listenbrainz' && p.syncedFrom.externalId)
     || p.listenbrainzMbid
     || p.listenbrainzId
-    || (fromUrl ? fromUrl[1] : null)
+    || fromUrl
     || null;
 }
 
@@ -76,4 +84,4 @@ function notSyncedSharePrompt(config) {
   };
 }
 
-module.exports = { lbMbidOf, playlistListenbrainzMbid, playlistShareTarget, notSyncedSharePrompt };
+module.exports = { lbMbidOf, lbPlaylistIdFromUrl, playlistListenbrainzMbid, playlistShareTarget, notSyncedSharePrompt };

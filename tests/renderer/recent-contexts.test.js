@@ -48,6 +48,27 @@ describe('contextKey', () => {
     expect(contextKey({ type: 'weekly-exploration', name: 'x' })).toBeNull();
   });
 
+  test('a ListenBrainz playlist is one key from its mix card and from its own page (#1771)', () => {
+    const mbid = '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b';
+    const fromMix = { type: 'mix', id: `https://listenbrainz.org/playlist/${mbid}/`, name: 'Weekly Jams' };
+    const fromPage = { type: 'weekly-jam', name: "Week 50's Weekly Jams", playlist: { id: mbid, listenbrainzId: mbid, isEphemeral: true } };
+    expect(contextKey(fromMix)).toBe(`playlist-lb:${mbid}`);
+    expect(contextKey(fromPage)).toBe(`playlist-lb:${mbid}`);
+    // Any spelling of the link: www., no trailing slash, capitals.
+    expect(contextKey({ type: 'mix', id: `https://www.listenbrainz.org/playlist/${mbid.toUpperCase()}` })).toBe(`playlist-lb:${mbid}`);
+    expect(contextKey({ type: 'playlist', id: 'eph-1', name: 'Jams', playlist: { id: 'eph-1', isEphemeral: true, sourceUrl: `https://listenbrainz.org/playlist/${mbid}/` } }))
+      .toBe(`playlist-lb:${mbid}`);
+    expect(contextKey({ type: 'playlist', name: 'Jams', url: `https://listenbrainz.org/playlist/${mbid}` })).toBe(`playlist-lb:${mbid}`);
+
+    // Played from the mix card, then resumed from its page: one entry, one count.
+    let list = noteTrackStart([], { context: fromMix, track: t(1), upcoming: [t(2), t(3), t(4)] }, NOW);
+    list = noteTrackPlayed(list, { context: fromMix, track: t(1) }, NOW + 1);
+    list = noteTrackStart(list, { context: fromPage, track: t(2), upcoming: [t(3), t(4)] }, NOW + 2);
+    list = noteTrackPlayed(list, { context: fromPage, track: t(2) }, NOW + 3);
+    expect(list).toHaveLength(1);
+    expect(list[0].played).toEqual([k(1), k(2)]);
+  });
+
   test('a playlist context with a link and no id is keyed by the link, never the name', () => {
     expect(contextKey({ type: 'playlist', name: 'Daily Brew', url: 'https://open.spotify.com/playlist/abc' }))
       .toBe('playlist-url:https://open.spotify.com/playlist/abc');
