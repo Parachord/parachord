@@ -7,6 +7,7 @@
  */
 
 const { isFoundSource, isPlayableSource } = require('./playable-source');
+const { sourceBlockId } = require('./bad-match-report');
 
 const unsupportedAudioMessage = (ext) => {
   const e = (ext || '').toLowerCase();
@@ -116,10 +117,77 @@ function recheckedSources(cachedSources, answered) {
   return out;
 }
 
+// What names a found source: the id the app knows it by — `sourceBlockId`
+// (`lib/bad-match-report.js`), the same id the blocklist and source selection
+// compare: a service's own track id, an id field, a URL, a local path. A
+// source none of those name falls back to the fields that name the song. '' for
+// a no-match sentinel (not a source at all) or a source with no identity.
+function sourceIdentity(source) {
+  if (!isFoundSource(source)) return '';
+  const id = sourceBlockId(source);
+  if (id !== undefined && id !== null && String(id) !== '') return String(id);
+  if (!source.title) return '';
+  return JSON.stringify([source.title, source.artist || '', source.album || '']);
+}
+
+// Whether an update REPLACES a track's saved source for one plug-in: nothing
+// saved for it, or the plug-in now names a different source — a re-indexed
+// library's new song id (2026-12-16). A no-match sentinel never replaces a
+// saved source: a service that answered "no match" this time does not overrule
+// a source the track (and the user) already has. The Collection and playlist
+// flushers used to only ADD a plug-in that was absent, so a fresh answer for a
+// plug-in that already had a (dead) source was silently dropped and the saved
+// row kept the old id forever.
+function replacesSavedSource(savedSource, update) {
+  if (!update) return false;
+  // Nothing saved for that plug-in: the update is added, a no-match answer
+  // included (the entry is what keeps the plug-in from being asked again for
+  // the track).
+  if (!savedSource) return true;
+  const identity = sourceIdentity(update);
+  return !!identity && sourceIdentity(savedSource) !== identity;
+}
+
+// The key a track's one stale-source recovery is remembered under: per track
+// and plug-in, for the session. NOT per dead source id — a plug-in that
+// answers a different id on every call would then be asked again and again,
+// one search and one failed stream per cycle; and a retry that fails must stop
+// at the dialog. Null when there is nothing to ask about: no track id (the
+// sources are keyed by it), or no artist/title to search for.
+function staleSourceAttemptKey(track, owner) {
+  if (!track || !owner || !track.id || !track.artist || !track.title) return null;
+  return `${track.id}|${owner}`;
+}
+
+// The source to play after re-asking a plug-in whose saved source is dead: its
+// answer, but only when that is a playable source other than the one that just
+// failed. Null means there is nothing new to try (the caller stops on the
+// track): an answer that is a no-match sentinel, that is the dead source
+// again, or that has no identity at all.
+function recoveredStreamSource(failedSource, answeredSource) {
+  if (!isPlayableSource(answeredSource)) return null;
+  const identity = sourceIdentity(answeredSource);
+  if (!identity || identity === sourceIdentity(failedSource)) return null;
+  return answeredSource;
+}
+
 function sourcesChangedOnRecheck(cachedSources, freshSources) {
-  // Found sources, purchase-only ones included: those are cached too.
-  const ids = (sources) => JSON.stringify(Object.keys(sources || {}).filter((id) => isFoundSource(sources[id])).sort());
-  return ids(cachedSources) !== ids(freshSources);
+  // Two things are a change: which plug-ins have a found source (purchase-only
+  // ones included, they are cached too), and WHICH source each one holds. The
+  // second is the re-indexed library (2026-12-16): a Subsonic server that
+  // rescans hands every song a new id, so its plug-in answers the same song
+  // under a different id. The resolver set was identical, this read as
+  // "unchanged", the re-check's fresh answer was thrown away and the dead id
+  // was re-stamped for another TTL — the track kept failing every 24 hours it
+  // was looked at, for as long as its row was on screen. Comparing identities
+  // only; a confidence-only difference (the re-check re-scores every source)
+  // is not a change.
+  const found = (sources) => Object.keys(sources || {})
+    .filter((id) => isFoundSource(sources[id]))
+    .sort()
+    .map((id) => id + '=' + sourceIdentity(sources[id]))
+    .join('\n');
+  return found(cachedSources) !== found(freshSources);
 }
 
 // The track a failed play leaves in the playbar for Play to load again
@@ -430,6 +498,7 @@ module.exports = {
   playbackDurationSeconds,
   compareCandidateSources,
   playableSourceIds,
-  recheckedSources, sourcesChangedOnRecheck,
+  recheckedSources, sourcesChangedOnRecheck, sourceIdentity, replacesSavedSource,
+  staleSourceAttemptKey, recoveredStreamSource,
   savedPluginConfig,
 };

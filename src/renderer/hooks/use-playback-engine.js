@@ -41,7 +41,7 @@ const { pickResolveAnswer } = require('../../../sync-providers/resolve-answer');
 const { sourceBlockId } = require('../lib/bad-match-report');
 const { isPlayableSource } = require('../lib/playable-source');
 const { sourceSwitchMarker, switchFailedMessage, replayTrackForSwitch, heldTrackForSwitch } = require('../lib/source-switch');
-const { fallbackAfter, trackToHoldAfterFailure, OFFLINE_PLAY_MESSAGE, isDeviceOffline, unsupportedAudioMessage, dropSubsonicSecrets, playbackDurationSeconds, compareCandidateSources, playableSourceIds, previousAction, RADIO_SEED_PROBE_COUNT, noPlayableSimilarTracksMessage, hasPlayableSource, advanceAction, leaveSessionTrigger, repeatLap, pushPlayHistory, historyForReplacedTrack, isSameTrack, pendingStartAt, trackPositionKey } = require('../lib/playback-helpers');
+const { fallbackAfter, trackToHoldAfterFailure, staleSourceAttemptKey, recoveredStreamSource, OFFLINE_PLAY_MESSAGE, isDeviceOffline, unsupportedAudioMessage, dropSubsonicSecrets, playbackDurationSeconds, compareCandidateSources, playableSourceIds, previousAction, RADIO_SEED_PROBE_COUNT, noPlayableSimilarTracksMessage, hasPlayableSource, advanceAction, leaveSessionTrigger, repeatLap, pushPlayHistory, historyForReplacedTrack, isSameTrack, pendingStartAt, trackPositionKey } = require('../lib/playback-helpers');
 const { reconcileEnginePlayState, musicKitStatePlaying, musicKitWebHoldsTrack, playStartPending, restartPositionForResume, PLAY_START_PATIENCE_MS, nativeAppleMusicPlaying, spotifyPlayingTrack, EXTERNAL_RESUME_POLL_MS } = require('../lib/play-state');
 // The shared Widevine player (Shaka on audioRef's element; manifest + license
 // via the main-process bridge). Registered on window for resolvers/cleanup;
@@ -65,6 +65,10 @@ if (typeof window !== 'undefined') window.__parachordEmbedPlayer = embedPlayer;
 // (html5Stream resolvers) and the Bandcamp embed adapter — never by
 // resolver code. See the streamQuality contract in root stream-quality.js.
 const { createStreamBitrateMeter } = require('../lib/stream-bitrate-meter');
+// Is a self-hosted server's stream URL still a stream? (lib/stream-url-probe.js)
+// Asked before the element plays, so a dead saved source (a re-indexed
+// library's song id) never reaches the player at all.
+const { streamUrlVerdict } = require('../lib/stream-url-probe');
 
 // The 30s stream-error toast throttle — module scope so re-renders don't
 // reset it (the hook body runs on every render; a hook-local let resets at
@@ -464,6 +468,52 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
     setStartTime(audioContext.currentTime);
   };
 
+  // One stale-source recovery per track and plug-in at a time, for the
+  // session: the key is `track.id|plug-in` (staleSourceAttemptKey), deleted
+  // again once a source actually plays, so a recoverable death later (another
+  // rescan) is not blocked by this one. See recoverStaleStreamSource in
+  // ensureSharedAudioElement below (a re-indexed server's song ids). A hook
+  // ref rather than a module-level Set: it belongs to this app instance.
+  const staleSourceRecoveryRef = React.useRef(new Set());
+  // True while one of those re-asks is in flight, so the play that failed keeps
+  // its loading state: the recovery either replays (no visible failure) or
+  // stops on the track itself.
+  const staleStreamReAskRef = React.useRef(false);
+
+  // Ask a plug-in for this track again and hand back the source it names now,
+  // or null when it names nothing new (or cannot be asked). The one question
+  // behind both places a dead saved source surfaces: the check before the
+  // element plays (lib/stream-url-probe.js) and the element's error handler,
+  // after. `resolveTrack`'s forceResolvers is what makes it possible — the
+  // saved entry holding that plug-in's source otherwise answers for it — and
+  // it hands back the merged sources synchronously. The queue's own copy of the
+  // track is updated here, because a later play of that row reads it.
+  const reResolveStreamSource = async (owner, track) => {
+    if (!track || !owner) return null;
+    let answer = null;
+    try {
+      const others = { ...(track.sources || {}) };
+      delete others[owner];
+      answer = await resolveTrack(
+        { ...track, sources: others },
+        track.artist || track.artistName || '',
+        { forceRefresh: true, forceResolvers: [owner] },
+      );
+    } catch (e) {
+      console.warn(`📡 ${owner}: couldn't ask for this track again:`, e?.message || e);
+    }
+    const fresh = recoveredStreamSource((track.sources || {})[owner] || null, answer && answer[owner]);
+    // The same rule as any other resolved source that is saved: a stream URL,
+    // a cover URL or a token baked into the record never goes to disk.
+    if (fresh) dropSubsonicSecrets(fresh);
+    if (fresh && track.id) {
+      setCurrentQueue(prev => prev.map(t => t.id === track.id
+        ? { ...t, sources: { ...(t.sources || {}), [owner]: fresh } }
+        : t));
+    }
+    return fresh;
+  };
+
   const ensureSharedAudioElement = (track) => {
     if (track) html5AudioTrackRef.current = track;
     if (audioRef.current) return audioRef.current;
@@ -491,9 +541,11 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
 
     // Same shape as handlePlay's autoSkipIfAdvancing, but the track is the
     // one this element is playing (html5AudioTrackRef), not the closure of
-    // whichever play created the element.
-    const skipIfAdvancing = (reason) => {
-      if (!(isAdvancingTrackRef.current || spinoffModeRef.current)) return false;
+    // whichever play created the element. `advancing` is passed when the
+    // caller decided it before an await: handleNext clears the ref 500ms after
+    // it started this play, so reading it late turns a skip into a dialog.
+    const skipIfAdvancing = (reason, advancing) => {
+      if (!(advancing ?? (isAdvancingTrackRef.current || spinoffModeRef.current))) return false;
       const playing = html5AudioTrackRef.current;
       console.log(`⏭️ Auto-skip "${playing?.title || 'track'}" — ${reason}`);
       setTrackLoading(false);
@@ -511,6 +563,73 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
     const holdElementTrack = (failed) => {
       const shown = currentTrackRef.current;
       holdTrackForPlay(shown && failed && shown.id === failed.id ? shown : (failed || shown));
+    };
+
+    // A source the plug-in no longer has (2026-12-16). A self-hosted server
+    // that re-indexes its library — Navidrome after a rescan — hands every
+    // song a new id, so the id saved on a queue entry, a playlist row, a
+    // Collection row or in the track-sources cache names nothing. `stream.view`
+    // answers 200 with an XML error document ('data not found'), which the
+    // element reports as SRC_NOT_SUPPORTED: it read as "this format can't be
+    // decoded", no path re-resolved, and the dead source stayed saved for as
+    // long as nothing rewrote it.
+    //
+    // So ask the plug-in once more and play the source it names now.
+    // `forceResolvers` makes resolveTrack ask it even though the saved entry
+    // has its source (which otherwise reads as "already answered"), and it
+    // hands back the merged sources synchronously, so the retry needs no state
+    // to settle. One attempt per track and plug-in for the session
+    // (staleSourceAttemptKey): a retry that fails stops at the dialog rather
+    // than round-tripping again, and a plug-in answering a fresh id every call
+    // still gets one attempt. False when there is nothing to ask about, or this
+    // track's attempt is spent.
+    const recoverStaleStreamSource = (owner, track, label, errorMessage) => {
+      const attemptKey = staleSourceAttemptKey(track, owner);
+      if (!attemptKey) return false;
+      if (staleSourceRecoveryRef.current.has(attemptKey)) return false;
+      staleSourceRecoveryRef.current.add(attemptKey);
+      const generation = playbackGenerationRef.current;
+      // Decided now, not after the ask: handleNext clears the ref 500ms after
+      // it starts the play, and a queue advance that was skipping this track
+      // would otherwise stop on it with a dialog.
+      const advancing = isAdvancingTrackRef.current || spinoffModeRef.current;
+      staleStreamReAskRef.current = true;
+      (async () => {
+        const fresh = await reResolveStreamSource(owner, track);
+        // A newer play owns the element now: its own attempt decides (and it
+        // owns the loading state from here).
+        if (playbackGenerationRef.current !== generation) {
+          staleStreamReAskRef.current = false;
+          return;
+        }
+        if (fresh) {
+          staleStreamReAskRef.current = false;
+          console.log(`📡 ${label}: the saved source is gone; playing the one it names now`);
+          // The attempt's own markers (its engine tag, its status) come off,
+          // as a held track's do; the fresh source is the one to play, and the
+          // sources already ruled out in this play stay ruled out.
+          const retry = {
+            ...trackToHoldAfterFailure(track),
+            sources: { ...(track.sources || {}), [owner]: fresh },
+            preferredResolver: owner
+          };
+          if (Array.isArray(track._fallbackExcluded)) retry._fallbackExcluded = track._fallbackExcluded;
+          // The play this replaces already sent the outgoing track to history.
+          handlePlayRef.current?.(retry, { historyHandled: true });
+          return;
+        }
+        staleStreamReAskRef.current = false;
+        console.error(`📡 ${label}: still no playable source for "${track.title}" after asking again`);
+        if (skipIfAdvancing(`${label} playback: the saved source is gone`, advancing)) return;
+        setTrackLoading(false);
+        holdElementTrack(track);
+        showConfirmDialog({
+          type: 'error',
+          title: `${label} Playback Error`,
+          message: errorMessage
+        });
+      })();
+      return true;
     };
 
     console.log('🎵 Creating shared HTML5 audio element');
@@ -622,6 +741,17 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
     };
     audio.addEventListener('playing', () => syncElementPlayState(true));
     audio.addEventListener('pause', () => syncElementPlayState(false));
+    // A stale-source recovery that actually played clears this track's attempt,
+    // so a source that dies later (another rescan) can be recovered again; the
+    // attempt only holds while it has not produced a playing stream.
+    audio.addEventListener('playing', () => {
+      const played = html5AudioTrackRef.current;
+      if (!played?.id || staleSourceRecoveryRef.current.size === 0) return;
+      const prefix = `${played.id}|`;
+      for (const key of [...staleSourceRecoveryRef.current]) {
+        if (key.startsWith(prefix)) staleSourceRecoveryRef.current.delete(key);
+      }
+    });
     audio.addEventListener('playing', () => {
       // Reset the network-retry budget only after local-file playback has
       // held. Clearing it on this event itself loops: a seek retry sets
@@ -734,7 +864,10 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
         } else if (mediaError?.code === MediaError.MEDIA_ERR_DECODE) {
           errorMessage = `Error decoding the audio stream from your ${label} server.`;
         } else if (mediaError?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) {
-          errorMessage = `The ${label} server returned an audio format this app cannot decode.`;
+          // Says what a self-hosted server actually answered with (an error
+          // document, not audio) rather than blaming the format: the song id
+          // it was asked for may be gone (see recoverStaleStreamSource).
+          errorMessage = `The ${label} server answered without audio. The song may have been removed from the server, or the server may have rescanned its library since this track was saved. If it keeps failing, check the server's details in Settings › Plug-Ins.`;
         }
         // Offline (#1297): stop on the track for Play, advancing or not; the
         // next stream would fail the same way.
@@ -744,6 +877,11 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
           announceOfflineStop(html5AudioTrackRef.current);
           return;
         }
+        // Nothing decodable came back: before stopping on it, ask the plug-in
+        // once more and play the source it names now (a re-indexed library's
+        // ids). It owns its own skip/dialog when that finds nothing new.
+        if (mediaError?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
+            && recoverStaleStreamSource(owner, html5AudioTrackRef.current, label, errorMessage)) return;
         if (skipIfAdvancing(`${label} playback: ${errorMessage}`)) return;
         setTrackLoading(false);
         holdElementTrack(html5AudioTrackRef.current);
@@ -2475,6 +2613,67 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
         return;
       }
 
+      // Ask the server what it will send before the element does
+      // (lib/stream-url-probe.js): a saved source the server no longer has
+      // answers 200 with an error document, and the element reports that as a
+      // failure a moment later — a play that visibly fails, then re-resolves
+      // and starts again. Re-resolving here means the dead id never reaches the
+      // player at all. A request that cannot complete (offline, CORS, a HEAD the
+      // server refuses, a slow server) is NOT a verdict: the URL plays as it
+      // always did and the element decides.
+      if (!drmFallback && streamUrl) {
+        const verdict = await streamUrlVerdict(typeof fetch === 'function' ? fetch : null, streamUrl);
+        if (playbackGenerationRef.current !== thisGeneration) {
+          console.log('⏹️ Playback request superseded during the stream check, aborting');
+          return;
+        }
+        if (verdict === 'gone') {
+          console.log(`📡 ${streamLabel}: the saved source isn't there any more, asking again before playing`);
+          const fresh = await reResolveStreamSource(resolverId, trackOrSource);
+          if (playbackGenerationRef.current !== thisGeneration) {
+            console.log('⏹️ Playback request superseded while re-resolving, aborting');
+            return;
+          }
+          if (fresh) {
+            sourceToPlay = fresh;
+            trackOrSource = { ...trackOrSource, sources: { ...(trackOrSource.sources || {}), [resolverId]: fresh } };
+            let freshUrl = null;
+            try {
+              freshUrl = resolver.getStreamUrl ? await resolver.getStreamUrl(fresh, config) : null;
+            } catch (e) {
+              console.warn(`📡 ${streamLabel} getStreamUrl (fresh source) failed:`, e?.message || e);
+            }
+            if (freshUrl) {
+              streamUrl = freshUrl;
+              console.log(`📡 ${streamLabel}: playing the source it names now`);
+            } else {
+              // The plug-in named a source but cannot build a URL for it now
+              // (the server left the library selection, the config lost a
+              // field). The URL just proved dead must not be played: take
+              // another source, or say so the way the no-URL path does.
+              streamUrl = null;
+              if (playFallbackSource(resolverId, streamLabel, 'no stream URL for the fresh source')) return;
+              setTrackLoading(false);
+              showConfirmDialog({
+                type: 'error',
+                title: `${streamLabel} Not Configured`,
+                message: `Could not get a stream URL from ${streamLabel} for this track. Check its settings in Settings › Plug-Ins (server reachable, signed in, library selected) and try again.`
+              });
+              return;
+            }
+          } else {
+            // Nothing new to play. Don't ask twice for this source: the
+            // element's error handler is what says so, and shows why.
+            const askedKey = staleSourceAttemptKey(trackOrSource, resolverId);
+            if (askedKey) staleSourceRecoveryRef.current.add(askedKey);
+          }
+        }
+      }
+
+      // This play owns the loading state now; a re-ask left in flight by a
+      // superseded play must not keep it (or hold it back).
+      staleStreamReAskRef.current = false;
+
       try {
         // Tag which stream resolver owns the element: both play http(s) URLs,
         // so the element's src alone cannot tell them apart for error dialogs.
@@ -2538,7 +2737,9 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
         // Widevine drmFallback isn't an html5Stream owner in the listener, so it
         // continues to playFallbackSource / error UI here.
         if (audioRef.current?.error && !drmFallback) {
-          setTrackLoading(false);
+          // A dead source's re-ask is already in flight: the playbar keeps
+          // loading until it either replays or stops on the track itself.
+          if (!staleStreamReAskRef.current) setTrackLoading(false);
           return;
         }
         if (playFallbackSource(resolverId, streamLabel, error && error.message)) return;
