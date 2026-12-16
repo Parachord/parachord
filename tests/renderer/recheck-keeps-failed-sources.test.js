@@ -16,7 +16,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { recheckedSources, sourcesChangedOnRecheck } = require('../../src/renderer/lib/playback-helpers');
+const { recheckedSources, sourcesChangedOnRecheck, sourceIdentity } = require('../../src/renderer/lib/playback-helpers');
 
 const src = (id, extra = {}) => ({ id: `${id}-1`, confidence: 0.95, ...extra });
 const MISS = { noMatch: true };
@@ -50,6 +50,30 @@ describe('recheckedSources', () => {
     const out = recheckedSources(cached, {});
     expect(out).toEqual(cached);
     expect(sourcesChangedOnRecheck(cached, out)).toBe(false);
+  });
+
+  test('a source whose id changed under the same resolver is a change', () => {
+    // A subsonic server that rescanned its library answers the same song
+    // under a new id. The resolver set is identical, so this read as
+    // "unchanged": the fresh answer was dropped and the dead id re-stamped.
+    const cachedSubsonic = { ...cached, subsonic: { ...src('subsonic'), id: 'subsonic-old', subsonicId: 'old' } };
+    const freshSubsonic = { ...cached, subsonic: { ...src('subsonic'), id: 'subsonic-new', subsonicId: 'new' } };
+    expect(sourcesChangedOnRecheck(cachedSubsonic, freshSubsonic)).toBe(true);
+  });
+
+  test('a new confidence on the same source is not a change', () => {
+    const cachedSpotify = { ...cached, spotify: src('spotify', { confidence: 0.7 }) };
+    const out = recheckedSources(cachedSpotify, { spotify: src('spotify', { confidence: 1 }) });
+    expect(sourcesChangedOnRecheck(cachedSpotify, out)).toBe(false);
+  });
+
+  test('a source with no id is identified by what names the song', () => {
+    const noId = (name) => ({ title: name, artist: 'A', album: '', confidence: 0.95 });
+    expect(sourceIdentity(noId('One'))).toBe(sourceIdentity(noId('One')));
+    expect(sourceIdentity(noId('One'))).not.toBe(sourceIdentity(noId('Two')));
+    // A sentinel is not a source at all.
+    expect(sourceIdentity(MISS)).toBe('');
+    expect(sourceIdentity(null)).toBe('');
   });
 
   test('never mutates the saved entry', () => {

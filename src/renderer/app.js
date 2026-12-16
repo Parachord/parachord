@@ -600,7 +600,7 @@ const GettingStartedModel = require('./lib/getting-started');
 const PluginSetup = require('./lib/plugin-setup');
 const { deactivateResolver: deactivateResolverFrom } = require('./lib/deactivate-resolver');
 const { seekSpotify, spotifyPollPredatesSeek, SPOTIFY_SEEK_DEBOUNCE_MS } = require('./lib/spotify-seek');
-const { savedPluginConfig, recheckedSources, sourcesChangedOnRecheck, shuffleAllowed, SHUFFLE_UNAVAILABLE_MESSAGE, LISTEN_ALONG_FAILED_POLLS_LIMIT, listenAlongWaitDecision, resumeStartPosition, trackPositionKey, REPEAT_UNAVAILABLE_MESSAGE, nextRepeatMode, normalizeRepeatMode, repeatModeFromLoop, loopFromRepeatMode, shouldRestoreQueue, trackBehindPlaceholder } = require('./lib/playback-helpers');
+const { savedPluginConfig, recheckedSources, sourcesChangedOnRecheck, replacesSavedSource, shuffleAllowed, SHUFFLE_UNAVAILABLE_MESSAGE, LISTEN_ALONG_FAILED_POLLS_LIMIT, listenAlongWaitDecision, resumeStartPosition, trackPositionKey, REPEAT_UNAVAILABLE_MESSAGE, nextRepeatMode, normalizeRepeatMode, repeatModeFromLoop, loopFromRepeatMode, shouldRestoreQueue, trackBehindPlaceholder } = require('./lib/playback-helpers');
 const { parseFriendLink, buildFriendLink } = require('./lib/friend-link');
 const { listenBrainzCoverUrl } = require('./lib/listenbrainz-cover');
 // The host-bridge compatibility rule (#1355) — the same pure module mobile
@@ -13858,16 +13858,21 @@ ${trackListXml}
       const updatedTracks = prev.tracks.map(track => {
         const newSources = updates[track.id];
         if (newSources) {
-          // Merge new sources with existing, keeping existing sources if they exist
+          // Merge new sources with existing. A plug-in that already has a saved
+          // source is replaced when it now names a different one (a re-indexed
+          // library's new song id); a no-match answer never replaces one
+          // (lib/playback-helpers.js replacesSavedSource).
           const mergedSources = { ...track.sources };
+          let changed = false;
           for (const [resolverId, sourceData] of Object.entries(newSources)) {
-            if (!mergedSources[resolverId]) {
+            if (replacesSavedSource(mergedSources[resolverId], sourceData)) {
               // Add resolvedAt timestamp for TTL tracking
               mergedSources[resolverId] = { ...sourceData, resolvedAt: now };
-              hasChanges = true;
+              changed = true;
             }
           }
-          if (Object.keys(mergedSources).length > Object.keys(track.sources || {}).length) {
+          if (changed) {
+            hasChanges = true;
             return { ...track, sources: mergedSources };
           }
         }
@@ -13939,15 +13944,19 @@ ${trackListXml}
         const updatedTracks = playlist.tracks.map(track => {
           const newSources = trackUpdates[track.id];
           if (newSources) {
+            // Same rule as the Collection's flush (replacesSavedSource): a
+            // plug-in naming a different source replaces its saved one.
             const mergedSources = { ...track.sources };
+            let changed = false;
             for (const [resolverId, sourceData] of Object.entries(newSources)) {
-              if (!mergedSources[resolverId]) {
+              if (replacesSavedSource(mergedSources[resolverId], sourceData)) {
                 // Add resolvedAt timestamp for TTL tracking
                 mergedSources[resolverId] = { ...sourceData, resolvedAt: now };
-                hasChanges = true;
+                changed = true;
               }
             }
-            if (Object.keys(mergedSources).length > Object.keys(track.sources || {}).length) {
+            if (changed) {
+              hasChanges = true;
               return { ...track, sources: mergedSources };
             }
           }
@@ -21894,6 +21903,18 @@ ${trackListXml}
         // Update UI with fresh sources (no "no match" markers on screen)
         queueTrackSources(trackKey, freshShown);
 
+        // The saved copies hold the same source records, so they keep the old
+        // id (a re-indexed library's song id, which is what changed here)
+        // unless they are rewritten too; the cached entry is not the only place
+        // a row reads its sources from.
+        if (track.id && collectionTracksRef.current.some(t => t.id === track.id)) {
+          queueCollectionSourceUpdate(track.id, freshSources);
+        }
+        const recheckedPlaylist = selectedPlaylistRef.current;
+        if (track.id && recheckedPlaylist?.id && recheckedPlaylist.tracks?.some(t => t.id === track.id)) {
+          queuePlaylistSourceUpdate(recheckedPlaylist.id, track.id, freshSources);
+        }
+
         console.log(`✅ Cache updated with ${Object.keys(freshSources).length} fresh source(s)`);
       } else {
         // No sources found - invalidate cache
@@ -21916,7 +21937,14 @@ ${trackListXml}
     // onScreen: the track is on screen (a page's visible row, the hovered
     // row, the open album), so the local-file gate below doesn't apply
     // (lib/enrichment-gate.js, #1532).
-    const { forceRefresh = false, isQueueResolution = false, signal, playlistId, forceEnrichment = false, onScreen = false } = options;
+    // forceResolvers: ask these plug-ins again even though the saved entry
+    // has their source, and don't answer from saved data this time (the play
+    // that failed because the source is gone: a re-indexed server handed the
+    // song a new id, so the plug-in's answer carries a new one). Without it
+    // the entry's own source reads as "already answered" in missingResolvers
+    // below, so the dead id was kept and its timestamp re-stamped.
+    const { forceRefresh = false, isQueueResolution = false, signal, playlistId, forceEnrichment = false, onScreen = false, forceResolvers = [] } = options;
+    const forcedIds = new Set(forceResolvers || []);
 
     // Validate required parameters
     if (!track || !track.title) {
@@ -22013,6 +22041,7 @@ ${trackListXml}
     // 2. Data exists and not expired
     // 3. Resolver settings haven't changed
     const cacheValid = !forceRefresh &&
+                      forcedIds.size === 0 &&
                       cachedData &&
                       (now - cachedData.timestamp) < CACHE_TTL.trackSources &&
                       cachedData.resolverHash === currentResolverHash;
@@ -22044,10 +22073,13 @@ ${trackListXml}
       canResolve(id) && (playbackResolversRef.current || currentActiveResolvers).includes(id));
     const missingResolvers = cacheValid
       ? resolversToAskAgain(cachedData, askAgainIds, now, missIsStale)
-      : currentActiveResolvers.filter(id =>
-        !availableResolverIds.includes(id) &&
-        currentResolvers.find(r => r.id === id)?.capabilities?.resolve
-      );
+      : currentActiveResolvers.filter(id => {
+        if (!(forcedIds.has(id) || !availableResolverIds.includes(id))) return false;
+        // A forced re-ask obeys the same playback limits as an ask-again: a
+        // plan-blocked plug-in would be asked for a source it then refuses.
+        if (forcedIds.has(id) && !(playbackResolversRef.current || currentActiveResolvers).includes(id)) return false;
+        return !!currentResolvers.find(r => r.id === id)?.capabilities?.resolve;
+      });
     // Set on a real cache hit that still has services to ask again; the
     // ask-again branch below then queries only those.
     let askAgainOnly = false;
@@ -22223,7 +22255,10 @@ ${trackListXml}
       };
       return {};
     }
-    if (!cacheValid && hasRealPersistedSources && (missingResolvers.length === 0 || skipsLocalFill({ hasLocalSource, forceEnrichment, onScreen }))) {
+    // A forced re-ask is never answered from saved data, local-fill gate or
+    // not: that gate exists to keep a visible local-library track from querying
+    // every other service, not to keep a source the plug-in just refused.
+    if (!cacheValid && hasRealPersistedSources && forcedIds.size === 0 && (missingResolvers.length === 0 || skipsLocalFill({ hasLocalSource, forceEnrichment, onScreen }))) {
       if (DEBUG_RESOLUTION) console.log(`📦 Using persisted sources for: ${track.title} (sources: ${persistedResolverIds.join(', ')})`);
 
       // Re-score confidence under current calculateConfidence semantics so any
@@ -22485,6 +22520,12 @@ ${trackListXml}
       console.log(`🔄 Resolver settings changed, re-resolving: ${track.title}`);
     }
 
+    // A forced re-ask with nothing to force (the plug-in was turned off between
+    // the play and its failure, or its plan can't play) must not fall through
+    // to the fan-out below: that would answer from no service and overwrite the
+    // entry — and the row's icons — with an empty answer.
+    if (forcedIds.size > 0 && missingResolvers.length === 0) return {};
+
     console.log(`🔍 Resolving: ${artistName} - ${track.title}${forceRefresh ? ' (forced refresh)' : ''}`);
 
     // Preserve existing real sources (non-noMatch) as fallbacks so that transient
@@ -22493,13 +22534,22 @@ ${trackListXml}
       Object.entries(persistedSources).filter(([, v]) => v && !v.noMatch)
     );
 
-    const sources = {};
+    // A forced re-ask is one plug-in being asked again, not the others: their
+    // sources and no-match answers are not up for re-evaluation (the entry it
+    // writes at the end must not lose them), and must survive it.
+    const sources = forcedIds.size > 0 ? { ...persistedSources } : {};
 
     // Query enabled resolvers in priority order (using refs for current values)
     // Start with resolvers in priority order, then append any active resolvers not yet in the order
     const orderedIds = currentResolverOrder.filter(id => currentActiveResolvers.includes(id));
     const unorderedIds = currentActiveResolvers.filter(id => !orderedIds.includes(id));
+    // A forced re-ask asks one plug-in: fanning out to every enabled service
+    // over it costs a search per service (bounded only by RESOLVE_BUDGET_MS) and
+    // can end on a different service than the one that was playing. The forced
+    // ids are the ones missingResolvers accepted (active, playable, resolvable).
+    const forcedAsk = new Set(missingResolvers);
     const enabledResolvers = [...orderedIds, ...unorderedIds]
+      .filter(id => forcedIds.size === 0 || forcedAsk.has(id))
       .map(id => currentResolvers.find(r => r.id === id))
       .filter(Boolean);
 
