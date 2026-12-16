@@ -212,6 +212,16 @@ describe('jumpBackInTiles', () => {
       expect(t.find((x) => x.kind === 'mix')).toMatchObject({ item: { id: 'm2' }, resume: recent[0] });
     });
 
+    test('Weekly Jams played from its own page is the mix tile when it is one of Home\'s mixes (#1771)', () => {
+      const mbid = '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b';
+      const jams = { id: mbid, type: 'playlist', name: 'Weekly Jams', title: 'Weekly Jams', url: `https://listenbrainz.org/playlist/${mbid}/` };
+      const ref = { id: mbid, title: 'Weekly Jams', listenbrainzId: mbid, isEphemeral: true, tracks: [] };
+      const recent = [entry({ type: 'weekly-jam', name: "Week 50's Weekly Jams", playlist: ref }, 3, 50)];
+      const t = m.jumpBackInTiles({ playlists, loves, mixes: [jams, ...mixList], active: {}, recent, now });
+      expect(t.filter((x) => x.unsaved)).toEqual([]);
+      expect(t.find((x) => x.kind === 'mix')).toMatchObject({ item: { id: mbid }, subtitle: 'Made from your listening · 3 of 50 played' });
+    });
+
     test('an unsaved playlist that is playing, under any context with its key, is left out', () => {
       const ref = { id: 'lb-1', title: 'Weekly Jams', listenbrainzId: 'lb-1', isEphemeral: true, tracks: [] };
       const recent = [entry({ type: 'weekly-jam', name: 'Jams', playlist: ref }, 3, 50)];

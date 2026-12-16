@@ -26,6 +26,7 @@
 
 const { normalizeAlbumTitle, normalizeArtistName } = require('./album-catalog');
 const { trackPositionKey } = require('./playback-helpers');
+const { lbPlaylistIdFromUrl } = require('./playlist-share');
 
 const MAX_ENTRIES = 20;
 const MAX_AGE_MS = 14 * 86400000;
@@ -48,14 +49,23 @@ function trackKey(track) {
 
 const isWebLink = (v) => typeof v === 'string' && /^https?:\/\//i.test(v);
 
+// The key of a playlist played by its link. A ListenBrainz playlist's link
+// gives the same key as its id (`playlist-lb:<mbid>`): Weekly Jams played
+// from its own page carries the id, and from Home's mix card the link
+// (parachord#1771), and both are one playlist. Null for no link.
+function linkKey(url) {
+  if (!isWebLink(url)) return null;
+  const lb = lbPlaylistIdFromUrl(url);
+  return lb ? `playlist-lb:${lb}` : `playlist-url:${url}`;
+}
+
 // The key of a playlist you haven't saved, from the reference its context
 // carries (lib/playlist-context.js playlistRef: a ListenBrainz playlist by its
 // id, a service's playlist by its link). Null for none.
 function playlistRefKey(ref) {
   if (!ref || typeof ref !== 'object') return null;
-  if (ref.listenbrainzId) return `playlist-lb:${ref.listenbrainzId}`;
-  if (isWebLink(ref.sourceUrl)) return `playlist-url:${ref.sourceUrl}`;
-  return null;
+  if (ref.listenbrainzId) return `playlist-lb:${String(ref.listenbrainzId).toLowerCase()}`;
+  return linkKey(ref.sourceUrl);
 }
 
 // The record's key for a playback context, or null for one it doesn't keep.
@@ -72,7 +82,8 @@ function playlistRefKey(ref) {
 //     different ids or none.
 //   - A mix: by its link, the same key as that playlist played from its own
 //     page, so one playlist is one entry (`mix:<id>` only for a mix context
-//     saved before #1592, whose id is the mix's own).
+//     saved before #1592, whose id is the mix's own). A ListenBrainz link
+//     keys as its id, `playlist-lb:<mbid>` (linkKey).
 function contextKey(context, track = null) {
   if (!context || typeof context !== 'object') return null;
   switch (context.type) {
@@ -82,7 +93,7 @@ function contextKey(context, track = null) {
       const fromRef = playlistRefKey(context.playlist);
       if (fromRef || context.type !== 'playlist') return fromRef;
       if (context.id != null && context.id !== '') return `playlist:${context.id}`;
-      if (isWebLink(context.url)) return `playlist-url:${context.url}`;
+      if (isWebLink(context.url)) return linkKey(context.url);
       return clean(context.name) ? `playlist-name:${clean(context.name)}` : null;
     }
     case 'album': {
@@ -91,16 +102,11 @@ function contextKey(context, track = null) {
       return album && artist ? `album:${artist}|${album}` : null;
     }
     case 'mix':
-      if (isWebLink(context.id)) return `playlist-url:${context.id}`;
+      if (isWebLink(context.id)) return linkKey(context.id);
       return context.id ? `mix:${context.id}` : null;
     default:
       return null;
   }
-}
-
-// The link a `playlist-url:` key names, else null.
-function keyLink(key) {
-  return typeof key === 'string' && key.startsWith('playlist-url:') ? key.slice('playlist-url:'.length) : null;
 }
 
 const isEntry = (e) => !!(e && typeof e === 'object' && typeof e.key === 'string'
@@ -190,6 +196,6 @@ function resumeTracks(tracks, entry, { shuffle = false } = {}) {
 }
 
 module.exports = {
-  contextKey, keyLink, isWebLink, trackKey, noteTrackStart, noteTrackPlayed, unfinishedContexts, pruneRecentContexts,
+  contextKey, isWebLink, trackKey, noteTrackStart, noteTrackPlayed, unfinishedContexts, pruneRecentContexts,
   resumeTracks, findRecentContext, MAX_ENTRIES, MAX_AGE_MS,
 };
