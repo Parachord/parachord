@@ -13,10 +13,12 @@ const { createRoot } = require('react-dom/client');
 const { act } = require('react');
 const { ScrobbleManager } = require('../../scrobbler-loader');
 const { useRecentContexts, RECENT_CONTEXTS_KEY } = require('../../src/renderer/hooks/use-recent-contexts');
+const { trackKey } = require('../../src/renderer/lib/recent-contexts');
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
 const CTX = { type: 'album', name: 'Hotbox', artist: 'Hovvdy' };
+const k = (n) => trackKey(tr(n));
 const tr = (n) => ({ id: `t${n}`, artist: 'Hovvdy', title: `Song ${n}`, album: 'Hotbox', duration: 200, _playbackContext: CTX });
 
 let saved;
@@ -63,14 +65,14 @@ test('records a start and a play, kept across the load, and saves them', async (
   expect(latest).toEqual([]);
   await act(async () => { resolveLoad([]); await Promise.resolve(); });
   expect(latest).toHaveLength(1);
-  expect(latest[0]).toMatchObject({ total: 4, resumeKey: 't1', nextKey: 't2', played: [] });
+  expect(latest[0]).toMatchObject({ total: 4, resumeKey: k(1), nextKey: k(2), played: [] });
 
   // The threshold: the track counts and the resume point moves on.
   await act(async () => {
     await window.scrobbleManager.onTrackStart(tr(1));
     await window.scrobbleManager.onProgressUpdate(150);
   });
-  expect(latest[0]).toMatchObject({ played: ['t1'], resumeKey: 't2' });
+  expect(latest[0]).toMatchObject({ played: [k(1)], resumeKey: k(2) });
 
   expect(window.electron.store.set).not.toHaveBeenCalled();
   await act(async () => { jest.advanceTimersByTime(2500); });

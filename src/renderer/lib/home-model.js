@@ -9,7 +9,8 @@
 const { normalizeAlbumTitle, normalizeArtistName } = require('./album-catalog');
 const { timeAgo } = require('./time-ago');
 const { playlistChangedAt } = require('./playlists-sort');
-const { unfinishedContexts } = require('./recent-contexts');
+const { unfinishedContexts, contextKey, keyLink } = require('./recent-contexts');
+const { contextPlaylistTarget } = require('./playlist-context');
 
 const DAY_MS = 86400000;
 const BADGE_WINDOW_MS = 7 * DAY_MS;
@@ -134,12 +135,22 @@ function playlistSubtitle(p, now) {
 const progressLine = (entry) => `${entry.played.length} of ${entry.total} played`;
 const sameTitle = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 
-// The library playlist an unfinished playlist context names: by id, or by
-// title for a context played with a name only. Null when it's gone.
-function playlistForContext(playlists, ctx) {
+// The playlist an unfinished playlist context names: the one "Playing from"
+// in the queue opens (contextPlaylistTarget: a saved playlist by id, else the
+// reference an unsaved one carries, when it can load again), else, for a
+// context with only a name, the saved playlist with that title. A context
+// keyed by its link never matches by title. Null when it's gone.
+const PLAYLIST_TYPES = new Set(['playlist', 'weekly-jam', 'weekly-exploration']);
+function playlistForEntry(playlists, entry) {
   const list = Array.isArray(playlists) ? playlists : [];
-  if (ctx.id != null && ctx.id !== '') return list.find((p) => p && p.id === ctx.id) || null;
-  return list.find((p) => p && sameTitle(p.title, ctx.name)) || null;
+  const target = contextPlaylistTarget(entry.context, list);
+  if (target) {
+    if (list.includes(target)) return { playlist: target, saved: true };
+    return { playlist: { ...target, title: target.title || entry.context.name }, saved: false };
+  }
+  if (!entry.key.startsWith('playlist-name:')) return null;
+  const byTitle = list.find((p) => p && sameTitle(p.title, entry.context.name));
+  return byTitle ? { playlist: byTitle, saved: true } : null;
 }
 
 // Up to four tiles in the order playlist, loves, album, mix. Each kind takes
@@ -147,29 +158,42 @@ function playlistForContext(playlists, ctx) {
 // mix tiles take the newest one you started and didn't finish first
 // (`recent`, lib/recent-contexts.js; #1768), with `resume` set so Play picks
 // up where you left off, and fall back to the freshest playlist, the album
-// behind your latest love and the first mix.
+// behind your latest love and the first mix. A playlist you haven't saved
+// (Weekly Jams, a service's playlist) can be the playlist tile too, marked
+// `unsaved`; one that is one of Home's mixes is the mix tile's.
 function jumpBackInTiles({ playlists, loves, mixes, active, recent, now = Date.now() } = {}) {
   const tiles = [];
   const unfinished = unfinishedContexts(recent, now);
-  const resumed = (type, find) => {
+  const activeKeys = new Set([active && active.playing, active && active.queued]
+    .map((c) => contextKey(c)).filter(Boolean));
+  const resumed = (find) => {
     for (const entry of unfinished) {
-      if (entry.context.type !== type) continue;
+      if (activeKeys.has(entry.key)) continue;
       const found = find(entry);
       if (found) return { entry, found };
     }
     return null;
   };
+  const mixFor = (entry) => {
+    const link = keyLink(entry.key);
+    if (link) return (mixes || []).find((m) => m && m.url === link) || null;
+    return entry.context.type === 'mix' ? mixForContext(mixes, entry.context) : null;
+  };
 
-  const startedPlaylist = resumed('playlist', (entry) => {
-    const p = playlistForContext(playlists, entry.context);
-    return p && !isActiveContext({ kind: 'playlist', id: p.id, title: p.title }, active) ? p : null;
+  const startedPlaylist = resumed((entry) => {
+    if (!PLAYLIST_TYPES.has(entry.context.type) || mixFor(entry)) return null;
+    const found = playlistForEntry(playlists, entry);
+    if (!found) return null;
+    const p = found.playlist;
+    return isActiveContext({ kind: 'playlist', id: p.id, title: p.title }, active) ? null : found;
   });
   if (startedPlaylist) {
     tiles.push({
       kind: 'playlist',
-      item: startedPlaylist.found,
+      item: startedPlaylist.found.playlist,
       subtitle: `Playlist · ${progressLine(startedPlaylist.entry)}`,
       resume: startedPlaylist.entry,
+      ...(startedPlaylist.found.saved ? {} : { unsaved: true }),
     });
   }
   const playlist = startedPlaylist ? null : freshestPlaylists(playlists, Infinity)
@@ -187,7 +211,8 @@ function jumpBackInTiles({ playlists, loves, mixes, active, recent, now = Date.n
   if (lovesList.length && !isActiveContext({ kind: 'loves' }, active)) {
     tiles.push({ kind: 'loves', item: lovesList, subtitle: 'Your recent loves' });
   }
-  const startedAlbum = resumed('album', (entry) => {
+  const startedAlbum = resumed((entry) => {
+    if (entry.context.type !== 'album') return null;
     const { name, artist } = entry.context;
     return name && !isActiveContext({ kind: 'album', album: name, artist }, active) ? { album: name, artist } : null;
   });
@@ -207,8 +232,8 @@ function jumpBackInTiles({ playlists, loves, mixes, active, recent, now = Date.n
       subtitle: `${album.trackTitle} · the album behind your latest love`,
     });
   }
-  const startedMix = resumed('mix', (entry) => {
-    const m = mixForContext(mixes, entry.context);
+  const startedMix = resumed((entry) => {
+    const m = mixFor(entry);
     return m && !isActiveContext({ kind: 'mix', id: m.id, url: m.url }, active) ? m : null;
   });
   if (startedMix) {

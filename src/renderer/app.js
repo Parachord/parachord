@@ -35243,6 +35243,26 @@ useEffect(() => {
       showToast(error?.message || `Could not load ${item.name}`, 'error');
     }
   };
+  // Play a playlist you haven't saved from the reference its context carries
+  // (lib/playlist-context.js playlistRef; Jump back in's unfinished playlist,
+  // #1768): a ListenBrainz one's tracks by its id, any other by its link
+  // through the plug-in registry, the lookups "Playing from" reopens it with.
+  // `context` is the one it was played under, so the record keeps one entry.
+  const playPlaylistReference = async (ref, context, options) => {
+    if (!ref) return;
+    setTrackLoading(true);
+    try {
+      const tracks = ref.listenbrainzId
+        ? await loadWeeklyJamTracks(ref.listenbrainzId)
+        : await recommendationPlaylistTracks({ url: ref.sourceUrl, name: ref.title });
+      if (!tracks || tracks.length === 0) throw userError('Couldn’t load this playlist’s tracks. Try again.');
+      playTrackCollection(tracks, context, options);
+    } catch (error) {
+      setTrackLoading(false);
+      console.error('Couldn’t play an unsaved playlist:', error);
+      showToast(errorText(error, 'Couldn’t load this playlist. Try again.'), 'error');
+    }
+  };
   const queueServicePlaylist = async (item, context) => {
     if (!item || !item.url) return;
     try {
@@ -35959,7 +35979,7 @@ useEffect(() => {
   };
 
   const homePageHandlers = useStableHandlers({
-    addServicePlaylistToPlaylist, addToQueue, askShuffleupagus, connectPlugin, copyParachordLink, dismissHomeBanner, dismissHomeSetupItem,
+    addServicePlaylistToPlaylist, addToQueue, playPlaylistReference, askShuffleupagus, connectPlugin, copyParachordLink, dismissHomeBanner, dismissHomeSetupItem,
     fetchAlbumTracksByName, getAlbumArt, handleAddWatchFolder, handleCollectionAlbumClick, handleStartCollectionStation,
     loadCharts, loadConcerts, loadCriticsPicks, loadNewReleases, loadPlaylist,
     loadHomeHistoryMixes, loadHomeRecommendations, navigateTo, openArtistOnTour, openChartsAlbum, openCriticsPicksAlbum, openHomeBannerCta, openPluginPanel, openServicePlaylist,

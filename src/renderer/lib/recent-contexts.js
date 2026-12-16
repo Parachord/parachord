@@ -11,7 +11,7 @@
 //   lastPlayedAt epoch ms of its last track start
 //   total        how many tracks it had when it was first played (the track
 //                starting plus those queued behind it with the same context)
-//   played       track keys (trackPositionKey) that reached the scrobble
+//   played       track keys (trackKey) that reached the scrobble
 //                threshold, each once
 //   resumeKey    the track Play starts on next time: the one playing, or,
 //                once that one counts as played, the next one queued
@@ -33,28 +33,74 @@ const FINISHED_SHARE = 0.9;
 
 const clean = (s) => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
+// A song's key in the record: its artist and title, never its id. The same
+// playlist or album fetched again comes back with other ids (a playlist the
+// browser extension scraped gets new ones every time; an album played from
+// the Collection and from MusicBrainz has two sets), and the resume point
+// has to find the song in either. A track missing its artist or title falls
+// back to the queue's key (trackPositionKey).
+function trackKey(track) {
+  if (!track) return null;
+  const artist = normalizeArtistName(track.artist || '');
+  const title = clean(track.title);
+  return artist && title ? `${artist}|${title}` : trackPositionKey(track);
+}
+
+const isWebLink = (v) => typeof v === 'string' && /^https?:\/\//i.test(v);
+
+// The key of a playlist you haven't saved, from the reference its context
+// carries (lib/playlist-context.js playlistRef: a ListenBrainz playlist by its
+// id, a service's playlist by its link). Null for none.
+function playlistRefKey(ref) {
+  if (!ref || typeof ref !== 'object') return null;
+  if (ref.listenbrainzId) return `playlist-lb:${ref.listenbrainzId}`;
+  if (isWebLink(ref.sourceUrl)) return `playlist-url:${ref.sourceUrl}`;
+  return null;
+}
+
 // The record's key for a playback context, or null for one it doesn't keep.
-// A playlist with an id matches by id only, one without by name (some play
-// sites send no id; isActiveContext matches them the same way). An album
-// matches by artist and title, never its id: the album page, an artist's
-// discography and Home's tile play the same album with different ids or
-// none. A mix matches by its link (mixContext).
+//   - A playlist you haven't saved (Weekly Jams, a service's recommended
+//     playlist): by its ListenBrainz id or its link, from the reference its
+//     context carries, whichever page played it (its own page, a card, the
+//     weekly-jam / weekly-exploration contexts).
+//   - A saved playlist: by its id; a context with no id, by its link when
+//     it has one (an extension-scraped playlist), else by its name. Never by
+//     name when there's a link: a played playlist must not lend its progress
+//     to a saved one that happens to share its title.
+//   - An album: by artist and title, never its id. The album page, an
+//     artist's discography and Home's tile play the same album with
+//     different ids or none.
+//   - A mix: by its link, the same key as that playlist played from its own
+//     page, so one playlist is one entry (`mix:<id>` only for a mix context
+//     saved before #1592, whose id is the mix's own).
 function contextKey(context, track = null) {
   if (!context || typeof context !== 'object') return null;
   switch (context.type) {
     case 'playlist':
+    case 'weekly-jam':
+    case 'weekly-exploration': {
+      const fromRef = playlistRefKey(context.playlist);
+      if (fromRef || context.type !== 'playlist') return fromRef;
       if (context.id != null && context.id !== '') return `playlist:${context.id}`;
+      if (isWebLink(context.url)) return `playlist-url:${context.url}`;
       return clean(context.name) ? `playlist-name:${clean(context.name)}` : null;
+    }
     case 'album': {
       const album = normalizeAlbumTitle(context.name || context.album || '');
       const artist = normalizeArtistName(context.artist || (track && track.artist) || '');
       return album && artist ? `album:${artist}|${album}` : null;
     }
     case 'mix':
+      if (isWebLink(context.id)) return `playlist-url:${context.id}`;
       return context.id ? `mix:${context.id}` : null;
     default:
       return null;
   }
+}
+
+// The link a `playlist-url:` key names, else null.
+function keyLink(key) {
+  return typeof key === 'string' && key.startsWith('playlist-url:') ? key.slice('playlist-url:'.length) : null;
 }
 
 const isEntry = (e) => !!(e && typeof e === 'object' && typeof e.key === 'string'
@@ -79,11 +125,11 @@ const finished = (e) => e.resumeKey == null
 // itself when the context isn't one the record keeps.
 function noteTrackStart(list, { context, track, upcoming = [] } = {}, now = Date.now()) {
   const key = contextKey(context, track);
-  const trackKey = trackPositionKey(track);
-  if (!key || !trackKey) return list;
+  const songKey = trackKey(track);
+  if (!key || !songKey) return list;
   const rest = (Array.isArray(list) ? list : []).filter((e) => e.key !== key);
   const old = (Array.isArray(list) ? list : []).find((e) => e.key === key);
-  const queued = (upcoming || []).map(trackPositionKey).filter(Boolean);
+  const queued = (upcoming || []).map(trackKey).filter(Boolean);
   const ctx = context.type === 'album' && !context.artist && track.artist
     ? { ...context, artist: track.artist } : context;
   const played = old ? old.played : [];
@@ -95,7 +141,7 @@ function noteTrackStart(list, { context, track, upcoming = [] } = {}, now = Date
     // grew since (a playlist with tracks added) takes the larger.
     total: Math.max(old ? old.total : 0, played.length + 1 + queued.length),
     played,
-    resumeKey: trackKey,
+    resumeKey: songKey,
     nextKey: queued[0] || null,
   };
   return pruneRecentContexts([entry, ...rest], now);
@@ -106,10 +152,10 @@ function noteTrackStart(list, { context, track, upcoming = [] } = {}, now = Date
 // finishes it.
 function noteTrackPlayed(list, { context, track } = {}, now = Date.now()) {
   const key = contextKey(context, track);
-  const trackKey = trackPositionKey(track);
-  const old = key && trackKey && Array.isArray(list) ? list.find((e) => e.key === key) : null;
+  const songKey = trackKey(track);
+  const old = key && songKey && Array.isArray(list) ? list.find((e) => e.key === key) : null;
   if (!old) return Array.isArray(list) ? list : [];
-  const played = old.played.includes(trackKey) ? old.played : [...old.played, trackKey];
+  const played = old.played.includes(songKey) ? old.played : [...old.played, songKey];
   const entry = { ...old, played, lastPlayedAt: now, resumeKey: old.nextKey };
   const rest = list.filter((e) => e.key !== key);
   return pruneRecentContexts(finished(entry) ? rest : [entry, ...rest], now);
@@ -136,14 +182,14 @@ function resumeTracks(tracks, entry, { shuffle = false } = {}) {
   if (!entry || !Array.isArray(tracks) || tracks.length === 0) return tracks;
   if (shuffle) {
     const played = new Set(entry.played || []);
-    const left = tracks.filter((tr) => !played.has(trackPositionKey(tr)));
+    const left = tracks.filter((tr) => !played.has(trackKey(tr)));
     return left.length > 0 ? left : tracks;
   }
-  const at = tracks.findIndex((tr) => trackPositionKey(tr) === entry.resumeKey);
+  const at = tracks.findIndex((tr) => trackKey(tr) === entry.resumeKey);
   return at > 0 ? tracks.slice(at) : tracks;
 }
 
 module.exports = {
-  contextKey, noteTrackStart, noteTrackPlayed, unfinishedContexts, pruneRecentContexts,
+  contextKey, keyLink, isWebLink, trackKey, noteTrackStart, noteTrackPlayed, unfinishedContexts, pruneRecentContexts,
   resumeTracks, findRecentContext, MAX_ENTRIES, MAX_AGE_MS,
 };

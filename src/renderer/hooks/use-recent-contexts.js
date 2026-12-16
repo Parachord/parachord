@@ -14,8 +14,7 @@
 
 'use strict';
 
-const { contextKey, noteTrackStart, noteTrackPlayed, pruneRecentContexts } = require('../lib/recent-contexts');
-const { trackPositionKey } = require('../lib/playback-helpers');
+const { contextKey, noteTrackStart, noteTrackPlayed, pruneRecentContexts, trackKey: songKeyOf } = require('../lib/recent-contexts');
 
 const STORE_KEY = 'recent_play_contexts';
 const SAVE_DELAY_MS = 2000;
@@ -69,7 +68,7 @@ function useRecentContexts({ currentTrack, isPlaying, currentQueueRef }) {
   }, [recent]);
 
   // A track start: once per track, and only once it plays.
-  const trackKey = trackPositionKey(currentTrack);
+  const trackKey = songKeyOf(currentTrack);
   const ctxKey = currentTrack ? contextKey(currentTrack._playbackContext, currentTrack) : null;
   React.useEffect(() => {
     if (!isPlaying || !trackKey || !ctxKey) return;
@@ -79,7 +78,7 @@ function useRecentContexts({ currentTrack, isPlaying, currentQueueRef }) {
     const track = currentTrackRef.current;
     const context = track._playbackContext;
     const upcoming = ((currentQueueRef && currentQueueRef.current) || []).filter((t) => t
-      && trackPositionKey(t) !== trackKey && contextKey(t._playbackContext, t) === ctxKey);
+      && songKeyOf(t) !== trackKey && contextKey(t._playbackContext, t) === ctxKey);
     const now = Date.now();
     apply((list) => noteTrackStart(list, { context, track, upcoming }, now));
   }, [isPlaying, trackKey, ctxKey, apply, currentQueueRef]);

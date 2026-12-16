@@ -1,10 +1,11 @@
 const {
   contextKey, noteTrackStart, noteTrackPlayed, unfinishedContexts, pruneRecentContexts,
-  resumeTracks, findRecentContext, MAX_ENTRIES, MAX_AGE_MS,
+  resumeTracks, findRecentContext, trackKey, MAX_ENTRIES, MAX_AGE_MS,
 } = require('../../src/renderer/lib/recent-contexts');
 
 const NOW = 1_800_000_000_000;
 const t = (n, extra = {}) => ({ id: `t${n}`, artist: 'A', title: `Song ${n}`, album: 'Al', ...extra });
+const k = (n) => trackKey(t(n));
 const PL = { type: 'playlist', id: 'p1', name: 'Daily Brew' };
 const ALBUM = { type: 'album', name: 'Al', artist: 'A' };
 
@@ -32,8 +33,24 @@ describe('contextKey', () => {
   test('an album context without an artist takes the track\'s', () => {
     expect(contextKey({ type: 'album', name: 'Al', id: 'x' }, t(1))).toBe(contextKey(ALBUM));
   });
-  test('a mix is keyed by its link', () => {
-    expect(contextKey({ type: 'mix', id: 'https://x/jams', name: 'Jams' })).toBe('mix:https://x/jams');
+  test('a mix is keyed by its link, the same key as that playlist played from its page', () => {
+    expect(contextKey({ type: 'mix', id: 'https://x/jams', name: 'Jams' })).toBe('playlist-url:https://x/jams');
+    const fromPage = { type: 'playlist', id: 'eph-1', name: 'Jams', playlist: { id: 'eph-1', isEphemeral: true, sourceUrl: 'https://x/jams' } };
+    expect(contextKey(fromPage)).toBe('playlist-url:https://x/jams');
+    // A mix context saved before #1592 carries the mix's own id.
+    expect(contextKey({ type: 'mix', id: 'lb-jams' })).toBe('mix:lb-jams');
+  });
+
+  test('a playlist you haven\'t saved is keyed by its ListenBrainz id or link, whichever page played it', () => {
+    const ref = { id: 'lb-123', listenbrainzId: 'lb-123', isEphemeral: true, title: 'Weekly Jams' };
+    expect(contextKey({ type: 'weekly-jam', name: "Week 50's Weekly Jams", playlist: ref })).toBe('playlist-lb:lb-123');
+    expect(contextKey({ type: 'playlist', id: 'lb-123', name: 'Weekly Jams', playlist: ref })).toBe('playlist-lb:lb-123');
+    expect(contextKey({ type: 'weekly-exploration', name: 'x' })).toBeNull();
+  });
+
+  test('a playlist context with a link and no id is keyed by the link, never the name', () => {
+    expect(contextKey({ type: 'playlist', name: 'Daily Brew', url: 'https://open.spotify.com/playlist/abc' }))
+      .toBe('playlist-url:https://open.spotify.com/playlist/abc');
   });
   test('other contexts are not recorded', () => {
     for (const type of ['artist', 'search', 'loves', 'recommendations', 'aiChat', 'listenAlong']) {
@@ -48,22 +65,22 @@ describe('recording a context', () => {
   test('a start records the context, its size and where to resume', () => {
     const list = noteTrackStart([], { context: PL, track: t(1), upcoming: [t(2), t(3)] }, NOW);
     expect(list).toEqual([expect.objectContaining({
-      key: 'playlist:p1', context: PL, lastPlayedAt: NOW, total: 3, played: [], resumeKey: 't1', nextKey: 't2',
+      key: 'playlist:p1', context: PL, lastPlayedAt: NOW, total: 3, played: [], resumeKey: k(1), nextKey: k(2),
     })]);
   });
 
   test('a track counts once played, and the resume point moves past it', () => {
     let list = noteTrackStart([], { context: PL, track: t(1), upcoming: [t(2), t(3)] }, NOW);
     list = noteTrackPlayed(list, { context: PL, track: t(1) }, NOW + 1);
-    expect(list[0].played).toEqual(['t1']);
-    expect(list[0].resumeKey).toBe('t2');
+    expect(list[0].played).toEqual([k(1)]);
+    expect(list[0].resumeKey).toBe(k(2));
   });
 
   test('a track started but not played is where Play resumes', () => {
     let list = playThrough([], PL, 3);
     list = noteTrackStart(list, { context: PL, track: t(4), upcoming: [t(5)] }, NOW + 10);
-    expect(list[0].resumeKey).toBe('t4');
-    expect(list[0].played).toEqual(['t1', 't2', 't3']);
+    expect(list[0].resumeKey).toBe(k(4));
+    expect(list[0].played).toEqual([k(1), k(2), k(3)]);
   });
 
   test('a resumed context keeps the size it was first played at', () => {
@@ -76,7 +93,7 @@ describe('recording a context', () => {
     let list = playThrough([], PL, 1);
     list = noteTrackStart(list, { context: PL, track: t(1), upcoming: [t(2)] }, NOW + 5);
     list = noteTrackPlayed(list, { context: PL, track: t(1) }, NOW + 6);
-    expect(list[0].played).toEqual(['t1']);
+    expect(list[0].played).toEqual([k(1)]);
   });
 
   test('a played track with no start recorded is ignored', () => {
@@ -163,24 +180,33 @@ describe('resumeTracks', () => {
   const tracks = [1, 2, 3, 4, 5, 6].map(n => t(n));
 
   test('in order, Play starts at the resume point', () => {
-    const entry = { resumeKey: 't4', played: ['t1', 't2', 't3'] };
+    const entry = { resumeKey: k(4), played: [k(1), k(2), k(3)] };
     expect(resumeTracks(tracks, entry, { shuffle: false }).map(x => x.id)).toEqual(['t4', 't5', 't6']);
   });
 
   test('a resume point that has gone plays the whole list', () => {
-    const entry = { resumeKey: 'gone', played: ['t1'] };
+    const entry = { resumeKey: 'gone', played: [k(1)] };
     expect(resumeTracks(tracks, entry, { shuffle: false })).toEqual(tracks);
   });
 
   test('with shuffle on, Play takes every track not yet played', () => {
-    const entry = { resumeKey: 't5', played: ['t1', 't4', 't6'] };
+    const entry = { resumeKey: k(5), played: [k(1), k(4), k(6)] };
     expect(resumeTracks(tracks, entry, { shuffle: true }).map(x => x.id)).toEqual(['t2', 't3', 't5']);
   });
 
-  test('a match by artist and title when the track has no id', () => {
-    const noIds = tracks.map(({ id, ...rest }) => rest);
-    const entry = { resumeKey: 'a|song 3|al', played: [] };
-    expect(resumeTracks(noIds, entry, { shuffle: false })).toHaveLength(4);
+  test('a song is matched by artist and title, not its id, so a list fetched again still resumes', () => {
+    // A scraped playlist's ids change on every scrape; an album fetched from
+    // MusicBrainz has other ids than the Collection's copy.
+    const refetched = tracks.map((x, i) => ({ ...x, id: `scraped-999-${i}` }));
+    const entry = { resumeKey: k(3), played: [k(1), k(2)] };
+    expect(resumeTracks(refetched, entry, { shuffle: false }).map(x => x.title)).toEqual(['Song 3', 'Song 4', 'Song 5', 'Song 6']);
+    expect(k(3)).toBe('a|song 3');
+    expect(trackKey({ ...t(3), artist: 'The A', title: '  Song   3 ' })).toBe('a|song 3');
+  });
+
+  test('a track with no artist or title falls back to the queue key', () => {
+    expect(trackKey({ id: 'x1', title: 'Only a title' })).toBe('x1');
+    expect(trackKey(null)).toBeNull();
   });
 
   test('nothing to resume plays the list as it is', () => {

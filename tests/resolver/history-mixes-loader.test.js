@@ -353,6 +353,7 @@ describe('fix round 1', () => {
     const page = fs.readFileSync(path.join(__dirname, '../../src/renderer/components/home-page.js'), 'utf8');
     const mixActions = page.slice(page.indexOf('const mixActions = {'), page.indexOf('};', page.indexOf('const mixActions = {')));
     expect(mixActions).not.toMatch(/onContextMenu:/);
-    expect(page).toContain("else if (tile.kind !== 'mix') showHomeContextMenu('playlist', tile.item);");
+    // Nor a playlist you haven't saved (#1768): neither has a library copy.
+    expect(page).toContain("else if (tile.kind !== 'mix' && !tile.unsaved) showHomeContextMenu('playlist', tile.item);");
   });
 });

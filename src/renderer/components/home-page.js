@@ -62,6 +62,7 @@ const HOME_PAGE_HANDLERS = [
   'openServicePlaylist',
   'openTopAlbum',
   'openWhatsNew',
+  'playPlaylistReference',
   'playServicePlaylist',
   'playTrackCollection',
   'prefetchTopAlbumTracks',
@@ -166,6 +167,7 @@ const HomePage = React.memo(function HomePage(props) {
     openServicePlaylist,
     openTopAlbum,
     openWhatsNew,
+    playPlaylistReference,
     playServicePlaylist,
     playTrackCollection,
     playlists,
@@ -485,7 +487,9 @@ const HomePage = React.memo(function HomePage(props) {
   // its Play picks up where you left off (#1768).
   const onPlayTile = (tile) => {
     const options = tile.resume ? { resume: tile.resume } : undefined;
-    if (tile.kind === 'playlist') playPlaylist(tile.item, options);
+    // A playlist you haven't saved loads its tracks again from its reference.
+    if (tile.kind === 'playlist' && tile.unsaved) playPlaylistReference(tile.item, tile.resume.context, options);
+    else if (tile.kind === 'playlist') playPlaylist(tile.item, options);
     else if (tile.kind === 'loves') playTrackCollection(loves, LOVES_CONTEXT);
     else if (tile.kind === 'album') albumActions.onPlay(tile.item, options);
     else if (tile.kind === 'mix') playServicePlaylist(tile.item, mixContext(tile.item), options);
@@ -502,7 +506,9 @@ const HomePage = React.memo(function HomePage(props) {
   const onTileMenu = (ev, tile) => {
     if (tile.kind === 'loves') showHomeContextMenu('loves', loves);
     else if (tile.kind === 'album') showHomeContextMenu('album', tile.item);
-    else if (tile.kind !== 'mix') showHomeContextMenu('playlist', tile.item);
+    // No menu for a mix or a playlist you haven't saved: neither has a
+    // library copy to act on.
+    else if (tile.kind !== 'mix' && !tile.unsaved) showHomeContextMenu('playlist', tile.item);
   };
 
   const aiLoading = !!homeData.aiRecommendations?.loading;

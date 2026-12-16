@@ -179,6 +179,46 @@ describe('jumpBackInTiles', () => {
       expect(m.jumpBackInTiles({ playlists, loves, mixes: mixList, active: {}, recent: gone, now }).find((x) => x.kind === 'mix').item.id).toBe('m1');
     });
 
+    test('a service playlist you haven\'t saved is offered from the reference its context carries', () => {
+      const ref = { id: 'eph-9', title: 'Indie Mix', isEphemeral: true, sourceUrl: 'https://open.spotify.com/playlist/xyz', tracks: [], tracksLoaded: false };
+      const recent = [entry({ type: 'playlist', id: 'eph-9', name: 'Indie Mix', playlist: ref }, 6, 30)];
+      const t = m.jumpBackInTiles({ playlists, loves, mixes: mixList, active: {}, recent, now });
+      expect(t[0]).toMatchObject({ kind: 'playlist', unsaved: true, item: { id: 'eph-9', title: 'Indie Mix', sourceUrl: ref.sourceUrl }, subtitle: 'Playlist · 6 of 30 played' });
+    });
+
+    test('a ListenBrainz Weekly Jams played from Recommendations is offered too', () => {
+      const ref = { id: 'lb-1', title: 'Weekly Jams', listenbrainzId: 'lb-1', isEphemeral: true, tracks: [] };
+      const recent = [entry({ type: 'weekly-jam', name: "Week 50's Weekly Jams", playlist: ref }, 3, 50)];
+      const t = m.jumpBackInTiles({ playlists, active: {}, recent, now });
+      expect(t[0]).toMatchObject({ unsaved: true, item: { listenbrainzId: 'lb-1' } });
+    });
+
+    test('a saved playlist is never marked unsaved', () => {
+      const recent = [entry({ type: 'playlist', id: 'p2', name: 'Two' }, 3, 10)];
+      expect(m.jumpBackInTiles({ playlists, active: {}, recent, now })[0].unsaved).toBeUndefined();
+    });
+
+    test('a playlist played by link only (scraped) never borrows a saved playlist with its name', () => {
+      const recent = [entry({ type: 'playlist', name: 'Two', url: 'https://open.spotify.com/playlist/abc' }, 3, 10)];
+      const t = m.jumpBackInTiles({ playlists, active: {}, recent, now });
+      expect(t[0]).toMatchObject({ item: { id: 'p1' }, subtitle: 'Playlist' });
+    });
+
+    test('a playlist that is one of Home\'s mixes goes to the mix tile, not the playlist tile', () => {
+      const ref = { id: 'eph-m2', title: 'Exploration', isEphemeral: true, sourceUrl: 'https://lb/m2', tracks: [] };
+      const recent = [entry({ type: 'playlist', id: 'eph-m2', name: 'Exploration', playlist: ref }, 4, 50)];
+      const t = m.jumpBackInTiles({ playlists, loves, mixes: mixList, active: {}, recent, now });
+      expect(t[0]).toMatchObject({ item: { id: 'p1' }, subtitle: 'Playlist' });
+      expect(t.find((x) => x.kind === 'mix')).toMatchObject({ item: { id: 'm2' }, resume: recent[0] });
+    });
+
+    test('an unsaved playlist that is playing, under any context with its key, is left out', () => {
+      const ref = { id: 'lb-1', title: 'Weekly Jams', listenbrainzId: 'lb-1', isEphemeral: true, tracks: [] };
+      const recent = [entry({ type: 'weekly-jam', name: 'Jams', playlist: ref }, 3, 50)];
+      const playing = { type: 'playlist', id: 'lb-1', name: 'Weekly Jams', playlist: ref };
+      expect(m.jumpBackInTiles({ playlists, active: { playing }, recent, now })[0].item.id).toBe('p1');
+    });
+
     test('the newest unfinished of each kind wins, and older than 14 days is ignored', () => {
       const recent = [
         entry({ type: 'playlist', id: 'p2', name: 'Two' }, 2, 10, now - 1000),
