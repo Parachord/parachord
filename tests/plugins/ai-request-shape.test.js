@@ -3,8 +3,8 @@
  * suggestions call chat() with an empty tools list (they want a plain JSON
  * answer); ChatGPT used to send that as `tools: []` + `tool_choice: 'auto'`,
  * which OpenAI rejects with a 400, so every Refresh failed in about a second
- * and the old suggestions stayed. GPT-5 and the o-series also refuse any
- * temperature but the default, so 0.7 broke chat on those models.
+ * and the old suggestions stayed. The ChatGPT tests also cover model-specific
+ * options in chat with and without tools and in playlist generation.
  */
 
 const chatgpt = require('../../plugins-src/chatgpt/implementation');
@@ -29,35 +29,53 @@ beforeEach(() => {
 afterEach(() => { delete global.fetch; });
 
 describe('ChatGPT plugin request body', () => {
-  test('an empty tools list sends no tools and no tool_choice', async () => {
-    await chatgpt.chat(MESSAGES, [], { apiKey: 'k' });
+  // Missing fields must stay out of the JSON. Only tool calls can set effort.
+  test.each([
+    { model: 'gpt-6-luna', effort: 'none' },
+    { model: 'gpt-6-luna-2026-01-01', effort: 'none' },
+    { model: 'gpt-6-sol', effort: 'none' },
+    { model: 'gpt-5.6', effort: 'none' },
+    { model: 'gpt-5.6-sol', effort: 'none' },
+    { model: 'gpt-5.6-terra', effort: 'none' },
+    { model: 'gpt-5.6-luna', effort: 'none' },
+    { model: 'gpt-5.5', effort: 'none' },
+    { model: 'gpt-5.4-mini' },
+    { model: 'gpt-5-mini' },
+    { model: 'gpt-5' },
+    { model: 'gpt-5.1' },
+    { model: 'o3-mini' },
+    { model: 'o4-mini' },
+    { model: 'gpt-6-astra' },
+    { model: 'gpt-6-luna-future' },
+    { model: 'gpt-6.1-sol' },
+    { model: undefined, temperature: 0.7 },
+    { model: 'gpt-4o-mini', temperature: 0.7 },
+    { model: 'gpt-4.1', temperature: 0.7 },
+    { model: 'gpt-5-chat-latest', temperature: 0.7 },
+    { model: 'future-model', temperature: 0.7 },
+  ])('$model in tool chat, plain chat and generation', async ({ model, temperature, effort }) => {
+    const config = { apiKey: 'k', model };
+    function expectOptions(reasoningEffort) {
+      expect(lastBody.model).toBe(model || 'gpt-4o-mini');
+      expect(lastBody.temperature).toBe(temperature);
+      expect(lastBody.reasoning_effort).toBe(reasoningEffort);
+    }
+
+    await chatgpt.chat(MESSAGES, [TOOL], config);
+    expectOptions(effort);
+    expect(lastBody.tools).toEqual([{ type: 'function', function: TOOL }]);
+    expect(lastBody.tool_choice).toBe('auto');
+
+    await chatgpt.chat(MESSAGES, [], config);
+    expectOptions(undefined);
+    expect(lastBody).not.toHaveProperty('tools');
+    expect(lastBody).not.toHaveProperty('tool_choice');
+
+    await chatgpt.generate('prompt', config);
+    expectOptions(undefined);
     expect(lastBody).not.toHaveProperty('tools');
     expect(lastBody).not.toHaveProperty('tool_choice');
   });
-
-  test('real tools are sent with tool_choice auto', async () => {
-    await chatgpt.chat(MESSAGES, [TOOL], { apiKey: 'k' });
-    expect(lastBody.tools).toHaveLength(1);
-    expect(lastBody.tool_choice).toBe('auto');
-  });
-
-  test.each(['gpt-5-mini', 'gpt-5', 'gpt-5.1', 'o3-mini', 'o4-mini'])(
-    '%s gets the default temperature (none sent), in chat and generate',
-    async (model) => {
-      await chatgpt.chat(MESSAGES, [], { apiKey: 'k', model });
-      expect(lastBody).not.toHaveProperty('temperature');
-      await chatgpt.generate('prompt', { apiKey: 'k', model });
-      expect(lastBody).not.toHaveProperty('temperature');
-    },
-  );
-
-  test.each([undefined, 'gpt-4o-mini', 'gpt-4.1', 'gpt-5-chat-latest'])(
-    '%s keeps temperature 0.7',
-    async (model) => {
-      await chatgpt.chat(MESSAGES, [], { apiKey: 'k', model });
-      expect(lastBody.temperature).toBe(0.7);
-    },
-  );
 });
 
 describe('Gemini plugin request body', () => {

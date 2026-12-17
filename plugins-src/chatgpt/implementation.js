@@ -1,17 +1,25 @@
-// Source of truth for plugins/chatgpt.axe v2.2.0.
-// Imported from the .axe by `node scripts/build-axes.js --import`.
-// Edit here, bump manifest.version in manifest.json, then run `node scripts/build-axes.js`.
-// The functions materialize fully isolated (resolver-loader.js uses
-// new Function) — no shared scope between them; helpers must be embedded per function.
+// The .axe loader binds each method to the same plug-in instance.
 module.exports = {
+  completionOptions: function (model, hasTools) {
+    // Chat Completions requires effort 'none' for function calls on these
+    // models. They default to 'medium'. GPT-5.4 already defaults to 'none'.
+    // https://developers.openai.com/api/docs/guides/migrate-to-responses
+    const family = model.toLowerCase().replace(/-\d{4}-\d{2}-\d{2}$/, '');
+    const needsNoReasoning = [
+      'gpt-5.5', 'gpt-5.6', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna',
+      'gpt-6-sol', 'gpt-6-luna',
+    ].includes(family);
+    if (hasTools && needsNoReasoning) return { reasoning_effort: 'none' };
+
+    // Some reasoning models reject a custom temperature. Keep the API default.
+    if (/^(o\d|gpt-5(?!-chat)|gpt-6(?:[.-]|$))/.test(family)) return {};
+    return { temperature: 0.7 };
+  },
   generate: async function (prompt, config, listeningContext) {
     const apiKey = config.apiKey;
     if (!apiKey) throw new Error('OpenAI API key not configured');
 
     const model = config.model || 'gpt-4o-mini';
-    // GPT-5 (except the gpt-5-chat models) and the o-series reasoning
-    // models accept only the default temperature and answer 0.7 with a 400.
-    const fixedTemperature = /^(o\d|gpt-5(?!-chat))/i.test(model);
 
     let systemPrompt =
       'You are a music expert. Generate a playlist based on the user\'s request. Return ONLY a JSON array of objects with "title" and "artist" fields. No explanations, just the JSON array. Example: [{"title": "Song Name", "artist": "Artist Name"}]';
@@ -33,7 +41,7 @@ module.exports = {
           { role: 'system', content: systemPrompt },
           { role: 'user', content: prompt },
         ],
-        temperature: fixedTemperature ? undefined : 0.7,
+        ...this.completionOptions(model, false),
       }),
     });
 
@@ -51,7 +59,7 @@ module.exports = {
         return JSON.parse(jsonMatch[0]);
       }
       return JSON.parse(content);
-    } catch (e) {
+    } catch {
       console.error('Failed to parse ChatGPT response:', content);
       throw new Error('Could not parse playlist from response');
     }
@@ -89,9 +97,6 @@ module.exports = {
     if (!apiKey) throw new Error('OpenAI API key not configured');
 
     const model = config.model || 'gpt-4o-mini';
-    // GPT-5 (except the gpt-5-chat models) and the o-series reasoning
-    // models accept only the default temperature and answer 0.7 with a 400.
-    const fixedTemperature = /^(o\d|gpt-5(?!-chat))/i.test(model);
 
     // OpenAI rejects an empty tools array (and tool_choice without tools)
     // with a 400, so a caller that wants a plain answer must send neither.
@@ -139,7 +144,7 @@ module.exports = {
         messages: openaiMessages,
         tools: openaiTools,
         tool_choice: openaiTools ? 'auto' : undefined,
-        temperature: fixedTemperature ? undefined : 0.7,
+        ...this.completionOptions(model, !!openaiTools),
       }),
     });
 

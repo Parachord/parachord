@@ -8,6 +8,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const ResolverLoader = require('../../resolver-loader');
 
 // Mock global fetch
 const originalFetch = global.fetch;
@@ -28,17 +29,13 @@ function loadAxe(axeFile) {
   return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
 }
 
-// Helper to extract the chat function from .axe JSON
+// Use the app's loader so methods can call other methods on the plug-in.
 function loadChatFn(axeFile) {
-  const axe = loadAxe(axeFile);
-  // eslint-disable-next-line no-eval
-  return eval(`(${axe.implementation.chat})`);
+  return new ResolverLoader().createResolverInstance(loadAxe(axeFile)).chat;
 }
 
 function loadGenerateFn(axeFile) {
-  const axe = loadAxe(axeFile);
-  if (!axe.implementation.generate) return null;
-  return eval(`(${axe.implementation.generate})`);
+  return new ResolverLoader().createResolverInstance(loadAxe(axeFile)).generate;
 }
 
 function loadTestConnectionFn(axeFile) {
