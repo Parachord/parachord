@@ -34,7 +34,7 @@
 
 // A response whose body is a document, not audio: the Subsonic error XML, a
 // JSON error, an HTML login page from a reverse proxy.
-const DOCUMENT_TYPE = /^(?:text\/|application\/(?:xml|xhtml\+xml|json|problem\+json|html+xml|html))/i;
+const DOCUMENT_TYPE = /^(?:text\/|application\/(?:xml|xhtml\+xml|json|problem\+json|html\+xml|html))/i;
 // "Some bytes, play them": the server does not say what the stream is.
 const OPAQUE_TYPE = /^(?:application|binary)\/octet-stream$/i;
 

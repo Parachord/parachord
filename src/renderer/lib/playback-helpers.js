@@ -205,6 +205,14 @@ function trackToHoldAfterFailure(track) {
   return held;
 }
 
+// What a self-hosted server's dead source reads as, when the track has no other
+// source to play (#1770, #1775): the server answered with an error document
+// rather than audio, which is what a removed song or a rescanned library's new
+// ids look like. The same words on mobile (staleStreamSourceMessage).
+function staleStreamSourceMessage(label) {
+  return `The ${label} server answered without audio. The track may have been removed from the server, or the server may have rescanned its library since this track was saved. If it keeps failing, check the server's details in Settings › Plug-Ins.`;
+}
+
 // Offline, a failed play stops on its track instead of skipping (#1297): the
 // next track fails the same way, so skipping only runs the queue to its end.
 // The signal is the OS's "no network" (navigator.onLine === false). A failed
@@ -491,6 +499,7 @@ module.exports = {
   previousAction,
   PREVIOUS_RESTART_AFTER_SECONDS,
   trackToHoldAfterFailure,
+  staleStreamSourceMessage,
   OFFLINE_PLAY_MESSAGE,
   isDeviceOffline,
   unsupportedAudioMessage,

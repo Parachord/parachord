@@ -145,6 +145,37 @@ describe('the engine asks before it plays (markers)', () => {
     expect(engineSrc).toContain('if (playbackGenerationRef.current !== generation) {\n          staleStreamReAskRef.current = false;');
   });
 
+  test('nothing new: the dead URL is never played, the next source plays quietly (#1775)', () => {
+    const start = engineSrc.indexOf("if (verdict === 'gone') {");
+    const branch = engineSrc.slice(engineSrc.indexOf('// Nothing new: the source is gone for good (#1775).', start));
+    const fallback = branch.indexOf("playFallbackSource(resolverId, streamLabel, 'the saved source is gone', { quiet: true })");
+    const skip = branch.indexOf('autoSkipIfAdvancing(`${streamLabel} playback: the saved source is gone`)');
+    const dialog = branch.indexOf('message: staleStreamSourceMessage(streamLabel)');
+    const leave = branch.indexOf('return;', dialog);
+    // Next source first, then skip while advancing, then say why: in that order.
+    expect(fallback).toBeGreaterThan(-1);
+    expect(skip).toBeGreaterThan(fallback);
+    expect(dialog).toBeGreaterThan(skip);
+    // ...and every one of them leaves before the element is given the URL.
+    expect(leave).toBeGreaterThan(dialog);
+    expect(leave).toBeLessThan(branch.indexOf('ensureSharedAudioElement('));
+  });
+
+  test('a quiet fallback says nothing; every other fallback still says where it plays', () => {
+    expect(engineSrc).toContain("const playFallbackSource = (failedId, label, reason, { quiet = false } = {}) => {");
+    expect(engineSrc).toContain('if (!quiet) showToast(`${failedName} couldn’t play this track. Playing via ${fallbackName}.`');
+    // Only the gone-source path asks for quiet.
+    expect((engineSrc.match(/\{ quiet: true \}/g) || []).length).toBe(1);
+  });
+
+  test("an application/html+xml body is matched as written (#1773)", () => {
+    const probeSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'renderer', 'lib', 'stream-url-probe.js'), 'utf8');
+    // Unescaped, the + made it "htm, one or more l, xml".
+    expect(probeSrc).toContain('|html\\+xml|');
+    expect(probeSrc).not.toContain('|html+xml|');
+    expect(streamVerdictForResponse(200, 'application/html+xml')).toBe('gone');
+  });
+
   test('a fresh source the plug-in cannot turn into a URL is not played as the dead one', () => {
     // getStreamUrl(fresh) is a second chance to fail (the server left the
     // library selection, the config lost a field): that is the no-URL path.
