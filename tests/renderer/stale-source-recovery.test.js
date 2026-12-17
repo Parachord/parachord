@@ -22,7 +22,7 @@
 //     source the plug-in names now, before any skip or dialog.
 const fs = require('fs');
 const path = require('path');
-const { staleSourceAttemptKey, recoveredStreamSource, sourceIdentity, replacesSavedSource } =
+const { staleSourceAttemptKey, recoveredStreamSource, sourceIdentity, replacesSavedSource, staleStreamSourceMessage } =
   require('../../src/renderer/lib/playback-helpers');
 
 const appSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'renderer', 'app.js'), 'utf8');
@@ -214,8 +214,55 @@ describe('the shared element recovers a dead stream source (markers)', () => {
 
   test('the copy says what a server actually answered, not a format verdict', () => {
     expect(engineSrc).not.toContain('returned an audio format this app cannot decode');
-    expect(engineSrc).toContain('server answered without audio');
-    expect(engineSrc).toContain('may have rescanned its library');
+    const message = staleStreamSourceMessage('Subsonic');
+    expect(message).toContain('The Subsonic server answered without audio.');
+    expect(message).toContain('may have rescanned its library');
+    // The copy rule's word, as mobile's shared message has it (#1774).
+    expect(message).toContain('The track may have been removed');
+    expect(message).not.toMatch(/\bsong\b/i);
+    // One message for both places a dead source surfaces.
+    expect(engineSrc).toContain('errorMessage = staleStreamSourceMessage(label);');
+    expect(engineSrc).toContain('message: staleStreamSourceMessage(streamLabel)');
+    expect(engineSrc).not.toContain('The song may have been removed');
+  });
+
+  test('nothing new plays the next source before any skip or dialog (#1775)', () => {
+    const body = engineSrc.slice(engineSrc.indexOf(recovery));
+    const next = body.indexOf('if (playNextSourceAfterDeadStream(owner, track)) return;');
+    expect(next).toBeGreaterThan(-1);
+    expect(next).toBeLessThan(body.indexOf('skipIfAdvancing(`${label} playback: the saved source is gone`, advancing)'));
+    expect(next).toBeLessThan(body.indexOf('showConfirmDialog({'));
+    // Only after the fresh-source retry: a source that came back plays first.
+    expect(next).toBeGreaterThan(body.indexOf('handlePlayRef.current?.(retry, { historyHandled: true });'));
+  });
+
+  test('an attempt already spent still plays the next source, not the dialog (#1775)', () => {
+    const recover = branch.indexOf('recoverStaleStreamSource(owner, html5AudioTrackRef.current, label, errorMessage)');
+    const next = branch.indexOf('&& playNextSourceAfterDeadStream(owner, html5AudioTrackRef.current)) return;');
+    expect(next).toBeGreaterThan(recover);
+    expect(next).toBeLessThan(branch.indexOf('if (skipIfAdvancing(`${label} playback: ${errorMessage}`)) return;'));
+    // Still only for "answered without audio": a network or decode failure is
+    // not a gone source.
+    expect(branch).toContain('if (mediaError?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED\n            && playNextSourceAfterDeadStream(');
+  });
+
+  test("the element's next source is handlePlay's pick, with the dead plug-in left out", () => {
+    const fn = engineSrc.slice(engineSrc.indexOf('const playNextSourceAfterDeadStream = (owner, track) => {'));
+    const body = fn.slice(0, fn.indexOf('\n    };\n'));
+    // The same picker handlePlay's fallbacks use (one copy, at hook scope).
+    expect(body).toContain('const next = otherPlayableSourcesOf(track, owner);');
+    expect(body).toContain('if (next.length === 0) return false;');
+    expect(engineSrc).toContain('const otherPlayableSources = (refusedId) => otherPlayableSourcesOf(trackOrSource, refusedId);');
+    expect((engineSrc.match(/const otherPlayableSourcesOf = /g) || []).length).toBe(1);
+    // The plug-in stays out for the rest of this play, the outgoing track is
+    // not pushed to history again, and no notice is shown.
+    expect(body).toContain('delete sources[owner];');
+    expect(body).toContain('_fallbackExcluded: [...fallbackExcludedIdsOf(track), owner]');
+    expect(body).toContain('}, { historyHandled: true });');
+    expect(body).not.toContain('showToast');
+    // Defined before the recovery that calls it.
+    expect(lineOf(engineSrc, 'const playNextSourceAfterDeadStream = (owner, track) => {'))
+      .toBeLessThan(lineOf(engineSrc, recovery));
   });
 
   test('the recovery lives with the element, after the helpers it uses', () => {
