@@ -29,7 +29,7 @@
 
 // The tiers in the dialog's words (Settings' own labels, as one phrase).
 const TIER_SUMMARY = {
-  max: 'Max: best available, lossless where playable',
+  max: 'HD: best available, lossless where playable',
   high: 'High: up to 500 kbps',
   standard: 'Standard: up to 200 kbps',
   saver: 'Data saver: up to 100 kbps',

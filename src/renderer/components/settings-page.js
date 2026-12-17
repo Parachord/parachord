@@ -856,11 +856,11 @@ React.createElement(SettingRow, { label: 'Clear cache', hint: 'Removes cached ar
                   description: qualityCopy.description
                 },
                   React.createElement(SettingRow, { label: 'Quality', hint: 'Apple Music has two levels: Data saver plays its lower bitrate, every other level its best. When Apple Music plays through macOS, the Music app’s quality setting applies instead.' },
-React.createElement(Select, { value: playbackQuality, onChange: (v) => setPlaybackQuality(v), options: [{ value: 'max', label: 'Max (best available, lossless where playable)' }, { value: 'high', label: 'High (up to 500 kbps)' }, { value: 'standard', label: 'Standard (up to 200 kbps)' }, { value: 'saver', label: 'Data saver (up to 100 kbps)' }] })),
+React.createElement(Select, { value: playbackQuality, onChange: (v) => setPlaybackQuality(v), options: [{ value: 'max', label: 'HD (best available, lossless where playable)' }, { value: 'high', label: 'High (up to 500 kbps)' }, { value: 'standard', label: 'Standard (up to 200 kbps)' }, { value: 'saver', label: 'Data saver (up to 100 kbps)' }] })),
                   React.createElement(SettingRow, { label: 'Adjust to your connection', hint: `${qualityCopy.adjustPrefix} Lowers quality when your connection is slow, never above the level you chose.` },
                     React.createElement(Switch, { checked: playbackAbr === true, onToggle: () => setPlaybackAbr(playbackAbr !== true) })
                   ),
-                  React.createElement(SettingRow, { label: 'Prefer Dolby Atmos mixes', hint: `${qualityCopy.atmosPrefix} Plays the 5.1 core of a track’s Atmos mix when there is one. This isn’t full Atmos: it’s mixed down on stereo output, and it plays instead of lossless FLAC when quality is Max.` },
+                  React.createElement(SettingRow, { label: 'Prefer Dolby Atmos mixes', hint: `${qualityCopy.atmosPrefix} Plays the 5.1 core of a track’s Atmos mix when there is one. This isn’t full Atmos: it’s mixed down on stereo output, and it plays instead of lossless FLAC when quality is HD.` },
                     React.createElement(Switch, { checked: playbackSpatial === true, onToggle: () => setPlaybackSpatial(playbackSpatial !== true) })
                   )
                 ),
