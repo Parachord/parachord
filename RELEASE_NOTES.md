@@ -1,3 +1,34 @@
+# Parachord v0.9.16
+
+**Release date:** 2026-12-17
+
+---
+
+## Playing music
+
+- **Amazon Music fills in an artist's top tracks.** Play top tracks, Add Top 10 and Spinoff use Last.fm's and ListenBrainz's lists as before. When neither has one, Amazon Music's Popular Songs fill in, and those start playing at once while your other services are checked. Thanks to @theli-ua.
+- **A track Amazon Music can't start plays from your next service** instead of stopping with an error.
+- **Amazon Music finds more tracks**, such as classical recordings it used to miss, and finds them faster. Thanks to @theli-ua.
+- **Apple Music sign-in works again on Windows and Linux.** The sign-in window no longer closes the moment it opens, and Sign out now really signs you out, so you can sign in again or switch accounts.
+- **An Apple Music track that can't play in full plays from your next service** instead of playing a 30-second preview.
+- **With shuffle on, Play starts on a random track.** Playing a playlist, an album, an artist's top tracks or a friend's top tracks no longer always starts on the first track. Turning shuffle off afterwards puts the rest back in their own order.
+- **Subsonic tracks keep playing after your server rescans its library.** A rescan, as Navidrome does, gives every song a new id, and tracks saved before it failed with "an audio format this app cannot decode" every time. Parachord now asks the server for the song's new id and plays it, and remembers it for next time. If the server doesn't have it any more, the track plays from your next service instead. Thanks to @theli-ua.
+- **Max is now called HD.** The top Playback Quality tier has a new name, the same as on Parachord for Android. Your setting doesn't change.
+
+## Discovery
+
+- **Jump back in picks up where you left off.** Home's Jump back in now offers a playlist, album or mix you started and didn't finish in the last two weeks, with how far you got, such as "12 of 40 played". Play continues from where you stopped, or with shuffle on, plays the tracks you haven't heard yet. Playlists you haven't saved count too, such as Weekly Jams.
+- **Refresh Shuffleupagus's suggestions from the Recommendations page.** A Refresh button at the right of the filter bar asks for a new batch of albums and artists, and tells you if there was nothing new. A refresh that brings no new artists no longer empties the Artists row. Thanks to @theli-ua.
+
+## Smaller fixes
+
+- **The tag editor saves to FLAC, M4A, Ogg and WAV files too**, not only MP3. Before, an edit to any other file changed only what Parachord showed, not the file. Thanks to @Borewit.
+- **The update download's progress no longer flickers.**
+- **Home no longer flashes "Finish setting up · 0 of 1"** at launch while the browser extension reconnects.
+- **Shuffleupagus keeps working after it fills your queue.** When it added songs to the queue in more than one go, your next message in that conversation failed with an error.
+
+---
+
 # Parachord v0.9.15
 
 **Release date:** 2026-12-02
