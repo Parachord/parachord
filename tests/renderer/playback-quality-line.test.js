@@ -27,7 +27,7 @@ const MAX = { quality: 'max', abr: false, spatial: false };
 describe('a plug-in that follows Playback Quality', () => {
   test('a Widevine plug-in with its own manifest and licence follows every option', () => {
     expect(followsWidevine(amazon())).toBe(true);
-    expect(playbackQualityLine(amazon(), MAX)).toEqual({ follows: true, summary: 'Follows Playback Quality: Max: best available, lossless where playable' });
+    expect(playbackQualityLine(amazon(), MAX)).toEqual({ follows: true, summary: 'Follows Playback Quality: HD: best available, lossless where playable' });
     expect(playbackQualityLine(amazon(), { quality: 'standard', abr: true, spatial: true }).summary)
       .toBe('Follows Playback Quality: Standard: up to 200 kbps · Adjust to your connection · Dolby Atmos when available');
     expect(playbackQualityLine(amazon(), { quality: 'saver' }).summary).toBe('Follows Playback Quality: Data saver: up to 100 kbps');
@@ -104,9 +104,9 @@ describe('the dialog\'s row', () => {
   const render = (props) => ReactDOMServer.renderToStaticMarkup(global.React.createElement(PlaybackQualityRow, props));
 
   test('a plug-in that follows it gets Change, which opens the setting', () => {
-    const html = render({ line: { follows: true, summary: 'Follows Playback Quality: Max: best available, lossless where playable' }, onOpenSettings() {} });
+    const html = render({ line: { follows: true, summary: 'Follows Playback Quality: HD: best available, lossless where playable' }, onOpenSettings() {} });
     expect(html).toContain('Playback quality');
-    expect(html).toContain('Follows Playback Quality: Max: best available, lossless where playable');
+    expect(html).toContain('Follows Playback Quality: HD: best available, lossless where playable');
     expect(html).toContain('aria-label="Change Playback Quality in Settings"');
   });
 
