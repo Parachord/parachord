@@ -31,11 +31,11 @@ const SECRET_HEADERS = Object.freeze([
  * OAuth redirect's (the code is exchanged for a token; the state guards it),
  * `sk` a Last.fm session key, `t` / `s` Subsonic's token and salt,
  * `X-Plex-Token` the Plex sign-in, which plex.tv and every Plex server take in
- * the link.
+ * the link, `p` Subsonic's password (`enc:` hex).
  */
 const SECRET_QUERY_PARAMS = Object.freeze([
   'key', 'api_key', 'apikey', 'access_token', 'refresh_token', 'token', 't', 's', 'sk',
-  'code', 'state', 'client_secret', 'code_verifier', 'X-Plex-Token',
+  'code', 'state', 'client_secret', 'code_verifier', 'X-Plex-Token', 'p',
 ]);
 
 /** JSON fields whose string values are credentials (a token endpoint's answer, a session). */

@@ -19,6 +19,12 @@ describe('redactSecrets (mobile SecretRedactionTest vectors)', () => {
     expect(redactSecrets('?artist=Cher&format=json')).toBe('?artist=Cher&format=json');
   });
 
+  test("Subsonic's password is redacted, a name that only starts with p is kept", () => {
+    expect(redactSecrets('GET https://x.test/rest/ping.view?u=alice&p=enc:736b72&v=1.16.1'))
+      .toBe('GET https://x.test/rest/ping.view?u=alice&p=REDACTED&v=1.16.1');
+    expect(redactSecrets('?page=2&playlist=x')).toBe('?page=2&playlist=x');
+  });
+
   test('a Plex sign-in in a link or a JSON answer is redacted', () => {
     const out = redactSecrets('GET https://192-168-1-2.abc.plex.direct:32400/library/sections?X-Plex-Token=plexSecret123&type=10');
     expect(out).not.toContain('plexSecret123');
@@ -79,7 +85,7 @@ describe('desktop cases (#1737)', () => {
   });
 
   test("the lists match mobile's", () => {
-    expect(SECRET_QUERY_PARAMS).toEqual(['key', 'api_key', 'apikey', 'access_token', 'refresh_token', 'token', 't', 's', 'sk', 'code', 'state', 'client_secret', 'code_verifier', 'X-Plex-Token']);
+    expect(SECRET_QUERY_PARAMS).toEqual(['key', 'api_key', 'apikey', 'access_token', 'refresh_token', 'token', 't', 's', 'sk', 'code', 'state', 'client_secret', 'code_verifier', 'X-Plex-Token', 'p']);
     expect(SECRET_JSON_FIELDS).toEqual(['access_token', 'refresh_token', 'id_token', 'token', 'key', 'api_key', 'session_key', 'client_secret', 'code', 'authToken', 'accessToken']);
     expect(SECRET_HEADERS).toEqual(['Authorization', 'x-api-key', 'x-goog-api-key', 'api-key', 'Music-User-Token', 'X-Plex-Token']);
   });
