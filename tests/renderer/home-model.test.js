@@ -82,7 +82,13 @@ describe('isActiveContext', () => {
       { id: 'p1', title: 'Daily Brew', tracksChangedAt: 10 },
       { id: 'p2', title: 'Older', tracksChangedAt: 5 },
     ];
-    const tiles = m.jumpBackInTiles({ playlists, active: { playing: { type: 'playlist', name: 'Daily Brew' } } });
+    const { contextKey } = require('../../src/renderer/lib/recent-contexts');
+    const played = (id, name, at) => {
+      const context = { type: 'playlist', id, name };
+      return { key: contextKey(context), context, lastPlayedAt: at, total: 10, played: ['x'], resumeKey: null, nextKey: null };
+    };
+    const recent = [played('p1', 'Daily Brew', now - 1000), played('p2', 'Older', now - 2000)];
+    const tiles = m.jumpBackInTiles({ playlists, active: { playing: { type: 'playlist', name: 'Daily Brew' } }, recent, now });
     expect(tiles[0].item.id).toBe('p2');
   });
   test('loves by context type', () => {
@@ -112,14 +118,37 @@ describe('jumpBackInTiles', () => {
   ];
   const loves = [{ title: 'T', artist: 'A', album: 'Al', addedAt: 1 }];
   const mixes = [{ id: 'm1' }];
+  // A finished play of a saved playlist (resumeKey null: nothing left).
+  const lastPlayed = (id, name, at) => {
+    const context = { type: 'playlist', id, name };
+    return {
+      key: require('../../src/renderer/lib/recent-contexts').contextKey(context),
+      context, lastPlayedAt: at, total: 10, played: ['a', 'b'], resumeKey: null, nextKey: null,
+    };
+  };
   test('order and one of each kind', () => {
-    const t = m.jumpBackInTiles({ playlists, loves, mixes, active: {}, now });
+    const recent = [lastPlayed('p2', 'Two', now - 3 * 3600000)];
+    const t = m.jumpBackInTiles({ playlists, loves, mixes, active: {}, recent, now });
     expect(t.map((x) => x.kind)).toEqual(['playlist', 'loves', 'album', 'mix']);
-    expect(t[0].item.id).toBe('p1');
+    expect(t[0]).toMatchObject({ kind: 'playlist', item: { id: 'p2' }, subtitle: 'Playlist · played 3h ago' });
+    expect(t[0].resume).toBeUndefined();
   });
-  test('the playing freshest playlist gives way to the second', () => {
-    const t = m.jumpBackInTiles({ playlists, loves, mixes, active: { playing: { type: 'playlist', id: 'p1' } }, now });
+  // A playlist that only refreshed itself (a hosted feed such as KCRW's) is
+  // never offered: the tile is one you played, or none.
+  test('a playlist you never played is never the playlist tile, however fresh', () => {
+    const t = m.jumpBackInTiles({ playlists, loves, mixes, active: {}, now });
+    expect(t.map((x) => x.kind)).toEqual(['loves', 'album', 'mix']);
+  });
+  test('the last played playlist, if it is playing, gives way to the one before', () => {
+    const recent = [lastPlayed('p1', 'One', now - 1000), lastPlayed('p2', 'Two', now - 2000)];
+    const t = m.jumpBackInTiles({ playlists, loves, mixes, active: { playing: { type: 'playlist', id: 'p1' } }, recent, now });
     expect(t[0].item.id).toBe('p2');
+  });
+  test('the last played playlist that is gone, or older than 14 days, is not offered', () => {
+    const gone = [lastPlayed('deleted', 'Old', now - 1000)];
+    expect(m.jumpBackInTiles({ playlists, active: {}, recent: gone, now })).toEqual([]);
+    const old = [lastPlayed('p1', 'One', now - 15 * DAY)];
+    expect(m.jumpBackInTiles({ playlists, active: {}, recent: old, now })).toEqual([]);
   });
   test('empty sources are left out', () => {
     expect(m.jumpBackInTiles({ playlists: [], loves: [], mixes: [], active: {}, now })).toEqual([]);
@@ -135,11 +164,11 @@ describe('jumpBackInTiles', () => {
     });
     const mixList = [{ id: 'm1', url: 'https://lb/m1', title: 'Jams' }, { id: 'm2', url: 'https://lb/m2', title: 'Exploration' }];
 
-    test('the unfinished playlist beats the freshest, and says how far you got', () => {
-      const recent = [entry({ type: 'playlist', id: 'p2', name: 'Two' }, 12, 40)];
+    test('the unfinished playlist beats one you played since and finished, and says how far you got', () => {
+      const recent = [lastPlayed('p1', 'One', now - 1000), entry({ type: 'playlist', id: 'p2', name: 'Two' }, 12, 40)];
       const t = m.jumpBackInTiles({ playlists, loves, mixes: mixList, active: {}, recent, now });
       expect(t[0]).toMatchObject({ kind: 'playlist', item: { id: 'p2' }, subtitle: 'Playlist · 12 of 40 played' });
-      expect(t[0].resume).toBe(recent[0]);
+      expect(t[0].resume).toBe(recent[1]);
     });
 
     test('a playlist context with only a name finds its playlist by title', () => {
@@ -148,10 +177,11 @@ describe('jumpBackInTiles', () => {
       expect(t[0].item.id).toBe('p2');
     });
 
-    test('an unfinished playlist that is gone, or playing, falls back', () => {
-      const gone = [entry({ type: 'playlist', id: 'deleted', name: 'Old' }, 3, 10)];
-      expect(m.jumpBackInTiles({ playlists, loves, active: {}, recent: gone, now })[0]).toMatchObject({ item: { id: 'p1' }, subtitle: 'Playlist' });
-      const playing = [entry({ type: 'playlist', id: 'p2', name: 'Two' }, 3, 10)];
+    test('an unfinished playlist that is gone, or playing, falls back to the one played before it', () => {
+      const before = lastPlayed('p1', 'One', now - 2 * DAY);
+      const gone = [entry({ type: 'playlist', id: 'deleted', name: 'Old' }, 3, 10), before];
+      expect(m.jumpBackInTiles({ playlists, loves, active: {}, recent: gone, now })[0]).toMatchObject({ item: { id: 'p1' }, subtitle: 'Playlist · played 2d ago' });
+      const playing = [entry({ type: 'playlist', id: 'p2', name: 'Two' }, 3, 10), before];
       const t = m.jumpBackInTiles({ playlists, loves, active: { playing: { type: 'playlist', id: 'p2' } }, recent: playing, now });
       expect(t[0].item.id).toBe('p1');
       expect(t[0].resume).toBeUndefined();
@@ -201,14 +231,14 @@ describe('jumpBackInTiles', () => {
     test('a playlist played by link only (scraped) never borrows a saved playlist with its name', () => {
       const recent = [entry({ type: 'playlist', name: 'Two', url: 'https://open.spotify.com/playlist/abc' }, 3, 10)];
       const t = m.jumpBackInTiles({ playlists, active: {}, recent, now });
-      expect(t[0]).toMatchObject({ item: { id: 'p1' }, subtitle: 'Playlist' });
+      expect(t.find((x) => x.kind === 'playlist')).toBeUndefined();
     });
 
     test('a playlist that is one of Home\'s mixes goes to the mix tile, not the playlist tile', () => {
       const ref = { id: 'eph-m2', title: 'Exploration', isEphemeral: true, sourceUrl: 'https://lb/m2', tracks: [] };
       const recent = [entry({ type: 'playlist', id: 'eph-m2', name: 'Exploration', playlist: ref }, 4, 50)];
       const t = m.jumpBackInTiles({ playlists, loves, mixes: mixList, active: {}, recent, now });
-      expect(t[0]).toMatchObject({ item: { id: 'p1' }, subtitle: 'Playlist' });
+      expect(t.find((x) => x.kind === 'playlist')).toBeUndefined();
       expect(t.find((x) => x.kind === 'mix')).toMatchObject({ item: { id: 'm2' }, resume: recent[0] });
     });
 
@@ -226,7 +256,7 @@ describe('jumpBackInTiles', () => {
       const ref = { id: 'lb-1', title: 'Weekly Jams', listenbrainzId: 'lb-1', isEphemeral: true, tracks: [] };
       const recent = [entry({ type: 'weekly-jam', name: 'Jams', playlist: ref }, 3, 50)];
       const playing = { type: 'playlist', id: 'lb-1', name: 'Weekly Jams', playlist: ref };
-      expect(m.jumpBackInTiles({ playlists, active: { playing }, recent, now })[0].item.id).toBe('p1');
+      expect(m.jumpBackInTiles({ playlists, active: { playing }, recent, now })).toEqual([]);
     });
 
     test('the newest unfinished of each kind wins, and older than 14 days is ignored', () => {
@@ -236,7 +266,7 @@ describe('jumpBackInTiles', () => {
       ];
       expect(m.jumpBackInTiles({ playlists, active: {}, recent, now })[0].item.id).toBe('p2');
       const old = [entry({ type: 'playlist', id: 'p2', name: 'Two' }, 2, 10, now - 15 * DAY)];
-      expect(m.jumpBackInTiles({ playlists, active: {}, recent: old, now })[0].item.id).toBe('p1');
+      expect(m.jumpBackInTiles({ playlists, active: {}, recent: old, now })).toEqual([]);
     });
   });
 });

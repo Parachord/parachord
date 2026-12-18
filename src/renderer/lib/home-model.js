@@ -9,7 +9,7 @@
 const { normalizeAlbumTitle, normalizeArtistName } = require('./album-catalog');
 const { timeAgo } = require('./time-ago');
 const { playlistChangedAt } = require('./playlists-sort');
-const { unfinishedContexts, contextKey } = require('./recent-contexts');
+const { unfinishedContexts, pruneRecentContexts, contextKey } = require('./recent-contexts');
 const { contextPlaylistTarget } = require('./playlist-context');
 
 const DAY_MS = 86400000;
@@ -157,23 +157,27 @@ function playlistForEntry(playlists, entry) {
 // its first candidate that isn't playing or queued. The playlist, album and
 // mix tiles take the newest one you started and didn't finish first
 // (`recent`, lib/recent-contexts.js; #1768), with `resume` set so Play picks
-// up where you left off, and fall back to the freshest playlist, the album
-// behind your latest love and the first mix. A playlist you haven't saved
-// (Weekly Jams, a service's playlist) can be the playlist tile too, marked
-// `unsaved`; one that is one of Home's mixes is the mix tile's.
+// up where you left off. The playlist tile falls back to the playlist you
+// last played (finished or not, in the last 14 days), never to one you
+// haven't played: a playlist that refreshes itself (a hosted feed) is not
+// something to jump back into. The album tile falls back to the album behind
+// your latest love, the mix tile to the first mix. A playlist you haven't
+// saved (Weekly Jams, a service's playlist) can be the playlist tile too,
+// marked `unsaved`; one that is one of Home's mixes is the mix tile's.
 function jumpBackInTiles({ playlists, loves, mixes, active, recent, now = Date.now() } = {}) {
   const tiles = [];
   const unfinished = unfinishedContexts(recent, now);
   const activeKeys = new Set([active && active.playing, active && active.queued]
     .map((c) => contextKey(c)).filter(Boolean));
-  const resumed = (find) => {
-    for (const entry of unfinished) {
+  const firstOf = (entries, find) => {
+    for (const entry of entries) {
       if (activeKeys.has(entry.key)) continue;
       const found = find(entry);
       if (found) return { entry, found };
     }
     return null;
   };
+  const resumed = (find) => firstOf(unfinished, find);
   // The mix an entry is, by key: a mix card and the same playlist's own page
   // share one (contextKey), so either one's entry finds the mix.
   const mixFor = (entry) => {
@@ -182,13 +186,14 @@ function jumpBackInTiles({ playlists, loves, mixes, active, recent, now = Date.n
     return entry.context.type === 'mix' ? mixForContext(mixes, entry.context) : null;
   };
 
-  const startedPlaylist = resumed((entry) => {
+  const playlistOf = (entry) => {
     if (!PLAYLIST_TYPES.has(entry.context.type) || mixFor(entry)) return null;
     const found = playlistForEntry(playlists, entry);
     if (!found) return null;
     const p = found.playlist;
     return isActiveContext({ kind: 'playlist', id: p.id, title: p.title }, active) ? null : found;
-  });
+  };
+  const startedPlaylist = resumed(playlistOf);
   if (startedPlaylist) {
     tiles.push({
       kind: 'playlist',
@@ -198,15 +203,13 @@ function jumpBackInTiles({ playlists, loves, mixes, active, recent, now = Date.n
       ...(startedPlaylist.found.saved ? {} : { unsaved: true }),
     });
   }
-  const playlist = startedPlaylist ? null : freshestPlaylists(playlists, Infinity)
-    .find((p) => !isActiveContext({ kind: 'playlist', id: p.id, title: p.title }, active));
-  if (playlist) {
+  const lastPlaylist = startedPlaylist ? null : firstOf(pruneRecentContexts(recent, now), playlistOf);
+  if (lastPlaylist) {
     tiles.push({
       kind: 'playlist',
-      item: playlist,
-      subtitle: changeBadge(playlist, now)
-        ? `Playlist · ${playlist.lastChangeAdded} new ${whenPhraseShort(playlist.tracksChangedAt, now)}`
-        : 'Playlist',
+      item: lastPlaylist.found.playlist,
+      subtitle: `Playlist · played ${timeAgo(lastPlaylist.entry.lastPlayedAt, now)}`,
+      ...(lastPlaylist.found.saved ? {} : { unsaved: true }),
     });
   }
   const lovesList = loves || [];
@@ -249,11 +252,6 @@ function jumpBackInTiles({ playlists, loves, mixes, active, recent, now = Date.n
   const mix = startedMix ? null : (mixes || []).find((m) => !isActiveContext({ kind: 'mix', id: m.id, url: m.url }, active));
   if (mix) tiles.push({ kind: 'mix', item: mix, subtitle: 'Made from your listening' });
   return tiles.slice(0, 4);
-}
-
-function whenPhraseShort(at, now) {
-  const p = whenPhrase(at, now);
-  return p.startsWith('this ') ? 'today' : p;
 }
 
 // One provider's getHistoryMixes answer as Home's mix cards: playlists with
