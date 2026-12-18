@@ -137,8 +137,23 @@ describe('recording a context', () => {
 });
 
 describe('finishing a context', () => {
-  test('playing its last track finishes it', () => {
-    expect(playThrough([], PL, 10)).toEqual([]);
+  // A finished context is kept, for Jump back in's "the playlist you last
+  // played", but it is no longer offered to resume.
+  test('playing its last track finishes it: kept, not offered to resume', () => {
+    const list = playThrough([], PL, 10);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ key: 'playlist:p1', lastPlayedAt: NOW + 10 });
+    expect(unfinishedContexts(list, NOW + 20)).toEqual([]);
+    expect(findRecentContext(list, PL, NOW + 20)).toBeNull();
+  });
+
+  test('a finished context played again starts afresh', () => {
+    let list = playThrough([], PL, 10);
+    list = noteTrackStart(list, { context: PL, track: t(1), upcoming: [t(2), t(3)] }, NOW + 100);
+    expect(list[0]).toMatchObject({ played: [], total: 3, resumeKey: k(1), lastPlayedAt: NOW + 100 });
+    list = noteTrackPlayed(list, { context: PL, track: t(1) }, NOW + 101);
+    expect(unfinishedContexts(list, NOW + 102)).toHaveLength(1);
+    expect(list[0].played).toEqual([k(1)]);
   });
 
   test('playing 90% of it finishes it, which covers shuffle', () => {
@@ -150,7 +165,8 @@ describe('finishing a context', () => {
       list = noteTrackStart(list, { context: PL, track: t(n), upcoming }, NOW + i);
       list = noteTrackPlayed(list, { context: PL, track: t(n) }, NOW + i);
     });
-    expect(list).toEqual([]);
+    expect(list).toHaveLength(1);
+    expect(unfinishedContexts(list, NOW + 20)).toEqual([]);
   });
 
   test('a context with no track played yet is not offered', () => {

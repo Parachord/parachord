@@ -1,5 +1,6 @@
-// The playlists, albums and mixes you started and didn't finish (#1768), for
-// Home's Jump back in. Pure: no window, no React. The record is kept on this
+// The playlists, albums and mixes you played lately (#1768), for Home's Jump
+// back in: the ones you started and didn't finish, to resume, and the
+// playlist you last played. Pure: no window, no React. The record is kept on this
 // device under `recent_play_contexts` (hooks/use-recent-contexts.js), newest
 // first, at most MAX_ENTRIES, nothing older than MAX_AGE_MS.
 //
@@ -18,9 +19,11 @@
 //   nextKey      the next track queued with this context when the playing
 //                one started (null: it was the last)
 //
-// It is finished, and dropped, once its last queued track counts as played,
-// or once 90% of its tracks have (which covers shuffle). Mobile mirrors this
-// shape and these rules (parachord-mobile#977).
+// It is finished once its last queued track counts as played, or once 90%
+// of its tracks have (which covers shuffle). A finished entry stays in the
+// list (Jump back in's playlist tile falls back to the one you last played)
+// but is never offered to resume, and playing it again starts it afresh.
+// Mobile mirrors this shape and these rules (parachord-mobile#977).
 
 'use strict';
 
@@ -138,14 +141,17 @@ function noteTrackStart(list, { context, track, upcoming = [] } = {}, now = Date
   const queued = (upcoming || []).map(trackKey).filter(Boolean);
   const ctx = context.type === 'album' && !context.artist && track.artist
     ? { ...context, artist: track.artist } : context;
-  const played = old ? old.played : [];
+  // A finished one played again starts afresh: its old plays would finish it
+  // again at once.
+  const carried = old && !finished(old) ? old : null;
+  const played = carried ? carried.played : [];
   const entry = {
     key,
     context: ctx,
     lastPlayedAt: now,
     // A resumed context starts partway, so its first size stands; one that
     // grew since (a playlist with tracks added) takes the larger.
-    total: Math.max(old ? old.total : 0, played.length + 1 + queued.length),
+    total: Math.max(carried ? carried.total : 0, played.length + 1 + queued.length),
     played,
     resumeKey: songKey,
     nextKey: queued[0] || null,
@@ -154,8 +160,8 @@ function noteTrackStart(list, { context, track, upcoming = [] } = {}, now = Date
 }
 
 // A track of `context` reached the scrobble threshold. Its entry counts it
-// and moves the resume point to the next track, or is dropped when that
-// finishes it.
+// and moves the resume point to the next track; one that finishes it stays,
+// finished (no longer offered to resume).
 function noteTrackPlayed(list, { context, track } = {}, now = Date.now()) {
   const key = contextKey(context, track);
   const songKey = trackKey(track);
@@ -164,7 +170,7 @@ function noteTrackPlayed(list, { context, track } = {}, now = Date.now()) {
   const played = old.played.includes(songKey) ? old.played : [...old.played, songKey];
   const entry = { ...old, played, lastPlayedAt: now, resumeKey: old.nextKey };
   const rest = list.filter((e) => e.key !== key);
-  return pruneRecentContexts(finished(entry) ? rest : [entry, ...rest], now);
+  return pruneRecentContexts([entry, ...rest], now);
 }
 
 // What Jump back in can offer: unfinished entries with at least one track
