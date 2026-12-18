@@ -2,7 +2,7 @@
   "manifest": {
     "id": "subsonic",
     "name": "Subsonic",
-    "version": "0.6.0",
+    "version": "0.7.0",
     "author": "Parachord Team",
     "description": "Stream from your own music server: Navidrome, Airsonic, Gonic or anything Subsonic-compatible.",
     "requirement": "Needs your own Subsonic-compatible server, such as Navidrome.",
@@ -54,13 +54,18 @@
       "password": {
         "type": "password",
         "label": "Password",
-        "description": "Your Subsonic account password. It's never sent in plain text."
+        "description": "Your Subsonic account password. It's only sent in plain text if you turn that on below."
       }
     },
     "switches": {
       "reportPlays": {
         "label": "Report plays to your server",
         "hint": "Shows what’s playing on your server and adds to its play counts. If it also scrobbles, a play may count twice.",
+        "default": false
+      },
+      "sendPassword": {
+        "label": "Send the password itself",
+        "hint": "For a server that can’t check the hashed sign-in, such as OpenCloud Music or one with LDAP accounts. The password can then end up in server logs: use only an app token or app password, over HTTPS.",
         "default": false
       }
     }
