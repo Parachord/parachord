@@ -9,6 +9,10 @@
 - **"Something like X" gets a real mix.** Ask Shuffleupagus for something like a song and it queues 10 tracks by different artists, with at most one by the artist you named. Before, it often played back the song you named, a remix of it and two of that artist's best-known songs, or listed tracks without queuing them.
 - **Shuffleupagus works with GPT-6 Luna and other newer GPT models.** With ChatGPT set to GPT-5.5, the GPT-5.6 family, GPT-6 Sol or GPT-6 Luna, Shuffleupagus failed with an error whenever it tried to play or queue something. It comes with an update to the ChatGPT plug-in, which installs itself. Thanks to @SynVisions.
 
+## Your music server
+
+- **Subsonic signs in to servers that can't check its usual sign-in.** OpenCloud Music, and servers with LDAP accounts, refused the Subsonic plug-in because they can't check its hashed password. Turn on "Send the password itself" in the plug-in's settings and it sends the password instead. Use an app token or app password, over HTTPS, because the password can then end up in the server's logs. It comes with an update to the Subsonic plug-in, which installs itself. Thanks to @dschmidt.
+
 ---
 
 # Parachord v0.9.16
