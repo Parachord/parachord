@@ -324,6 +324,12 @@ module.exports = {
         .find(v => typeof v === 'string' && v.trim());
       if (album) out.album = album.trim();
       if (mbid) out.mbid = mbid;
+      // The cover rides in the same extension: the release ListenBrainz
+      // matched, only when the archive has a front image (caa_id; the rule
+      // of lib/listenbrainz-cover.js). No extra request.
+      if (meta.caa_id && meta.caa_release_mbid) {
+        out.albumArt = 'https://coverartarchive.org/release/' + meta.caa_release_mbid + '/front-250';
+      }
       tracks.push(out);
     }
     return {

@@ -59,7 +59,7 @@ describe('ListenBrainz says when a playlist is gone', () => {
 
   test('its manifest version moved with the change', () => {
     const m = JSON.parse(read('plugins-src/listenbrainz/manifest.json'));
-    expect(m.manifest.version).toBe('1.6.14');
+    expect(m.manifest.version).toBe('1.6.15');
   });
 });
 
