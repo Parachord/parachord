@@ -106,7 +106,7 @@ describe('ListenBrainz playlist links (urlLookup, lookupPlaylist)', () => {
 
   test('the manifest declares urlLookup and the patterns', () => {
     expect(axe.capabilities.urlLookup).toBe(true);
-    expect(axe.manifest.version).toBe('1.6.14');
+    expect(axe.manifest.version).toBe('1.6.15');
   });
 
   test.each([
@@ -155,6 +155,24 @@ describe('ListenBrainz playlist links (urlLookup, lookupPlaylist)', () => {
     }));
     const pl = await lookupPlaylist('https://listenbrainz.org/playlist/abc-123/', {});
     expect(pl.tracks.map(t => t.album)).toEqual(['From Meta', 'From Ext', 'Own', undefined]);
+  });
+
+  test("each track's cover is the release ListenBrainz matched, only when the archive has a front image (caa_id)", async () => {
+    const ext = (meta) => ({ 'https://musicbrainz.org/doc/jspf#track': { additional_metadata: meta } });
+    global.fetch = jest.fn(async () => ({
+      ok: true, status: 200,
+      json: async () => ({ playlist: { title: 'Weekly Jams', track: [
+        { title: 'One', creator: 'A', extension: ext({ caa_id: 123, caa_release_mbid: 'rel-1' }) },
+        { title: 'Two', creator: 'B', extension: ext({ caa_release_mbid: 'rel-2' }) },
+        { title: 'Three', creator: 'C', extension: ext({ caa_id: 456 }) },
+        { title: 'Four', creator: 'D' }
+      ] } })
+    }));
+    const pl = await lookupPlaylist('https://listenbrainz.org/playlist/abc-123/', {});
+    expect(pl.tracks.map(t => t.albumArt)).toEqual([
+      'https://coverartarchive.org/release/rel-1/front-250', undefined, undefined, undefined
+    ]);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
   });
 
   test('a 503 rejects', async () => {

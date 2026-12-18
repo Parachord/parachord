@@ -369,7 +369,7 @@
       "id": "listenbrainz",
       "name": "ListenBrainz",
       "type": "meta-service",
-      "version": "1.6.14",
+      "version": "1.6.15",
       "author": "Parachord Team",
       "description": "Open-source music listening data and recommendations powered by your ListenBrainz history.",
       "icon": "🎵",
