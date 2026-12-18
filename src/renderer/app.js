@@ -2168,6 +2168,7 @@ const { setPluginLookup, pluginName } = require('./lib/plugin-names');
 const { withCollectionState } = require('./lib/menu-collection-state');
 const { runPlaybackControl } = require('../../tools/playback-control');
 const { runQueueAdd } = require('../../tools/queue-add');
+const { SEARCH_TOOL_DESCRIPTION, QUEUE_ADD_FINDS_TRACKS } = require('../../tools/tool-descriptions');
 const { EMBED_PLAYER_KINDS } = require('./lib/embed-players');
 // Focus rings show after keyboard use only (lib/input-modality.js).
 const { installInputModality } = require('./lib/input-modality');
@@ -2219,7 +2220,7 @@ const djTools = [
   },
   {
     name: 'search',
-    description: 'Search for tracks across all music sources. Returns a list of matching tracks.',
+    description: SEARCH_TOOL_DESCRIPTION,
     parameters: {
       type: 'object',
       properties: {
@@ -2231,7 +2232,7 @@ const djTools = [
   },
   {
     name: 'queue_add',
-    description: 'Add one or more tracks to the playback queue',
+    description: `Add one or more tracks to the playback queue. ${QUEUE_ADD_FINDS_TRACKS}`,
     parameters: {
       type: 'object',
       properties: {
@@ -2762,6 +2763,7 @@ PLAYING ALBUMS vs TRACKS:
 - If user says "add album to queue": use queue_add with ALL tracks and position "last" - does NOT interrupt current playback
 - NEVER use play + queue_add together for multi-track requests — that causes the first song to play twice
 - HOW MANY TRACKS: A mix, playlist or "some songs" with no number given gets 10 tracks. If the user names a number, use exactly that number. An album gets all of its tracks.
+- MUSIC LIKE X: "Something like X", "more like X", "songs like X" or "similar to X" is a mix, so it gets 10 tracks unless the user names a number. Choose the tracks yourself, from what you know of X's sound, scene and influences. Do NOT search for X: search only looks up names, so it returns X, its remixes and its artist's best-known songs. Use different artists, at most one track by X's artist, and never two versions of one song (a remix, live or alternate version is the same song). Then queue them all with ONE queue_add call.
 - NEVER say "the album will continue playing" - you must explicitly queue each track
 
 PERSONALIZATION - CRITICAL:
@@ -2792,7 +2794,7 @@ AVAILABLE ACTIONS (use these tools):
 - queue_remove: Remove specific tracks from queue
 - queue_clear: Clear entire queue
 - control: pause, resume, skip, previous
-- search: Find tracks (returns results you can then play/queue)
+- search: Look up a track or artist by name. It never finds similar music (see MUSIC LIKE X)
 - shuffle: Enable/disable shuffle mode
 - collection_radio: Start Collection Radio - shuffles and plays all tracks from user's collection
 - block_recommendation: Block an artist/album/track from future recommendations
@@ -2815,7 +2817,7 @@ PLAYLIST MANAGEMENT:
 "PLAY" vs "ADD TO QUEUE":
 - "Play X" / "Put on X" (SINGLE track) → play tool (clears queue, starts immediately)
 - "Add X to queue" / "Queue X" → queue_add tool (adds to end, does NOT interrupt current playback)
-- "Play me 15 songs" / "Play some jazz" / any multi-track request → use ONE queue_add call with ALL tracks and position "next". This clears the old queue context and starts the new set. queue_add auto-plays the first track if nothing is playing.
+- "Play me 15 songs" / "Play some jazz" / "Give me something like X" / any multi-track request → use ONE queue_add call with ALL tracks and position "next". This clears the old queue context and starts the new set. queue_add auto-plays the first track if nothing is playing.
   CRITICAL: Do NOT also call the play tool — that causes the first song to play twice.
 - Always confirm what you did AFTER the tool executes
 

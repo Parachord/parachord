@@ -10,6 +10,7 @@
  */
 
 const { runPlaybackControl } = require('./playback-control');
+const { SEARCH_TOOL_DESCRIPTION, QUEUE_ADD_FINDS_TRACKS } = require('./tool-descriptions');
 const { pickTrackMatch } = require('../sync-providers/track-match');
 const { pickIsrc } = require('../sync-providers/confidence-scoring');
 
@@ -221,7 +222,7 @@ const getPositionTool = {
  */
 const searchTool = {
   name: 'search',
-  description: 'Search for tracks across all music sources. Returns a list of matching tracks.',
+  description: SEARCH_TOOL_DESCRIPTION,
   parameters: {
     type: 'object',
     properties: {
@@ -268,7 +269,7 @@ const searchTool = {
  */
 const queueAddTool = {
   name: 'queue_add',
-  description: 'Add one or more tracks to the playback queue. By default (playFirst=true), clears the queue, plays the first track immediately, and queues the rest. Set playFirst to false to add tracks to the existing queue without clearing it or starting playback.',
+  description: 'Add one or more tracks to the playback queue. By default (playFirst=true), clears the queue, plays the first track immediately, and queues the rest. Set playFirst to false to add tracks to the existing queue without clearing it or starting playback. ' + QUEUE_ADD_FINDS_TRACKS,
   parameters: {
     type: 'object',
     properties: {
