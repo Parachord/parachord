@@ -4,6 +4,10 @@
 
 ---
 
+## Home
+
+- **Jump back in shows a playlist you actually played.** When you have no playlist half-finished, its playlist tile now shows the last one you played. Before, it showed whichever of your playlists had changed most recently, so a playlist that updates itself, like a radio station's, appeared there even if you'd never played it.
+
 ## Shuffleupagus
 
 - **"Something like X" gets a real mix.** Ask Shuffleupagus for something like a song and it queues 10 tracks by different artists, with at most one by the artist you named. Before, it often played back the song you named, a remix of it and two of that artist's best-known songs, or listed tracks without queuing them.
