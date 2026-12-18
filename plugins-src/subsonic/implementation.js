@@ -174,18 +174,23 @@ module.exports = {
         };
         // Token auth (Subsonic API >= 1.13): t = md5(password + salt). The
         // plaintext password never appears in a URL.
+        //
+        // "Send the password itself" (settings.switches.sendPassword, off by
+        // default): a server that keeps only a hash of the password (app
+        // passwords, LDAP accounts) can't check that token and answers 41 or 42.
+        // For it the password goes as p=enc:<hex of its UTF-8 bytes>.
         var authParams = function (config) {
+          var user = 'u=' + encodeURIComponent((config && config.username) || '');
+          var password = (config && config.password) || '';
+          var client = '&v=1.16.1&c=parachord';
+          if (config && config.sendPassword === true) {
+            var bytes = unescape(encodeURIComponent(password));
+            var hexed = '';
+            for (var i = 0; i < bytes.length; i++) hexed += ('0' + bytes.charCodeAt(i).toString(16)).slice(-2);
+            return user + '&p=enc:' + hexed + client;
+          }
           var salt = makeSalt();
-          var token = hexmd5(((config && config.password) || '') + salt);
-          return (
-            'u=' +
-            encodeURIComponent((config && config.username) || '') +
-            '&t=' +
-            token +
-            '&s=' +
-            salt +
-            '&v=1.16.1&c=parachord'
-          );
+          return user + '&t=' + hexmd5(password + salt) + '&s=' + salt + client;
         };
         var apiUrl = function (config, endpoint, extra) {
           var base = normalizeBase(config && config.serverUrl);
@@ -756,18 +761,23 @@ module.exports = {
       };
       // Token auth (Subsonic API >= 1.13): t = md5(password + salt). The
       // plaintext password never appears in a URL.
+      //
+      // "Send the password itself" (settings.switches.sendPassword, off by
+      // default): a server that keeps only a hash of the password (app
+      // passwords, LDAP accounts) can't check that token and answers 41 or 42.
+      // For it the password goes as p=enc:<hex of its UTF-8 bytes>.
       var authParams = function (config) {
+        var user = 'u=' + encodeURIComponent((config && config.username) || '');
+        var password = (config && config.password) || '';
+        var client = '&v=1.16.1&c=parachord';
+        if (config && config.sendPassword === true) {
+          var bytes = unescape(encodeURIComponent(password));
+          var hexed = '';
+          for (var i = 0; i < bytes.length; i++) hexed += ('0' + bytes.charCodeAt(i).toString(16)).slice(-2);
+          return user + '&p=enc:' + hexed + client;
+        }
         var salt = makeSalt();
-        var token = hexmd5(((config && config.password) || '') + salt);
-        return (
-          'u=' +
-          encodeURIComponent((config && config.username) || '') +
-          '&t=' +
-          token +
-          '&s=' +
-          salt +
-          '&v=1.16.1&c=parachord'
-        );
+        return user + '&t=' + hexmd5(password + salt) + '&s=' + salt + client;
       };
       var apiUrl = function (config, endpoint, extra) {
         var base = normalizeBase(config && config.serverUrl);
