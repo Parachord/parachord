@@ -1,3 +1,15 @@
+# Parachord (unreleased)
+
+**Release date:** not yet released
+
+---
+
+## Shuffleupagus
+
+- **"Something like X" gets a real mix.** Ask Shuffleupagus for something like a song and it queues 10 tracks by different artists, with at most one by the artist you named. Before, it often played back the song you named, a remix of it and two of that artist's best-known songs, or listed tracks without queuing them.
+
+---
+
 # Parachord v0.9.16
 
 **Release date:** 2026-12-17
