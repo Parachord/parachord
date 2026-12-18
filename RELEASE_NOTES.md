@@ -7,6 +7,7 @@
 ## Shuffleupagus
 
 - **"Something like X" gets a real mix.** Ask Shuffleupagus for something like a song and it queues 10 tracks by different artists, with at most one by the artist you named. Before, it often played back the song you named, a remix of it and two of that artist's best-known songs, or listed tracks without queuing them.
+- **Shuffleupagus works with GPT-6 Luna and other newer GPT models.** With ChatGPT set to GPT-5.5, the GPT-5.6 family, GPT-6 Sol or GPT-6 Luna, Shuffleupagus failed with an error whenever it tried to play or queue something. It comes with an update to the ChatGPT plug-in, which installs itself. Thanks to @SynVisions.
 
 ---
 
