@@ -8,33 +8,9 @@
 
 const APPLE_MUSIC_API_BASE = 'https://api.music.apple.com/v1';
 
-const { pickConfidentMatch } = require('./confidence-scoring');
+const { pickIsrc } = require('./confidence-scoring');
+const { pickLookupMatch } = require('./pick-lookup-match');
 const { failureIsAnswer } = require('./lookup-outcome');
-
-// ISRC of a track, normalized to Apple's expected upper-case form, or null.
-// Walks top-level `track.isrc` first, then every `track.sources[*].isrc`
-// (mirrors the renderer's window.pickTrackIsrc), so a Spotify- or
-// localfiles-resolved track with no top-level ISRC still yields one. Validates
-// the canonical ISRC shape [A-Z]{2}[A-Z0-9]{3}\d{7} so a malformed value never
-// becomes a catalog filter.
-const ISRC_RE = /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/;
-function pickIsrc(track) {
-  const norm = (v) => {
-    if (!v) return null;
-    const s = String(v).toUpperCase().trim();
-    return ISRC_RE.test(s) ? s : null;
-  };
-  const top = norm(track && track.isrc);
-  if (top) return top;
-  const sources = track && track.sources;
-  if (sources && typeof sources === 'object') {
-    for (const key of Object.keys(sources)) {
-      const v = norm(sources[key] && sources[key].isrc);
-      if (v) return v;
-    }
-  }
-  return null;
-}
 
 // The user's Apple Music storefront (e.g. 'gb', 'jp'), so catalog lookups hit
 // the same storefront mobile uses — hardcoding 'us' made desktop + mobile mint
@@ -741,21 +717,22 @@ const AppleMusicSyncProvider = {
         const data = await resp.json();
         const items = data.results?.songs?.data || [];
 
-        // Confidence-gated match (parachord#911 D-Legacy-1) — replaces the
-        // legacy `... || items[0]` that minted the top hit's id with no floor
-        // (e.g. "Intro" by The xx → "Intro" by Alt-J). Drop on sub-floor.
-        const candidates = items.map(item => ({
+        // Never `items[0]` unchecked (parachord#911 D-Legacy-1): that minted the
+        // top hit's id with no floor (e.g. "Intro" by The xx → "Intro" by
+        // Alt-J). Drop when nothing matches.
+        const picked = pickLookupMatch(track, items.map(item => ({
+          id: item.id,
           title: item.attributes?.name,
           artist: item.attributes?.artistName,
-        }));
-        const picked = pickConfidentMatch(track, candidates);
+          album: item.attributes?.albumName,
+          isrc: item.attributes?.isrc,
+        })));
 
         if (picked) {
-          const match = items[picked.index];
           resolved.push({
             ...track,
-            appleMusicId: match.id,
-            appleMusicCatalogId: match.id
+            appleMusicId: picked.id,
+            appleMusicCatalogId: picked.id
           });
         } else {
           unresolved.push({ artist: track.artist, title: track.title });
