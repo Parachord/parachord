@@ -5,6 +5,8 @@
 // new Function) — no shared scope between them; helpers must be embedded per function.
 module.exports = {
   search: async function (query, config) {
+    // A search that didn't work throws. An empty list is saved as YouTube not
+    // having the song, so it is only for a results page with no videos on it.
     try {
       console.log('Searching YouTube for:', query);
       const response = await fetch(
@@ -16,62 +18,76 @@ module.exports = {
         },
       );
       if (!response.ok) {
-        console.error('YouTube search failed:', response.status);
-        return [];
+        const err = new Error('YouTube search refused: ' + response.status);
+        err.status = response.status;
+        throw err;
       }
       const html = await response.text();
-      const results = [];
-      const videoDataMatches = html.matchAll(
-        /"videoId":"([^"]+)","thumbnail".*?"title":\{"runs":\[\{"text":"([^"]+)"\}\].*?"ownerText":\{"runs":\[\{"text":"([^"]+)"/g,
-      );
-      // A video's length is its renderer's lengthText ("3:57", "1:02:03"),
-      // which sits between its videoId and the next video's renderer (today
-      // between title and ownerText, so inside the match above). Live streams
-      // and premieres have none, so their length is unknown (null), never a
-      // made-up 180 that track lists would show as the track's length.
-      const lengthAfter = function (from) {
-        const next = html.indexOf('"videoRenderer":{', from);
-        const end = next === -1 ? Math.min(html.length, from + 20000) : next;
-        const chunk = html.slice(from, end);
-        const at = chunk.indexOf('"lengthText":');
+      // One video at a time: a pattern run over the whole page skips past a
+      // video it can't read and puts the next one's title on this one's id.
+      const videos = html.split('"videoRenderer":{').slice(1);
+      if (videos.length === 0 && html.indexOf('ytInitialData') === -1) {
+        throw new Error('YouTube did not answer with search results');
+      }
+      // The first text run under `key`. The page holds JSON, so text is escaped:
+      // "&" arrives as \u0026, and a title can hold an escaped quote.
+      const textOf = function (video, key) {
+        const at = video.indexOf('"' + key + '":{"runs":[{"text":"');
         if (at === -1) return null;
-        const m = chunk.slice(at, at + 400).match(/"simpleText":"(\d+(?::\d{1,2}){1,2})"/);
+        const m = video.slice(at).match(/"text":("(?:[^"\\]|\\.)*")/);
+        try {
+          return m ? JSON.parse(m[1]) : null;
+        } catch (e) {
+          return null;
+        }
+      };
+      // A video's length is its renderer's lengthText ("3:57", "1:02:03"). Live
+      // streams and premieres have none, so their length is unknown (null),
+      // never a made-up 180 that track lists would show as the track's length.
+      const lengthOf = function (video) {
+        const at = video.indexOf('"lengthText":');
+        if (at === -1) return null;
+        const m = video.slice(at, at + 400).match(/"simpleText":"(\d+(?::\d{1,2}){1,2})"/);
         if (!m) return null;
         const parts = m[1].split(':').map(Number);
         let seconds = 0;
         for (const part of parts) seconds = seconds * 60 + part;
         return seconds > 0 ? seconds : null;
       };
-      let count = 0;
-      for (const match of videoDataMatches) {
-        if (count >= 20) break;
-        const [, videoId, title, channel] = match;
-        if (videoId && title && channel) {
-          results.push({
-            id: `youtube-${videoId}`,
-            title: title,
-            artist: channel,
-            duration: lengthAfter(match.index),
-            sources: ['youtube'],
-            youtubeId: videoId,
-            youtubeUrl: `https://www.youtube.com/watch?v=${videoId}`,
-            thumbnail: `https://i.ytimg.com/vi/${videoId}/default.jpg`,
-            albumArt: `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,
-          });
-          count++;
-        }
+      const results = [];
+      for (const rest of videos) {
+        if (results.length >= 20) break;
+        // The last one runs on to the end of the page.
+        const video = rest.slice(0, 20000);
+        const id = video.match(/^"videoId":"([^"]+)"/);
+        const title = textOf(video, 'title');
+        const channel = textOf(video, 'ownerText');
+        if (!id || !title || !channel) continue;
+        const videoId = id[1];
+        results.push({
+          id: `youtube-${videoId}`,
+          title: title,
+          artist: channel,
+          duration: lengthOf(video),
+          sources: ['youtube'],
+          youtubeId: videoId,
+          youtubeUrl: `https://www.youtube.com/watch?v=${videoId}`,
+          thumbnail: `https://i.ytimg.com/vi/${videoId}/default.jpg`,
+          albumArt: `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,
+        });
       }
       console.log(`Found ${results.length} YouTube results`);
       return results;
     } catch (error) {
       console.error('YouTube search error:', error);
-      return [];
+      throw error;
     }
   },
   resolve: async function (artist, track, album, config) {
-    const query = `${artist} ${track}`;
-    const results = await this.search(query, config);
-    return results[0] || null;
+    // YouTube's results, unfiltered: which one is the track is the app's choice
+    // (parachord#1258 step 2), made by the shared matcher in
+    // sync-providers/resolve-answer.js and track-match.js.
+    return this.search(`${artist} ${track}`, config);
   },
   play: async function (track, config) {
     if (!track.youtubeUrl) {
