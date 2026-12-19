@@ -11,9 +11,8 @@
 //
 // The Bandcamp plugin (plugins-src/bandcamp/implementation.js, resolve) keeps
 // its own copy of this list: plugin functions run isolated and cannot require
-// renderer modules. The SoundCloud and Amazon Music plugins (plugins-src/soundcloud,
-// plugins-src/amazonmusic) have copies too. Keep them all the same, the slash check
-// included (tests/resolver/bandcamp-version-variants.test.js holds them to it).
+// renderer modules. Keep the two the same, the slash check included
+// (tests/resolver/bandcamp-version-variants.test.js holds it to this one).
 
 const VARIANT_WORDS = /\b(live|medley|remix(es|ed)?|rmx|cover(s|ed)?|covering|tribute|karaoke|instrumental|acoustic|demo|rehearsal|unplugged|rework|bootleg|mashup|reprise|edit|jam track|sped up|slowed|in the style of)\b/gi;
 
