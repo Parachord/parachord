@@ -5,7 +5,7 @@
 
 const SPOTIFY_API_BASE = 'https://api.spotify.com/v1';
 
-const { pickConfidentMatch } = require('./confidence-scoring');
+const { pickLookupMatch } = require('./pick-lookup-match');
 
 // Abuse-mode circuit breaker (parachord#956 audit §2b). Carries rate-limit state
 // across calls so a banned client_id isn't re-hammered every cycle. main.js wires
@@ -945,29 +945,28 @@ const SpotifySyncProvider = {
 
       try {
         const query = `track:"${track.title}" artist:"${track.artist}"`;
+        // 10 is the most Spotify allows (since February 2026); fewer can leave
+        // out the copy on the album asked for.
         const result = await spotifyRequest(
-          `/search?q=${encodeURIComponent(query)}&type=track&limit=5`,
+          `/search?q=${encodeURIComponent(query)}&type=track&limit=10`,
           token
         );
 
         const items = result.tracks?.items || [];
-        // Confidence-gated match (parachord#911 D-Legacy-1). The legacy
-        // `... || items[0]` minted the top search hit's URI with no floor when
-        // no exact match existed — writing a wrong-song URI (e.g. "Intro" by
-        // The xx → "Intro" by Alt-J) that then stuck fleet-wide via provider-ID
-        // equality. Route every candidate through the same scoreConfidence gate
-        // mobile uses (≥ MIN_CONFIDENCE_THRESHOLD); drop on sub-floor.
-        const candidates = items.map(item => ({
+        // Never `items[0]` unchecked (parachord#911 D-Legacy-1): that minted the
+        // top search hit's URI with no floor when nothing matched, a wrong-song
+        // URI (e.g. "Intro" by The xx → "Intro" by Alt-J) that then stuck
+        // fleet-wide via provider-ID equality. Drop when nothing matches.
+        const picked = pickLookupMatch(track, items.map(item => ({
+          uri: item.uri,
           title: item.name,
           artist: (item.artists || []).map(a => a.name).join(', '),
-        }));
-        const picked = pickConfidentMatch(track, candidates);
+          album: item.album?.name,
+          isrc: item.external_ids?.isrc,
+        })));
 
         if (picked) {
-          resolved.push({
-            ...track,
-            spotifyUri: items[picked.index].uri
-          });
+          resolved.push({ ...track, spotifyUri: picked.uri });
         } else {
           unresolved.push({ artist: track.artist, title: track.title });
         }
