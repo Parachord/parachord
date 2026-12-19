@@ -1,5 +1,9 @@
 /**
- * Which SoundCloud search result the plugin's resolve plays (#1306). It took
+ * Which SoundCloud upload plays (#1306). From 1.4.0 the plug-in hands over the
+ * uploads that are the artist's and the app picks among them (parachord#1740),
+ * so these run both halves: the plug-in's resolve, then pickResolveAnswer.
+ *
+ * Why the rule exists: resolve took
  * the first result, so Ramones "Judy Is a Punk" resolved to the preview-only
  * "1975 Demo"; matching by containment took "ROTD-Ep100 Judy Is a Punk" by
  * "Ramones of the Day", a 29-minute podcast. The result lists are SoundCloud's,
@@ -10,21 +14,23 @@ const fs = require('fs');
 const path = require('path');
 
 const axe = JSON.parse(fs.readFileSync(path.join(__dirname, '../../plugins/soundcloud.axe'), 'utf8'));
+const { pickResolveAnswer } = require('../../sync-providers/resolve-answer');
 const resolveFn = new Function('return ' + axe.implementation.resolve)();
 
 // A row the way the plugin's search maps it.
-const sc = (title, user, { access = 'playable', streamable = true } = {}) => ({
+const sc = (title, user, { access = 'playable', streamable = true, album } = {}) => ({
   title,
   artist: user,
+  album,
   soundcloudUrl: `https://soundcloud.com/${encodeURIComponent(user)}/${encodeURIComponent(title)}`,
   streamable: streamable && access !== 'blocked',
   limitedPlayback: !!access && access !== 'playable',
 });
 
-const resolveWith = async (results, artist, title) => {
+const resolveWith = async (results, artist, title, album = '') => {
   const queries = [];
-  const hit = await resolveFn.call({ search: async (q) => { queries.push(q); return results; } }, artist, title, '', {});
-  return { hit, queries };
+  const rows = await resolveFn.call({ search: async (q) => { queries.push(q); return results; } }, artist, title, album, {});
+  return { rows, hit: pickResolveAnswer(rows, { artist, title, album }), queries };
 };
 
 const judyResults = [
@@ -52,8 +58,8 @@ describe('SoundCloud resolve', () => {
   test('neither the preview-only demo nor a podcast whose uploader contains the artist\'s name', async () => {
     const { hit } = await resolveWith(judyResults, 'Ramones', 'Judy Is a Punk');
     expect(hit.soundcloudUrl).toBe(judyResults[1].soundcloudUrl);
-    // Reported as the upload's own artist and title, so the confidence gate scores it.
-    expect(hit.artist).toBe('The Ramones');
+    // Reported as the artist's, with the song's own title, so the app can rank it.
+    expect(hit.artist).toBe('Ramones');
     expect(hit.title).toBe('Judy Is A Punk');
     // The search row itself is left alone.
     expect(judyResults[1].artist).toBe('xander_90');
@@ -68,13 +74,13 @@ describe('SoundCloud resolve', () => {
   test('the artist\'s own upload comes first', async () => {
     const own = sc('Judy Is a Punk', 'Ramones');
     const { hit } = await resolveWith([sc('The Ramones - Judy Is A Punk', 'xander_90'), own], 'Ramones', 'Judy Is a Punk');
-    expect(hit).toBe(own);
+    expect(hit.soundcloudUrl).toBe(own.soundcloudUrl);
   });
 
   test('a playable demo by the artist still plays when it is the only match', async () => {
     const demo = sc('Judy Is A Punk (1975 Demo)', 'Ramones');
     const { hit } = await resolveWith([sc('ROTD-Ep100 Judy Is a Punk', 'Ramones of the Day'), demo], 'Ramones', 'Judy Is a Punk');
-    expect(hit).toBe(demo);
+    expect(hit.soundcloudUrl).toBe(demo.soundcloudUrl);
   });
 
   test('with nothing by the artist there is no SoundCloud source', async () => {
@@ -83,29 +89,65 @@ describe('SoundCloud resolve', () => {
       sc('Judy Is A Punk', 'RAMONOS (Ramones Tribute)'),
       sc('Judy Is A Punk (1975 Demo)', 'Ramones', { access: 'preview' }),
     ];
-    expect((await resolveWith(only, 'Ramones', 'Judy Is a Punk')).hit).toBeNull();
+    expect((await resolveWith(only, 'Ramones', 'Judy Is a Punk')).rows).toEqual([]);
   });
 
   test('tracks that cannot be played are never picked', async () => {
     const blocked = sc('Judy Is a Punk', 'Ramones', { access: 'blocked' });
     const notStreamable = sc('Judy Is a Punk', 'Ramones', { streamable: false });
-    expect((await resolveWith([blocked, notStreamable], 'Ramones', 'Judy Is a Punk')).hit).toBeNull();
+    expect((await resolveWith([blocked, notStreamable], 'Ramones', 'Judy Is a Punk')).rows).toEqual([]);
   });
 
-  test('without a target the first playable track is picked', async () => {
-    const first = sc('A', 'B');
-    expect((await resolveWith([sc('P', 'Q', { access: 'preview' }), first], '', '')).hit).toBe(first);
+  test('with no artist asked for, no upload is the artist\'s', async () => {
+    expect((await resolveWith([sc('A', 'B'), sc('C', '')], '', '')).rows).toEqual([]);
+    expect((await resolveWith([sc('A', '!!!')], '???', 'A')).rows).toEqual([]);
+  });
+
+  test('every upload by the artist is handed over, own uploads first, for the app to pick', async () => {
+    const { rows } = await resolveWith([
+      sc('The Ramones - Judy Is A Punk', 'xander_90'),
+      sc('Judy Is a Punk (Live)', 'Ramones'),
+      sc('Blitzkrieg Bop', 'Ramones'),
+      sc('PEARS - Judy Is a Punk', 'PEARS'),
+    ], 'Ramones', 'Judy Is a Punk');
+    expect(rows.map((r) => [r.artist, r.title])).toEqual([
+      ['Ramones', 'Judy Is a Punk (Live)'],
+      ['Ramones', 'Blitzkrieg Bop'],
+      ['Ramones', 'Judy Is A Punk'],
+    ]);
+  });
+
+  test('a label is not an album: it never puts the artist\'s own upload below a fan\'s', async () => {
+    const own = sc('Judy Is a Punk', 'Ramones', { album: 'Sire Records' });
+    const { hit, rows } = await resolveWith([sc('Ramones - Judy Is a Punk', 'xander_90'), own], 'Ramones', 'Judy Is a Punk', 'Ramones');
+    expect(hit.soundcloudUrl).toBe(own.soundcloudUrl);
+    expect(rows.every((r) => r.album === undefined)).toBe(true);
+    expect(own.album).toBe('Sire Records');
+  });
+
+  test.each([['Beatles', 'The Beatles'], ['The Beatles', 'Beatles']])('asked for %s, the plain song by %s beats a longer version above it', async (asked, credited) => {
+    const song = sc(`${credited} - Her Majesty`, 'Lucas Whitehead');
+    const { hit } = await resolveWith([sc(`${credited} - Her Majesty (Long Version)`, 'J.J.'), song], asked, 'Her Majesty');
+    expect(hit.soundcloudUrl).toBe(song.soundcloudUrl);
+  });
+
+  test('a tribute or karaoke uploader naming the artist is not the artist', async () => {
+    const only = [sc('Ramones - Judy Is a Punk', 'RAMONOS (Ramones Tribute)'), sc('Ramones - Judy Is a Punk', 'Karaoke Hits')];
+    expect((await resolveWith(only, 'Ramones', 'Judy Is a Punk')).rows).toEqual([]);
+    // Unless that is who was asked for.
+    const band = sc('Judy Is a Punk', 'Ramones Tribute');
+    expect((await resolveWith([band], 'Ramones Tribute', 'Judy Is a Punk')).hit.soundcloudUrl).toBe(band.soundcloudUrl);
   });
 
   test('a medley by the artist loses to the song', async () => {
     const song = sc('Her Majesty', 'The Beatles');
     const { hit } = await resolveWith([sc('Golden Slumbers/Carry That Weight/The End/Her Majesty', 'The Beatles'), song], 'The Beatles', 'Her Majesty');
-    expect(hit).toBe(song);
+    expect(hit.soundcloudUrl).toBe(song.soundcloudUrl);
   });
 
   test('no results is no match, and the query is "artist title"', async () => {
-    const { hit, queries } = await resolveWith([], 'Ramones', 'Judy Is a Punk');
-    expect(hit).toBeNull();
+    const { rows, queries } = await resolveWith([], 'Ramones', 'Judy Is a Punk');
+    expect(rows).toEqual([]);
     expect(queries).toEqual(['Ramones Judy Is a Punk']);
   });
 
@@ -165,8 +207,14 @@ describe('SoundCloud search', () => {
 });
 
 describe('capabilities.resolvePicks', () => {
+  // Still needed with a list: without it the play-time resolve picks among
+  // search's rows, which the uploader rule hasn't seen.
   test('SoundCloud declares it', () => {
     expect(axe.capabilities.resolvePicks).toBe(true);
+  });
+
+  test('the manifest asks for the first apps that accept a list', () => {
+    expect(axe.manifest.minAppVersion).toEqual({ desktop: '0.9.15', android: '0.9.14', ios: '0.3.1' });
   });
 
   test('the play-time resolve calls the plugin\'s resolve instead of choosing among its search results', () => {

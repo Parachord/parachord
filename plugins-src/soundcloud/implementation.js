@@ -46,20 +46,20 @@ module.exports = {
     return results;
   },
   resolve: async function (artist, track, album, config) {
-    // The search result to play (#1306). SoundCloud is mostly fan uploads, so a
-    // result counts as the requested artist's only when:
+    // The uploads that are the requested artist's (#1306); which one is the
+    // track is the app's choice (parachord#1740), made by the shared matcher in
+    // sync-providers/resolve-answer.js and track-match.js. SoundCloud is mostly
+    // fan uploads, and whose upload a result is can only be told here:
     // - its uploader IS the artist (names equal, a leading "The" aside), or
-    // - its title is an "Artist - Title" upload naming the artist; the result
-    //   then reports that artist and title, so the confidence gate scores it.
+    // - its title is an "Artist - Title" upload naming the artist, by someone
+    //   who isn't a tribute, cover or karaoke act.
     // Containment isn't enough: "Ramones of the Day" contains "Ramones", and its
-    // "ROTD-Ep100 Judy Is a Punk" is a 29-minute podcast. Among those, the
-    // artist's own uploads first, then: the exact title, a title that isn't
-    // another version, another version. With none, no SoundCloud source, never
-    // the top result, which the gate's artist containment would accept.
+    // "ROTD-Ep100 Judy Is a Punk" is a 29-minute podcast. The artist's own
+    // uploads come first, the app's tie-break between equal matches.
     // Only tracks the widget will play: streamable, not preview or blocked.
-    // Same rule as mobile's pickSoundCloudTrack (parachord-mobile#597); keep the
-    // two the same. capabilities.resolvePicks has the host's play-time resolve
-    // call this instead of choosing among search results itself.
+    // Mobile's pickSoundCloudTrack (parachord-mobile#597) decides whose upload
+    // it is the same way. capabilities.resolvePicks has the host's play-time
+    // resolve call this: search's rows haven't been through this check.
     // This .axe also runs in the mobile JS runtime, so no property-escape
     // literal, which would stop the whole function parsing on an engine
     // without them.
@@ -69,91 +69,39 @@ module.exports = {
       MARKS = new RegExp('\\p{M}', 'gu');
       NON_ALNUM = new RegExp('[^\\p{L}\\p{N}]', 'gu');
     } catch (e) {}
-    var fold = function (s) {
-      s = (s || '').toString().toLowerCase();
-      if (typeof s.normalize === 'function') s = s.normalize('NFKD');
-      return s.replace(MARKS, '');
-    };
-    var norm = function (s) {
-      return fold(s).replace(NON_ALNUM, '');
-    };
-    var contains = function (a, b) {
-      return !!a && !!b && (a.indexOf(b) !== -1 || b.indexOf(a) !== -1);
-    };
-    var TITLE_CREDIT = / *[(\[] *(?:feat|ft|featuring)[. ][^)\]]*[)\]] *$/i;
-    // The title half of the platform's gate (validateResolvedTrack).
-    var titlesMatch = function (a, b) {
-      if (contains(norm(a), norm(b))) return true;
-      var bare = norm(fold(a).replace(TITLE_CREDIT, ''));
-      return !!bare && bare === norm(fold(b).replace(TITLE_CREDIT, ''));
-    };
     var withoutLeadingThe = function (name) {
-      var n = norm(name);
+      var n = (name || '').toString().toLowerCase();
+      if (typeof n.normalize === 'function') n = n.normalize('NFKD');
+      n = n.replace(MARKS, '').replace(NON_ALNUM, '');
       return n.indexOf('the') === 0 ? n.slice(3) : n;
     };
-    var VARIANT =
-      /\b(live|medley|remix(es|ed)?|rmx|cover(s|ed)?|covering|tribute|karaoke|instrumental|acoustic|demo|rehearsal|unplugged|rework|bootleg|mashup|reprise|edit|jam track|sped up|slowed|in the style of)\b/gi;
-    var hasVariant = function (s, target) {
-      var words = (s || '').toString().match(VARIANT) || [];
-      var t = (target || '').toString().toLowerCase();
-      for (var w = 0; w < words.length; w++) {
-        if (t.indexOf(words[w].toLowerCase()) === -1) return true;
-      }
-      return false;
-    };
-    var joinsSongs = function (title) {
-      if ((track || '').toString().indexOf('/') !== -1) return false;
-      var s = (title || '').toString().toLowerCase();
-      var a = (artist || '').toString().toLowerCase();
-      if (a.indexOf('/') !== -1) s = s.split(a).join(' ');
-      s = s.replace(/\bw\/\s*/g, ' ');
-      return /[^\s\d]\s*\/\s*[^\s\d]/.test(s);
-    };
-    var isVariant = function (title, uploader) {
-      return hasVariant(title, track) || hasVariant(uploader, artist) || joinsSongs(title);
-    };
+    var COVER_ACT = /\b(covers?|covering|tribute|karaoke|instrumentals?)\b/i;
 
     var results = await this.search(((artist || '') + ' ' + (track || '')).trim(), config);
-    var playable = (results || []).filter(function (r) {
-      return !!r && r.streamable && !r.limitedPlayback;
-    });
-    if (!artist || !track || !String(artist).trim() || !String(track).trim()) return playable[0] || null;
-
     var artistKey = withoutLeadingThe(artist);
+    // A name with no letters or digits would equal every other such name.
+    if (!artistKey) return [];
+    // The artist's, so credited as asked: "The Ramones" isn't an exact match
+    // for "Ramones" to the app. No album: SoundCloud has only a label, which the
+    // app would take for a different album and rank below a fan's copy.
+    var credited = function (row, title) {
+      return Object.assign({}, row, { artist: artist, title: title, album: undefined });
+    };
     var own = [];
     var named = [];
-    for (var i = 0; i < playable.length; i++) {
-      var r = playable[i];
-      if (!r.title) continue;
-      var pick = null;
+    for (var i = 0; i < results.length; i++) {
+      var r = results[i];
+      if (!r || !r.title || !r.streamable || r.limitedPlayback) continue;
       if (withoutLeadingThe(r.artist) === artistKey) {
-        pick = { result: r, title: r.title };
-        if (titlesMatch(pick.title, track)) own.push(pick);
+        own.push(credited(r, r.title));
         continue;
       }
       var dash = r.title.indexOf(' - ');
       if (dash <= 0 || withoutLeadingThe(r.title.slice(0, dash)) !== artistKey) continue;
-      pick = { result: r, artist: r.title.slice(0, dash).trim(), title: r.title.slice(dash + 3).trim() };
-      if (titlesMatch(pick.title, track)) named.push(pick);
+      if (COVER_ACT.test(r.artist || '') && !COVER_ACT.test(artist)) continue;
+      named.push(credited(r, r.title.slice(dash + 3).trim()));
     }
-    var candidates = own.concat(named);
-    var target = norm(track);
-    var found = null;
-    var c;
-    for (c = 0; c < candidates.length && !found; c++) {
-      if (norm(candidates[c].title) === target && !isVariant(candidates[c].title, candidates[c].result.artist)) found = candidates[c];
-    }
-    for (c = 0; c < candidates.length && !found; c++) {
-      if (!isVariant(candidates[c].title, candidates[c].result.artist)) found = candidates[c];
-    }
-    if (!found) found = candidates[0] || null;
-    if (!found) return null;
-    if (!found.artist) return found.result;
-    var out = {};
-    for (var k in found.result) out[k] = found.result[k];
-    out.artist = found.artist;
-    out.title = found.title;
-    return out;
+    return own.concat(named);
   },
   lookupUrl: async function (url, config) {
     // Without a sign-in the API can't be asked, but SoundCloud's public
