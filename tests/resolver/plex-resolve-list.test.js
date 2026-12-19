@@ -153,6 +153,25 @@ describe('plex resolve: how it asks', () => {
     expect(queries).toEqual([]);
   });
 
+  // A library labels a track its own way, and the live search finds it by the
+  // bare title. Once the index was ready the same track was "not found".
+  test.each([
+    'Judy Is a Punk - 2016 Remaster',
+    'Judy Is a Punk (2016 Remaster)',
+    'Judy Is a Punk [Mono]',
+    'Judy Is a Punk (feat. Nobody) - 2016 Remaster',
+  ])('a ready index finds "%s" by its bare title, as the live search does', async (title) => {
+    await indexed([meta('Ramones', title, 'Ramones')]);
+    expect((await pick('Ramones', 'Judy Is a Punk')).title).toBe(title);
+  });
+
+  test('the index offers a labelled copy beside the plain one, once each, and the app takes the plain one', async () => {
+    await indexed([meta('Ramones', 'Judy Is a Punk (Live)', 'It’s Alive'), meta('Ramones', 'Judy Is a Punk', 'Ramones')]);
+    expect((await resolve('Ramones', 'Judy Is a Punk')).map((t) => t.title)).toEqual(['Judy Is a Punk (Live)', 'Judy Is a Punk']);
+    expect((await pick('Ramones', 'Judy Is a Punk')).title).toBe('Judy Is a Punk');
+    expect((await pick('Ramones', 'Judy Is a Punk (Live)')).title).toBe('Judy Is a Punk (Live)');
+  });
+
   // What the plug-in's own artist rule let through or lost, now the app's call.
   test.each(ARTIST_CREDIT_VECTORS)(
     'behind a wrong result, %s / %s takes %s / %s exactly when the gate accepts it',
@@ -163,6 +182,74 @@ describe('plex resolve: how it asks', () => {
       expect(picked && [picked.artist, picked.title]).toEqual(accepted ? [resultArtist, resultTitle] : null);
     },
   );
+});
+
+// An empty answer is saved as "not on Plex", so a server that couldn't be asked
+// has to fail instead (playback.md "No resolver holds a row"; parachord#1783).
+describe('plex resolve when a server can’t be asked', () => {
+  const second = { ...library('5'), serverId: 'srv2', serverName: 'Cellar', connections: ['http://192.168.1.6:32400'] };
+  const BOTH = { libraries: [library('3'), second] };
+  beforeEach(() => { jest.spyOn(console, 'error').mockImplementation(() => {}); });
+
+  // `broken(url)` decides which requests fail, and how.
+  function breaking(broken, rows = [STUDIO]) {
+    server(rows);
+    const answer = global.window.electron.plex.fetch;
+    const urls = [];
+    global.window.electron.plex.fetch = async (url, options) => {
+      urls.push(url);
+      const how = broken(url);
+      if (how === 'throws') throw new Error('network down');
+      if (how) return { ok: false, status: how === true ? 0 : how, text: '' };
+      return answer(url, options);
+    };
+    return urls;
+  }
+
+  test('it fails, and so do the next lookups, with no more requests', async () => {
+    const urls = breaking(() => true);
+    await expect(resolve('Katatonia', 'Leaders')).rejects.toThrow('Attic could not be reached');
+    const asked = urls.length;
+    await expect(resolve('Katatonia', 'My Twin')).rejects.toThrow('Attic could not be reached');
+    expect(urls).toHaveLength(asked);
+  });
+
+  test.each([['refuses the search', 500], ['drops the request', true], ['throws', 'throws']])('it fails when the server %s', async (_l, how) => {
+    breaking((url) => url.includes('/hubs/search') && how);
+    await expect(resolve('Katatonia', 'Leaders')).rejects.toThrow(/Plex search failed/);
+  });
+
+  test('a server that goes away is looked for again at the next lookup, not after five minutes', async () => {
+    let off = false;
+    const urls = breaking(() => off);
+    expect(await resolve('Katatonia', 'Leaders')).toHaveLength(1);
+    off = true;
+    await expect(resolve('Katatonia', 'Leaders')).rejects.toThrow(/Plex search failed/);
+    const before = urls.length;
+    await expect(resolve('Katatonia', 'Leaders')).rejects.toThrow('could not be reached');
+    expect(urls.slice(before).every((u) => u.includes('/identity'))).toBe(true);
+  });
+
+  test('a match on the server that answers still counts', async () => {
+    breaking((url) => url.startsWith('http://192.168.1.6'));
+    expect((await resolve('Katatonia', 'Leaders', null, BOTH)).map((t) => t.album)).toEqual(['The Great Cold Distance']);
+  });
+
+  test('nothing on the one that answers is not "not on Plex" while the other is away', async () => {
+    breaking((url) => url.startsWith('http://192.168.1.6'), []);
+    await expect(resolve('Katatonia', 'Leaders', null, BOTH)).rejects.toThrow('Cellar could not be reached');
+  });
+
+  test('one search failing does not lose what the other found', async () => {
+    breaking((url) => /query=Leaders&/.test(url) && 500);
+    expect(await resolve('Katatonia', 'Leaders')).toHaveLength(1);
+  });
+
+  test('the message holds no token or address', async () => {
+    breaking(() => true);
+    const err = await resolve('Katatonia', 'Leaders').catch((e) => e);
+    expect(err.message).not.toMatch(/TOKEN|192\.168/);
+  });
 });
 
 test('declares the first versions that accept a list', () => {

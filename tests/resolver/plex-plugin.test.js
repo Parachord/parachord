@@ -227,11 +227,53 @@ describe('finding a reachable connection', () => {
     expect(Date.now() - started).toBeLessThan(250);
   });
 
-  test('no connection answering gives null, and nothing is cached', async () => {
-    fakeServers({ [LAN]: { ok: false }, [RELAY]: { ok: false } });
-    await expect(baseUrl(serverWith([LAN, RELAY]))).resolves.toBeNull();
-    expect(global.window._plexBaseCache.srv1).toBeUndefined();
-    expect(global.window._plexBaseProbes.srv1).toBeUndefined();
+  // parachord#1783: with the server off, every track lookup waited out the
+  // probe's 6 s again, so a 10-track mix took minutes.
+  describe('no connection answering', () => {
+    let now;
+    beforeEach(() => { now = 1_000_000; jest.spyOn(Date, 'now').mockImplementation(() => now); });
+    afterEach(() => { jest.restoreAllMocks(); });
+
+    test('gives null, and is remembered for 45 seconds without asking again', async () => {
+      const calls = fakeServers({ [LAN]: { ok: false }, [RELAY]: { ok: false } });
+      const server = serverWith([LAN, RELAY]);
+      await expect(baseUrl(server)).resolves.toBeNull();
+      expect(global.window._plexBaseProbes.srv1).toBeUndefined();
+      now += 44_000;
+      await expect(baseUrl(server)).resolves.toBeNull();
+      expect(calls).toHaveLength(2);
+      now += 2_000;
+      await baseUrl(server);
+      expect(calls).toHaveLength(4);
+    });
+
+    test('a server that comes back is found after that, and kept for its five minutes', async () => {
+      const answers = { [LAN]: { ok: false } };
+      const calls = fakeServers(answers);
+      const server = serverWith([LAN]);
+      await expect(baseUrl(server)).resolves.toBeNull();
+      answers[LAN] = { ok: true };
+      now += 46_000;
+      await expect(baseUrl(server)).resolves.toBe(LAN);
+      now += 200_000;
+      await expect(baseUrl(server)).resolves.toBe(LAN);
+      expect(calls).toHaveLength(2);
+    });
+
+    test('new addresses for the server are tried at once', async () => {
+      fakeServers({ [LAN]: { ok: false }, [RELAY]: { ok: true } });
+      await expect(baseUrl(serverWith([LAN]))).resolves.toBeNull();
+      await expect(baseUrl(serverWith([LAN, RELAY]))).resolves.toBe(RELAY);
+    });
+
+    test('looking for servers (sign-in, the settings panel) asks again', async () => {
+      const answers = { [LAN]: { ok: false } };
+      fakeServers(answers);
+      await expect(baseUrl(serverWith([LAN]))).resolves.toBeNull();
+      answers[LAN] = { ok: true };
+      await expect(plex._baseUrl(serverWith([LAN]), true)).resolves.toBe(LAN);
+      expect(plex.discoverLibraries.toString()).toContain('self._baseUrl(server, true)');
+    });
   });
 
   test('callers during a probe share it, and later ones use the cache', async () => {

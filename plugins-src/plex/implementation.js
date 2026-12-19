@@ -50,14 +50,22 @@ module.exports = {
   },
 
   // A reachable connection for a server, probed concurrently and cached for
-  // five minutes. Callers that arrive during a probe share it.
-  _baseUrl: async function (server) {
+  // five minutes. Callers that arrive during a probe share it. No connection
+  // answering is remembered too, for 45 seconds: each probe waits up to 6 s,
+  // and every track lookup with the server off used to wait again
+  // (parachord#1783). `retry` (looking for servers) and a changed connection
+  // list ask at once.
+  _baseUrl: async function (server, retry) {
     if (!server) return null;
-    if (!window._plexBaseCache) window._plexBaseCache = {};
-    if (!window._plexBaseProbes) window._plexBaseProbes = {};
-    var cached = window._plexBaseCache[server.serverId];
-    if (cached && (Date.now() - cached.ts) < 300000) return cached.baseUrl;
-    if (window._plexBaseProbes[server.serverId]) return window._plexBaseProbes[server.serverId];
+    // Held locally: a probe that ends after a sign-out (clearIndex) writes to
+    // the caches it started with, not the next account's.
+    var cache = window._plexBaseCache || (window._plexBaseCache = {});
+    var probes = window._plexBaseProbes || (window._plexBaseProbes = {});
+    var cached = cache[server.serverId];
+    var addresses = (server.connections || []).join(' ');
+    if (cached && cached.baseUrl && (Date.now() - cached.ts) < 300000) return cached.baseUrl;
+    if (cached && !cached.baseUrl && !retry && cached.addresses === addresses && (Date.now() - cached.ts) < 45000) return null;
+    if (probes[server.serverId]) return probes[server.serverId];
     var conns = (server.connections || []).map(function (c) { return String(c).replace(/\/$/, ''); });
     if (!conns.length) return null;
     var self = this;
@@ -68,11 +76,11 @@ module.exports = {
       }).then(function (r) { return !!(r && r.ok); });
     };
     var running = this._firstReachable(conns, isUp).then(function (base) {
-      if (base && window._plexBaseCache) window._plexBaseCache[server.serverId] = { baseUrl: base, ts: Date.now() };
-      if (window._plexBaseProbes) delete window._plexBaseProbes[server.serverId];
+      cache[server.serverId] = { baseUrl: base, addresses: addresses, ts: Date.now() };
+      delete probes[server.serverId];
       return base;
     });
-    window._plexBaseProbes[server.serverId] = running;
+    probes[server.serverId] = running;
     return running;
   },
 
@@ -221,6 +229,10 @@ module.exports = {
     };
     window._plexIndex[key] = entry;
     var stripFeat = function (s) { return (s || '').replace(/[([]\s*(feat|ft|featuring|with)\b[^)\]]*[)\]]/ig, '').replace(/\s{2,}/g, ' ').trim(); };
+    // The title without the label after it ("- 2016 Remaster", "(Live)"), so
+    // the index finds a labelled copy by the bare title, as the server's own
+    // search does. Which copy plays is the app's choice.
+    var unlabelled = function (s) { return s.replace(/(?:\s+[-–—]\s+[^-–—]+|\s*[([][^)\]]*[)\]])\s*$/, ''); };
     var norm = function (s) { return (s || '').toString().toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]/gu, ''); };
     try {
       var base = await this._baseUrl(server);
@@ -242,6 +254,7 @@ module.exports = {
           var tk = {};
           tk[norm(trk.title)] = 1;
           tk[norm(stripFeat(trk.title))] = 1;
+          tk[norm(unlabelled(stripFeat(trk.title)))] = 1;
           for (var nk in tk) { if (nk) { (entry.byTitle[nk] = entry.byTitle[nk] || []).push(trk); } }
         }
         entry.scanned += meta.length;
@@ -429,7 +442,7 @@ module.exports = {
           libraries: [],
           reachable: false
         };
-        var base = await self._baseUrl(server);
+        var base = await self._baseUrl(server, true);
         if (base) {
           server.reachable = true;
           try {
@@ -458,6 +471,9 @@ module.exports = {
     }
   },
 
+  // Nothing found is an empty list only when every server answered: the app
+  // saves an empty answer as "not on Plex", so a server that couldn't be asked
+  // fails the search instead, unless another one found something.
   search: async function (query, config) {
     var libs = (config && config.libraries) || [];
     if (!libs.length) return [];
@@ -484,14 +500,20 @@ module.exports = {
     }
     var ids = Object.keys(byServer);
     var results = [];
+    var failure = null;
     for (var s = 0; s < ids.length; s++) {
       var server = byServer[ids[s]];
       var base = await self._baseUrl(server);
-      if (!base) continue;
+      if (!base) {
+        failure = failure || new Error('Plex search failed: ' + (server.serverName || 'a server') + ' could not be reached');
+        continue;
+      }
+      var status = 0;
       try {
         var url = base + '/hubs/search?query=' + encodeURIComponent(query) + '&limit=50&includeGuids=1&X-Plex-Token=' + encodeURIComponent(server.accessToken);
         var resp = await self._fetch(url, { headers: { 'Accept': 'application/json' } });
-        if (!resp.ok) { console.error('Plex search failed:', resp.status, 'on', server.serverName); continue; }
+        status = resp.status;
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
         var data = await resp.json();
         var container = data.MediaContainer;
         if (!container || !container.Hub) continue;
@@ -504,8 +526,16 @@ module.exports = {
             results.push(self._mapTrack(t, server, base));
           }
         }
-      } catch (e) { console.error('Plex search error on', server.serverName, e); }
+      } catch (e) {
+        console.error('Plex search error on', server.serverName, e);
+        failure = failure || new Error('Plex search failed: ' + (server.serverName || 'a server') + (status ? ' answered HTTP ' + status : ' did not answer'));
+        // No answer at all: the address may be gone (the laptop left home), so
+        // the next call looks for one that works rather than waiting on it.
+        var kept = window._plexBaseCache && window._plexBaseCache[server.serverId];
+        if (!status && kept && kept.baseUrl === base) kept.ts = 0;
+      }
     }
+    if (!results.length && failure) throw failure;
     if (results.length > 0) {
       var withMb = results.filter(function (r) { return r.mbid || r.isrc; }).length;
       var withGuid = results.filter(function (r) { return r.plexGuid; }).length;
@@ -552,11 +582,16 @@ module.exports = {
       if (!q || asked[k]) return false;
       return (asked[k] = true);
     });
-    var lists = await Promise.all(queries.map(function (q) { return self.search(q, config); }));
-    return [].concat.apply([], lists).filter(function (r) {
+    var failure = null;
+    var lists = await Promise.all(queries.map(function (q) {
+      return self.search(q, config).catch(function (e) { failure = failure || e; return []; });
+    }));
+    var results = [].concat.apply([], lists).filter(function (r) {
       if (found[r.id]) return false;
       return (found[r.id] = true);
     });
+    if (!results.length && failure) throw failure;
+    return results;
   },
 
   // Stream URL for a track: the server's token and connections come from the
