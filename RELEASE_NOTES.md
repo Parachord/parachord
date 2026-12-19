@@ -17,6 +17,11 @@
 
 - **Playback Quality has clearer names.** The top tier is now Ultra (it was HD), and Data saver is now Low, the same as on Parachord for Android. Your setting doesn't change.
 - **Apple Music plays the version from the album you picked.** When a song is on both a studio album and a live one, Parachord now uses the album to choose. Before, it could play the live recording because Apple listed it first. It comes with an update to the Apple Music plug-in, which installs itself.
+- **Spotify does the same.** It uses the album to choose between a studio and a live version, where it used to play whichever Spotify listed first. It comes with an update to the Spotify plug-in, which installs itself.
+
+## Playlists
+
+- **Syncing a playlist adds the right version of each song.** When Parachord sends a playlist to Spotify or Apple Music and has to look a song up there, it now uses the album to choose. Before, a live version could end up in your playlist in place of the studio one. Songs already in your playlists don't change.
 
 ## Your music server
 
