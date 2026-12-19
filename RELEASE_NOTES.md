@@ -18,6 +18,8 @@
 - **Playback Quality has clearer names.** The top tier is now Ultra (it was HD), and Data saver is now Low, the same as on Parachord for Android. Your setting doesn't change.
 - **Apple Music plays the version from the album you picked.** When a song is on both a studio album and a live one, Parachord now uses the album to choose. Before, it could play the live recording because Apple listed it first. It comes with an update to the Apple Music plug-in, which installs itself.
 - **Spotify does the same.** It uses the album to choose between a studio and a live version, where it used to play whichever Spotify listed first. It comes with an update to the Spotify plug-in, which installs itself.
+- **YouTube finds more songs.** When someone else's upload came first, Parachord stopped there and found nothing; now it carries on to the artist's own video. Artists with "&" in their name, like Simon & Garfunkel, are found too. It comes with an update to the YouTube plug-in, which installs itself.
+- **Parachord finds more of your own music files.** A file tagged "Simon & Garfunkel" now matches a song listed as "Simon and Garfunkel", and one tagged with only the main artist matches a song with a guest. If you have both a studio and a live copy, the album decides which one plays.
 
 ## Playlists
 
