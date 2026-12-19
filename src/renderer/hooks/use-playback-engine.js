@@ -37,7 +37,7 @@
 // declaration position in the first place).
 
 const { pickTrackMatch } = require('../../../sync-providers/track-match');
-const { pickResolveAnswer } = require('../../../sync-providers/resolve-answer');
+const { resolveAndPick, confirmPick } = require('../../../sync-providers/resolve-answer');
 const { sourceBlockId } = require('../lib/bad-match-report');
 const { isPlayableSource } = require('../lib/playable-source');
 const { sourceSwitchMarker, switchFailedMessage, replayTrackForSwitch, heldTrackForSwitch } = require('../lib/source-switch');
@@ -1504,9 +1504,10 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
             // results, never what plays.
             if (resolver.search && typeof resolver.search === 'function' && !resolver.capabilities?.resolvePicks) {
               const query = `${trackOrSource.artist} ${trackOrSource.title}`;
+              const startedAt = Date.now();
               const results = await resolver.search(query, config);
               if (results && results.length > 0) {
-                bestMatch = findBestMatch(results, trackOrSource.artist, trackOrSource.title, trackOrSource.mbid || trackOrSource.recordingMbid, (window.pickTrackIsrc && window.pickTrackIsrc(trackOrSource)) || trackOrSource.isrc, trackOrSource.album);
+                bestMatch = await confirmPick(resolver, findBestMatch(results, trackOrSource.artist, trackOrSource.title, trackOrSource.mbid || trackOrSource.recordingMbid, (window.pickTrackIsrc && window.pickTrackIsrc(trackOrSource)) || trackOrSource.isrc, trackOrSource.album), config, { startedAt });
                 if (!bestMatch) {
                   console.warn(`  ⚠️ ${resolver.id} returned ${results.length} results but none matched "${trackOrSource.title}" by "${trackOrSource.artist}"`);
                 }
@@ -1515,17 +1516,13 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
               // Fallback to resolve() for resolvers without search, or one that
               // picks itself. Its answer may be one track or a list
               // (parachord#1258 step 2), so the shared helper decides.
-              const answer = await resolver.resolve(trackOrSource.artist, trackOrSource.title, trackOrSource.album, config);
               // One line per field on purpose: the rebuild tests count the
               // `album: trackOrSource.album,` pairs in this file.
-              bestMatch = pickResolveAnswer(answer, {
+              bestMatch = await resolveAndPick(resolver, {
                 album: trackOrSource.album, artist: trackOrSource.artist, title: trackOrSource.title,
                 mbid: trackOrSource.mbid || trackOrSource.recordingMbid,
                 isrc: (window.pickTrackIsrc && window.pickTrackIsrc(trackOrSource)) || trackOrSource.isrc,
-              });
-              if (!bestMatch && answer && !Array.isArray(answer)) {
-                console.warn(`  ⚠️ Rejecting ${resolver.id} result - "${answer.title}" by "${answer.artist}" doesn't match "${trackOrSource.title}" by "${trackOrSource.artist}"`);
-              }
+              }, config);
             }
 
             if (bestMatch) {
@@ -1605,17 +1602,17 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
                 // through resolve, never re-picked by the shared matcher.
                 if (resolver.search && typeof resolver.search === 'function' && !resolver.capabilities?.resolvePicks) {
                   const query = `${canonicalArtist} ${canonicalTitle}`;
+                  const startedAt = Date.now();
                   const results = await resolver.search(query, config);
                   if (results && results.length > 0) {
-                    bestMatch = findBestMatch(results, canonicalArtist, canonicalTitle, mbidResult.recording_mbid || trackOrSource.mbid, (window.pickTrackIsrc && window.pickTrackIsrc(trackOrSource)) || trackOrSource.isrc, mbidResult.release_name || trackOrSource.album);
+                    bestMatch = await confirmPick(resolver, findBestMatch(results, canonicalArtist, canonicalTitle, mbidResult.recording_mbid || trackOrSource.mbid, (window.pickTrackIsrc && window.pickTrackIsrc(trackOrSource)) || trackOrSource.isrc, mbidResult.release_name || trackOrSource.album), config, { startedAt });
                   }
                 } else if (resolver.resolve) {
-                  const answer = await resolver.resolve(canonicalArtist, canonicalTitle, mbidResult.release_name, config);
-                  bestMatch = pickResolveAnswer(answer, {
+                  bestMatch = await resolveAndPick(resolver, {
                     artist: canonicalArtist, title: canonicalTitle, album: mbidResult.release_name || trackOrSource.album,
                     mbid: mbidResult.recording_mbid || trackOrSource.mbid || trackOrSource.recordingMbid,
                     isrc: (window.pickTrackIsrc && window.pickTrackIsrc(trackOrSource)) || trackOrSource.isrc,
-                  });
+                  }, config, { askAlbum: mbidResult.release_name });
                 }
                 if (bestMatch) {
                   freshSources[resolver.id] = {
