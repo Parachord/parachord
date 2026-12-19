@@ -1,13 +1,13 @@
 /**
  * Apple Music follows the global Quality setting (#1396 follow-up):
- * MusicKit JS has two bitrates, so Data saver picks the standard one and
+ * MusicKit JS has two bitrates, so Low picks the standard one and
  * every other level the high one.
  */
 const fs = require('fs');
 const path = require('path');
 const { MusicKitWeb, musicKitBitrateForQuality } = require('../../musickit-web');
 
-test('Data saver is the standard bitrate; every other level is high', () => {
+test('Low (saver) is the standard bitrate; every other level is high', () => {
   expect(musicKitBitrateForQuality('saver')).toBe(64);
   for (const q of ['standard', 'high', 'max', undefined]) expect(musicKitBitrateForQuality(q)).toBe(256);
 });

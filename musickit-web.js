@@ -959,7 +959,7 @@ function getMusicKitWeb() {
 }
 
 // The MusicKit bitrate for a Quality setting: MusicKit.PlaybackBitrate's
-// STANDARD (64 kbps) for Data saver, HIGH (256 kbps) for the rest.
+// STANDARD (64 kbps) for Low (`saver`), HIGH (256 kbps) for the rest.
 function musicKitBitrateForQuality(quality) {
   const rates = (typeof window !== 'undefined' && window.MusicKit && window.MusicKit.PlaybackBitrate) || {};
   const high = typeof rates.HIGH === 'number' ? rates.HIGH : 256;
