@@ -514,80 +514,49 @@ module.exports = {
     return results;
   },
 
+  // The server's results, unfiltered: which one is the track is the app's
+  // choice (parachord#1258 step 2), made by the shared matcher in
+  // sync-providers/resolve-answer.js and track-match.js, which can use the
+  // album and the ids (MBID, ISRC) each row carries.
+  //
+  // What stays here is how to ask. Plex's search matches titles and names, and
+  // the full credit list or a "(feat. ...)" suffix matches nothing, so both are
+  // left out of the question.
   resolve: async function (artist, track, album, config) {
-    if (!config || !config.libraries || !config.libraries.length || !track) return null;
+    if (!config || !config.libraries || !config.libraries.length || !track) return [];
     var self = this;
     try { this.buildIndex(config); } catch (e) { /* best-effort */ }
 
-    // Plex's search matches titles/names; feeding it the full credit list plus a
-    // "(feat. ...)" suffix matches nothing. Search by the cleaned title, then
-    // pick the result whose artist matches one of the credited artists.
-    var stripFeat = function (s) {
-      return (s || '')
-        .replace(/[([]\s*(feat|ft|featuring|with)\b[^)\]]*[)\]]/ig, '')
-        .replace(/\s*[-–—]\s*(feat|ft|featuring)\b.*$/ig, '')
-        .replace(/\s+(feat|ft|featuring)\.?\s.*$/ig, '')
-        .replace(/\s{2,}/g, ' ')
-        .trim();
-    };
-    var norm = function (s) {
-      return (s || '').toString().toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]/gu, '');
-    };
-    var splitArtists = function (s) {
-      return (s || '').split(/\s*[,;&/]\s*|\s+(?:feat|ft|featuring|with|x|vs)\.?\s+/i).map(function (a) { return a.trim(); }).filter(Boolean);
-    };
+    var cleanTitle = (track || '')
+      .replace(/[([]\s*(feat|ft|featuring|with)\b[^)\]]*[)\]]/ig, '')
+      .replace(/\s*[-–—]\s*(feat|ft|featuring)\b.*$/ig, '')
+      .replace(/\s+(feat|ft|featuring)\.?\s.*$/ig, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
 
-    var cleanTitle = stripFeat(track);
-    var artistParts = splitArtists(artist);
-    var primaryArtist = artistParts[0] || '';
-    var targetArtists = artistParts.map(norm).filter(Boolean);
-    var nTitleClean = norm(cleanTitle);
-    var nTitleFull = norm(track);
-
-    var titleOk = function (rTitle) {
-      var a = norm(rTitle), b = norm(stripFeat(rTitle));
-      return (!!a && nTitleFull && (a.indexOf(nTitleFull) !== -1 || nTitleFull.indexOf(a) !== -1)) ||
-             (!!b && !!nTitleClean && (b.indexOf(nTitleClean) !== -1 || nTitleClean.indexOf(b) !== -1));
-    };
-    var artistOk = function (rArtist) {
-      var ra = norm(rArtist);
-      if (!ra) return false;
-      return targetArtists.some(function (ta) { return ta && (ra.indexOf(ta) !== -1 || ta.indexOf(ra) !== -1); });
-    };
-
-    // Fast path: when every selected library is fully indexed, resolve locally
-    // (no network) against the in-memory title index. The app's findBestMatch /
-    // calculateConfidence still do the final ID-first scoring on what we return.
+    // When every selected library is fully indexed, answer from memory: every
+    // copy of that title, whoever it is by.
     if (this._allIndexed(config)) {
-      var idxCands = this._indexCandidatesByTitle(config, nTitleClean, nTitleFull);
-      var idxExact = idxCands.find(function (r) { return (norm(r.title) === nTitleFull || norm(stripFeat(r.title)) === nTitleClean) && artistOk(r.artist); });
-      if (idxExact) { console.log('Plex index match:', idxExact.artist, '-', idxExact.title); return idxExact; }
-      var idxFuzzy = idxCands.find(function (r) { return titleOk(r.title) && artistOk(r.artist); });
-      if (idxFuzzy) return idxFuzzy;
-      var idxTitleOnly = idxCands.find(function (r) { return titleOk(r.title); });
-      return idxTitleOnly || null;
+      var norm = function (s) {
+        return (s || '').toString().toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]/gu, '');
+      };
+      return this._indexCandidatesByTitle(config, norm(cleanTitle), norm(track));
     }
 
-    var seen = {}, queries = [];
-    var addQ = function (q) { q = (q || '').trim(); var k = q.toLowerCase(); if (q && !seen[k]) { seen[k] = true; queries.push(q); } };
-    addQ(cleanTitle);
-    addQ((primaryArtist + ' ' + cleanTitle).trim());
-    addQ(track);
-
-    var fallback = null;
-    for (var qi = 0; qi < queries.length; qi++) {
-      var results = await self.search(queries[qi], config);
-      for (var i = 0; i < results.length; i++) {
-        var r = results[i];
-        if (!titleOk(r.title)) continue;
-        if (artistOk(r.artist)) {
-          console.log('Plex resolve matched:', r.artist, '-', r.title);
-          return r;
-        }
-        if (!fallback) fallback = r;
-      }
-    }
-    return fallback;
+    // Until then, ask the server by title and by artist + title: a search is
+    // capped at 50 rows, so a common title alone can miss the artist.
+    var primaryArtist = (artist || '').split(/\s*[,;&/]\s*|\s+(?:feat|ft|featuring|with|x|vs)\.?\s+/i).find(Boolean) || '';
+    var asked = {}, found = {};
+    var queries = [cleanTitle, (primaryArtist + ' ' + cleanTitle).trim(), track.trim()].filter(function (q) {
+      var k = q.toLowerCase();
+      if (!q || asked[k]) return false;
+      return (asked[k] = true);
+    });
+    var lists = await Promise.all(queries.map(function (q) { return self.search(q, config); }));
+    return [].concat.apply([], lists).filter(function (r) {
+      if (found[r.id]) return false;
+      return (found[r.id] = true);
+    });
   },
 
   // Stream URL for a track: the server's token and connections come from the
