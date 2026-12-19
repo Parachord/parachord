@@ -222,7 +222,7 @@ module.exports = {
         .replace(/\s+(feat\.?|ft\.?|featuring)\s.*$/i, '');
     };
     var VARIANT =
-      /\b(live|medley|remix(es|ed)?|rmx|cover(s|ed)?|covering|tribute|karaoke|instrumental|acoustic|demo|unplugged|rework|bootleg|mashup|reprise|edit|jam track|sped up|slowed|in the style of)\b/gi;
+      /\b(live|medley|remix(es|ed)?|rmx|cover(s|ed)?|covering|tribute|karaoke|instrumental|acoustic|demo|rehearsal|unplugged|rework|bootleg|mashup|reprise|edit|jam track|sped up|slowed|in the style of)\b/gi;
     // A version word counts only when the requested name lacks it, so
     // "Live Forever" or "Take Me Out (Live)" can still match themselves.
     var hasVariant = function (s, target) {
