@@ -7,6 +7,7 @@
 ## Home
 
 - **Jump back in shows a playlist you actually played.** When you have no playlist half-finished, its playlist tile now shows the last one you played. Before, it showed whichever of your playlists had changed most recently, so a playlist that updates itself, like a radio station's, appeared there even if you'd never played it.
+- **Playlists you haven't saved get cover art in Jump back in.** A Weekly Jams, or a service's playlist that came without a cover, now shows a mosaic of its songs' covers instead of a blank tile.
 
 ## Shuffleupagus
 
