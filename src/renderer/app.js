@@ -1291,7 +1291,7 @@ window.isMusicKitAvailable = () => {
 
 // Collection track/album/artist ids (must match sync-providers/spotify.js);
 // in lib/collection-ids.js so the extracted page modules can share them.
-const { normalizeForId, generateTrackId, generateAlbumId, generateArtistId, isPlaceholderAlbum, findSavedTrack, clearPlaceholderAlbums } = require('./lib/collection-ids');
+const { normalizeForId, generateTrackId, generateAlbumId, generateArtistId, isPlaceholderAlbum, findSavedTrack, findSavedSong, savedCopies, clearPlaceholderAlbums } = require('./lib/collection-ids');
 // Loved-tracks import helpers (parachord#1071) — pure parsing/plan/
 // tombstone/cursor logic per docs/plans/2026-11-06-import-loved-tracks.md;
 // the run (runLoveImport) lives in hooks/use-loves.js.
@@ -14045,9 +14045,18 @@ ${trackListXml}
   const addTrackToCollection = useCallback((track) => {
     const trackId = generateTrackId(track.artist, track.title, track.album);
 
+    // Saved already, from another release (#1240): stop here. Going on would
+    // like this version on the synced services too, and the next sync would
+    // bring it back as a second row.
+    const saved = collectionDataRef.current?.tracks || [];
+    if (!findSavedTrack(saved, track) && findSavedSong(saved, track)) {
+      showToast(`${track.title} is already in your collection`);
+      return;
+    }
+
     setCollectionData(prev => {
       // Check for duplicate
-      if (findSavedTrack(prev.tracks, track)) {
+      if (findSavedSong(prev.tracks, track)) {
         showToast(`${track.title} is already in your collection`);
         return prev;
       }
@@ -14107,47 +14116,31 @@ ${trackListXml}
     });
   }, [saveCollection, showToast, showSidebarBadge, deriveTombstoneEntries]);
 
-  // Remove track from collection
-  const removeTrackFromCollection = useCallback((track) => {
+  // Remove a track from the collection: every saved copy of the song (the
+  // album and single versions, #1240), or with `oneRow` only the row itself
+  // (a row of the Collection list).
+  const removeTrackFromCollection = useCallback((track, { oneRow = false } = {}) => {
     setCollectionData(prev => {
-      // Try to find by stored ID first (handles synced tracks where ID was generated
-      // from different metadata than the stored artist/title/album fields)
-      let existingIndex = -1;
-      let matchId = null;
-      if (track.id) {
-        existingIndex = prev.tracks.findIndex(t => t.id === track.id);
-        matchId = track.id;
-      }
-      // Fall back to generated ID (for tracks from playbar or other views without matching IDs)
-      if (existingIndex === -1) {
-        const generatedId = generateTrackId(track.artist, track.title, track.album);
-        existingIndex = prev.tracks.findIndex(t => t.id === generatedId);
-        matchId = generatedId;
-      }
-      // A row saved with a placeholder album matches on artist and title.
-      if (existingIndex === -1) {
-        const saved = findSavedTrack(prev.tracks, track);
-        if (saved) {
-          existingIndex = prev.tracks.indexOf(saved);
-          matchId = saved.id;
-        }
-      }
-      if (existingIndex === -1) {
+      // The track's own id first (synced tracks' ids can come from different
+      // metadata than the stored artist/title/album), then the generated id,
+      // then by name: see lib/collection-ids.js.
+      const one = oneRow ? findSavedTrack(prev.tracks, track) : null;
+      const rows = oneRow ? (one ? [one] : []) : savedCopies(prev.tracks, track);
+      if (rows.length === 0) {
         showToast(`${track.title} is not in your collection`);
         return prev;
       }
-
-      const existingTrack = prev.tracks[existingIndex];
+      const ids = new Set(rows.map(r => r.id));
 
       // Write tombstones for every (providerId, externalId) we can
-      // derive from the removed track (parachord#864). This is the
+      // derive from the removed rows (parachord#864). This is the
       // durable record of "user removed this on purpose" — even when
       // remote-remove succeeds, even when it fails silently, even
       // when no remove API exists (Apple Music). Without this, the
       // next sync sees the track present on the remote, missing
       // locally, and re-imports it. Fire-and-forget; local removal
       // is authoritative regardless of tombstone-write outcome.
-      const tombstoneEntries = deriveTombstoneEntries(existingTrack);
+      const tombstoneEntries = rows.flatMap(row => deriveTombstoneEntries(row));
       if (tombstoneEntries.length > 0 && window.electron?.tombstones) {
         window.electron.tombstones.addBatch(tombstoneEntries)
           .then(r => r?.written > 0 && console.log(`[Tombstones] Wrote ${r.written} entries for removed "${track.title}"`))
@@ -14157,19 +14150,18 @@ ${trackListXml}
       // A queued love-push for a removed track must not fire after the removal
       // (it would land a love newer than the removal and bring the track back
       // on the next import, parachord#1071 review).
-      if (loveRetryQueueRef.current.size > 0 && matchId) {
-        loveRetryQueueRef.current.delete(matchId);
-      }
-      // Delete the removed row's love-push mark: this removal writes its own
+      ids.forEach(id => loveRetryQueueRef.current.delete(id));
+      // Delete the removed rows' love-push marks: this removal writes its own
       // `love-import` name tombstone, so the mark isn't needed — and left
       // behind it would read as a pre-ship removal through the orphan
       // heuristic on the next import (parachord#1071 review). If that
       // tombstone write itself fails, neither protection holds and the next
       // import re-adds the track — same blast radius a failed tombstone write
       // already has for sync (#864).
-      if (matchId && lovePushedKeysRef.current && lovePushedKeysRef.current[matchId]) {
-        const without = { ...lovePushedKeysRef.current };
-        delete without[matchId];
+      const marks = lovePushedKeysRef.current;
+      if (marks && [...ids].some(id => marks[id])) {
+        const without = { ...marks };
+        ids.forEach(id => { delete without[id]; });
         lovePushedKeysRef.current = without;
         window.electron.store.set('love_pushed_keys', without).catch(() => {});
       }
@@ -14180,8 +14172,9 @@ ${trackListXml}
         // Spotify: remove if synced from or pushed to Spotify
         // Only while Spotify sync is on: a paused service is never called
         // (the tombstone keeps the next sync from bringing it back).
-        if (syncSettings?.spotify?.enabled && existingTrack.spotifyId) {
-          window.electron.sync.removeTracks('spotify', [existingTrack.spotifyId])
+        const spotifyIds = [...new Set(rows.map(r => r.spotifyId).filter(Boolean))];
+        if (syncSettings?.spotify?.enabled && spotifyIds.length > 0) {
+          window.electron.sync.removeTracks('spotify', spotifyIds)
             .then(result => {
               if (result.success) console.log(`[Sync] Removed "${track.title}" from Spotify Liked Songs`);
             })
@@ -14193,11 +14186,13 @@ ${trackListXml}
         // (parachord#864) blocks the re-import.
       }
 
-      const newTracks = prev.tracks.filter(t => t.id !== matchId);
+      const newTracks = prev.tracks.filter(t => !ids.has(t.id));
       const newData = { ...prev, tracks: newTracks };
       // Save async (don't block state update)
       saveCollection(newData);
-      showToast(`Removed ${track.title} from Collection`);
+      showToast(rows.length > 1
+        ? `Removed ${countOf(rows.length, 'copy', 'copies')} of ${track.title} from Collection`
+        : `Removed ${track.title} from Collection`);
       return newData;
     });
   }, [saveCollection, showToast, deriveTombstoneEntries]);
@@ -14666,7 +14661,7 @@ ${trackListXml}
         } else if (data.action === 'remove-from-collection') {
           // Remove from collection based on type
           if (data.type === 'track' && data.track) {
-            removeTrackFromCollection(data.track);
+            removeTrackFromCollection(data.track, { oneRow: data.oneRow === true });
           } else if (data.type === 'album' && data.album) {
             removeAlbumFromCollection(data.album);
           } else if (data.type === 'artist' && data.artist) {

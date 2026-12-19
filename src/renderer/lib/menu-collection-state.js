@@ -10,7 +10,7 @@
 //
 // Pure; loads under plain Node.
 
-const { findSavedTrack, generateAlbumId, generateArtistId } = require('./collection-ids');
+const { findSavedSong, generateAlbumId, generateArtistId } = require('./collection-ids');
 const { albumIdentity } = require('./local-albums');
 
 const lower = (s) => String(s || '').trim().toLowerCase();
@@ -45,7 +45,7 @@ function releaseAlbum(data) {
 function withCollectionState(data, collection) {
   if (!data || typeof data !== 'object' || typeof data.isInCollection === 'boolean') return data;
   const c = collection || {};
-  if (data.type === 'track') return { ...data, isInCollection: !!findSavedTrack(c.tracks || [], data.track) };
+  if (data.type === 'track') return { ...data, isInCollection: !!findSavedSong(c.tracks || [], data.track) };
   if (data.type === 'release') return { ...data, isInCollection: albumInCollection(c.albums, releaseAlbum(data)) };
   if (data.type === 'artist') return { ...data, isInCollection: artistInCollection(c.artists, data.artist) };
   return data;

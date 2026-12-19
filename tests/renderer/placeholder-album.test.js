@@ -169,11 +169,11 @@ describe('the app uses them', () => {
     expect(app).not.toMatch(/album:\s*[^,\n]*\|\|\s*'Single'/);
   });
 
-  test('every is-it-saved check goes through findSavedTrack', () => {
+  test('every is-it-saved check goes through findSavedTrack or findSavedSong', () => {
     expect(app).not.toMatch(/collectionData\.tracks\.some\(t => t\.id === trackId/);
     expect(app).not.toMatch(/prev\.tracks\.some\(t => t\.id === trackId\)/);
     expect(app).not.toMatch(/newTracks\.some\(t => t\.id === trackId\)/);
-    expect(app.match(/findSavedTrack\(/g).length).toBeGreaterThanOrEqual(5);
+    expect(app.match(/findSaved(Track|Song)\(/g).length).toBeGreaterThanOrEqual(5);
   });
 
   test('a collection load clears placeholders and saves the result', () => {
