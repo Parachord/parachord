@@ -86,4 +86,4 @@ function contextPlaylistTarget(context, playlists) {
   return canReload(context.playlist) ? context.playlist : null;
 }
 
-module.exports = { playlistRef, playlistPlaybackContext, contextPlaylistTarget, withLinkFetch };
+module.exports = { playlistRef, playlistPlaybackContext, contextPlaylistTarget, withLinkFetch, canReload };

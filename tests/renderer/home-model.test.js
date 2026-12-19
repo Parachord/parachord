@@ -223,6 +223,20 @@ describe('jumpBackInTiles', () => {
       expect(t[0]).toMatchObject({ unsaved: true, item: { listenbrainzId: 'lb-1' } });
     });
 
+    // The tile's Play plays the reference under the context it was played
+    // with. The last-played fallback has no resume point, so reading the
+    // context from `resume` threw and Play did nothing (#1806).
+    test('an unsaved playlist tile carries its context, unfinished or last played', () => {
+      const ref = { id: 'lb-1', title: 'Weekly Jams', listenbrainzId: 'lb-1', isEphemeral: true, tracks: [] };
+      const started = entry({ type: 'weekly-jam', name: 'Jams', playlist: ref }, 3, 50);
+      const played = { ...started, resumeKey: null };
+      const [a] = m.jumpBackInTiles({ playlists, active: {}, recent: [started], now });
+      expect(a).toMatchObject({ unsaved: true, resume: started, context: started.context });
+      const [b] = m.jumpBackInTiles({ playlists, active: {}, recent: [played], now });
+      expect(b).toMatchObject({ unsaved: true, context: played.context });
+      expect(b.resume).toBeUndefined();
+    });
+
     test('a saved playlist is never marked unsaved', () => {
       const recent = [entry({ type: 'playlist', id: 'p2', name: 'Two' }, 3, 10)];
       expect(m.jumpBackInTiles({ playlists, active: {}, recent, now })[0].unsaved).toBeUndefined();
@@ -444,6 +458,17 @@ describe('history mix mosaics', () => {
     expect(m.mixesNeedingMosaic([{ ...jams, mosaic: ['a'] }], new Set())).toEqual([]);
     expect(m.mixesNeedingMosaic([{ ...jams, url: '' }], new Set())).toEqual([]);
     expect(m.mixesNeedingMosaic(undefined, new Set())).toEqual([]);
+  });
+  test('an unsaved playlist with no cover needs one too, from its ListenBrainz id or its link (#1806)', () => {
+    const lb = { id: 'lb-9', title: 'Weekly Exploration', listenbrainzId: 'lb-9', isEphemeral: true, tracks: [] };
+    const service = { id: 'svc-9', title: 'Indie Mix', isEphemeral: true, sourceUrl: 'https://open.spotify.com/playlist/xyz', tracks: [] };
+    expect(m.unsavedNeedingMosaic(lb, new Set())).toEqual([{ id: 'lb-9', name: 'Weekly Exploration', ref: lb }]);
+    expect(m.unsavedNeedingMosaic(service, new Set())).toEqual([{ id: 'svc-9', name: 'Indie Mix', ref: service }]);
+    // Once per session, never over its own cover, never with nothing to load from.
+    expect(m.unsavedNeedingMosaic(lb, new Set(['lb-9']))).toEqual([]);
+    expect(m.unsavedNeedingMosaic({ ...service, coverArt: 'https://img/c.jpg' }, new Set())).toEqual([]);
+    expect(m.unsavedNeedingMosaic({ id: 'x', title: 'X', isEphemeral: true }, new Set())).toEqual([]);
+    expect(m.unsavedNeedingMosaic(null, new Set())).toEqual([]);
   });
   test('covers attach as each mix\'s mosaic; a mix without covers is unchanged', () => {
     const mixes = [jams, replay];

@@ -205,17 +205,36 @@ describe('wiring', () => {
   });
 
   test("a mix with no cover gets its mosaic through Play's lookup, on Home only", () => {
-    const effect = app.slice(app.indexOf('const todo = mixesNeedingMosaic('), app.indexOf('}, [activeView, homeMixes, homeMixCoverRetry]);'));
-    expect(app).toContain("if (activeView !== 'home') return;\n    const todo = mixesNeedingMosaic(homeMixes, homeMixCoversTried.current);");
-    expect(effect).toContain('await lookupRecommendationPlaylist(mix)');
-    expect(effect).toContain('await getPlaylistCovers(mix.id, tracks)');
-    expect(effect).toContain('homeMixCoversTried.current.add(mix.id)');
+    const effect = app.slice(app.indexOf('const todo = ['), app.indexOf('}, [activeView, homeMixes, homeUnsavedPlaylist, homeMixCoverRetry]);'));
+    expect(app).toContain("if (activeView !== 'home') return;\n    const todo = [");
+    expect(effect).toContain('mixesNeedingMosaic(homeMixes, homeMixCoversTried.current)');
+    expect(effect).toContain('await lookupRecommendationPlaylist(item)');
+    expect(effect).toContain('await getPlaylistCovers(item.id, tracks)');
+    expect(effect).toContain('homeMixCoversTried.current.add(item.id)');
+  });
+
+  // #1806: Jump back in's unsaved playlist showed only the cover it was
+  // opened with, so with none it drew the placeholder.
+  test("Jump back in's unsaved playlist gets its mosaic from the same effect, with Play's lookup", () => {
+    const effect = app.slice(app.indexOf('const todo = ['), app.indexOf('}, [activeView, homeMixes, homeUnsavedPlaylist, homeMixCoverRetry]);'));
+    expect(effect).toContain('unsavedNeedingMosaic(homeUnsavedPlaylist, homeMixCoversTried.current)');
+    expect(effect).toContain('await playlistReferenceTracks(item.ref)');
+    const play = app.slice(app.indexOf('const playPlaylistReference = async'), app.indexOf('const queueServicePlaylist = async'));
+    expect(play).toContain('await playlistReferenceTracks(ref)');
+    // A link is looked up once the plug-ins have loaded (Home paints first).
+    // No tracks is a failed lookup, so it's retried.
+    const load = app.slice(app.indexOf('const playlistReferenceTracks = async'), app.indexOf('const playPlaylistReference = async'));
+    expect(load).toContain('if (!ref.listenbrainzId) await resolversInitRef.current;');
+    expect(load).toMatch(/if \(!tracks \|\| tracks\.length === 0\) throw/);
+    expect(page).toContain('requestPlaylistMosaic(unsavedPlaylist)');
+    expect(page).toContain('mosaic: allPlaylistCovers[tile.item.id] || (tile.unsaved && unsavedCovers[tile.item.id]) || null');
+    expect(page).toContain('playPlaylistReference(tile.item, tile.context, options)');
   });
 
   test('a failed mosaic lookup is retried, a capped number of times', () => {
-    const effect = app.slice(app.indexOf('const todo = mixesNeedingMosaic('), app.indexOf('}, [activeView, homeMixes, homeMixCoverRetry]);'));
+    const effect = app.slice(app.indexOf('const todo = ['), app.indexOf('}, [activeView, homeMixes, homeUnsavedPlaylist, homeMixCoverRetry]);'));
     expect(effect).toContain('if (attempts < HOME_MIX_COVER_ATTEMPTS) {');
-    expect(effect).toContain('homeMixCoversTried.current.delete(mix.id);');
+    expect(effect).toContain('homeMixCoversTried.current.delete(item.id);');
     expect(effect).toContain('}, HOME_MIX_COVER_RETRY_MS);');
     const m = require('../../src/renderer/lib/home-model');
     expect(m.HOME_MIX_COVER_ATTEMPTS).toBe(3);

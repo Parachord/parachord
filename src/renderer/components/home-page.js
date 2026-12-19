@@ -67,6 +67,7 @@ const HOME_PAGE_HANDLERS = [
   'playTrackCollection',
   'prefetchTopAlbumTracks',
   'queueServicePlaylist',
+  'requestPlaylistMosaic',
   'showHomeContextMenu',
   'skipGettingStarted',
   'startGettingStarted',
@@ -176,6 +177,7 @@ const HomePage = React.memo(function HomePage(props) {
     queueServicePlaylist,
     recommendationAlbums,
     recommendations,
+    requestPlaylistMosaic,
     setAddToPlaylistPanel,
     setCollectionSort,
     setCollectionTab,
@@ -187,6 +189,7 @@ const HomePage = React.memo(function HomePage(props) {
     skipGettingStarted,
     startGettingStarted,
     sourceColors,
+    unsavedCovers,
     watchFolders,
     whatsNewUnread,
   } = props;
@@ -319,7 +322,9 @@ const HomePage = React.memo(function HomePage(props) {
     if (tile.kind === 'playlist') {
       // The playlist's own cover (a provider import's coverArt) wins over the
       // track mosaic (ArtBox prefers imageUrl); the mosaic stays the fallback.
-      return { ...tile, imageUrl: tile.item.coverArt || null, mosaic: allPlaylistCovers[tile.item.id] || null };
+      // allPlaylistCovers holds saved playlists only; one you haven't saved
+      // gets its mosaic through requestPlaylistMosaic below.
+      return { ...tile, imageUrl: tile.item.coverArt || null, mosaic: allPlaylistCovers[tile.item.id] || (tile.unsaved && unsavedCovers[tile.item.id]) || null };
     }
     if (tile.kind === 'loves') return { ...tile, imageUrl: lovesCover && lovesCover.imageUrl };
     if (tile.kind === 'album') {
@@ -329,7 +334,7 @@ const HomePage = React.memo(function HomePage(props) {
       return { ...tile, imageUrl, item: { ...tile.item, imageUrl, title: album } };
     }
     return tile;
-  }), [tilesRaw, allPlaylistCovers, lovesCover, loves, art]);
+  }), [tilesRaw, allPlaylistCovers, unsavedCovers, lovesCover, loves, art]);
 
   // Recent Loves as Made from your listening's lead card: a mosaic of the
   // newest loved albums (a single cover until four have art).
@@ -399,6 +404,16 @@ const HomePage = React.memo(function HomePage(props) {
       if (!a.imageUrl) requestArt(a.artist, a.title);
     }
   }, [tilesRaw, loves, lovesAlbums, recommendationAlbums]);
+
+  // The playlist tile's mosaic when it's a playlist you haven't saved: app.js
+  // loads its tracks and builds the covers, as it does for the mixes (#1806).
+  const unsavedPlaylist = React.useMemo(() => {
+    const tile = tilesRaw.find((t) => t.kind === 'playlist' && t.unsaved);
+    return tile ? tile.item : null;
+  }, [tilesRaw]);
+  React.useEffect(() => {
+    if (unsavedPlaylist) requestPlaylistMosaic(unsavedPlaylist);
+  }, [unsavedPlaylist]);
 
   const onArtError = (item) => {
     const target = Array.isArray(item) ? lovesCover : item;
@@ -487,8 +502,10 @@ const HomePage = React.memo(function HomePage(props) {
   // its Play picks up where you left off (#1768).
   const onPlayTile = (tile) => {
     const options = tile.resume ? { resume: tile.resume } : undefined;
-    // A playlist you haven't saved loads its tracks again from its reference.
-    if (tile.kind === 'playlist' && tile.unsaved) playPlaylistReference(tile.item, tile.resume.context, options);
+    // A playlist you haven't saved loads its tracks again from its reference,
+    // under the context it was played with (not `resume`'s: the last-played
+    // fallback has no resume point).
+    if (tile.kind === 'playlist' && tile.unsaved) playPlaylistReference(tile.item, tile.context, options);
     else if (tile.kind === 'playlist') playPlaylist(tile.item, options);
     else if (tile.kind === 'loves') playTrackCollection(loves, LOVES_CONTEXT);
     else if (tile.kind === 'album') albumActions.onPlay(tile.item, options);

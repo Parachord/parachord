@@ -590,7 +590,7 @@ const { searchMusicBrainzArtists, searchMusicBrainzAlbums, searchMusicBrainzTrac
 const { shouldAutoRefreshHomeSuggestions } = require('./lib/home-suggestions-refresh');
 const {
   shouldLoadHomeRecommendations, shouldStampHomeRecommendationsLoad, normalizeHistoryMixes, flattenHistoryMixes,
-  historyMixCacheEntry, historyMixEntriesFor, sameHistoryMixEntries, pluginColors, mixesNeedingMosaic, withMixMosaics,
+  historyMixCacheEntry, historyMixEntriesFor, sameHistoryMixEntries, pluginColors, mixesNeedingMosaic, unsavedNeedingMosaic, withMixMosaics,
   HOME_MIX_COVER_ATTEMPTS, HOME_MIX_COVER_RETRY_MS,
   mixForContext,
 } = require('./lib/home-model');
@@ -35238,19 +35238,28 @@ useEffect(() => {
       showToast(error?.message || `Could not load ${item.name}`, 'error');
     }
   };
-  // Play a playlist you haven't saved from the reference its context carries
-  // (lib/playlist-context.js playlistRef; Jump back in's unfinished playlist,
-  // #1768): a ListenBrainz one's tracks by its id, any other by its link
-  // through the plug-in registry, the lookups "Playing from" reopens it with.
+  // The tracks of a playlist you haven't saved, from the reference its context
+  // carries (lib/playlist-context.js playlistRef): a ListenBrainz one's by its
+  // id, any other's by its link through the plug-in registry, the lookups
+  // "Playing from" reopens it with. None is a failed lookup, so it throws.
+  // Home asks as it first paints, before the plug-ins have loaded, when no
+  // link has a service yet, so a link waits for them.
+  const playlistReferenceTracks = async (ref) => {
+    if (!ref.listenbrainzId) await resolversInitRef.current;
+    const tracks = ref.listenbrainzId
+      ? await loadWeeklyJamTracks(ref.listenbrainzId)
+      : await recommendationPlaylistTracks({ url: ref.sourceUrl, name: ref.title });
+    if (!tracks || tracks.length === 0) throw userError('Couldn’t load this playlist’s tracks. Try again.');
+    return tracks;
+  };
+  // Play a playlist you haven't saved from its reference (Jump back in's
+  // playlist tile, #1768).
   // `context` is the one it was played under, so the record keeps one entry.
   const playPlaylistReference = async (ref, context, options) => {
     if (!ref) return;
     setTrackLoading(true);
     try {
-      const tracks = ref.listenbrainzId
-        ? await loadWeeklyJamTracks(ref.listenbrainzId)
-        : await recommendationPlaylistTracks({ url: ref.sourceUrl, name: ref.title });
-      if (!tracks || tracks.length === 0) throw userError('Couldn’t load this playlist’s tracks. Try again.');
+      const tracks = await playlistReferenceTracks(ref);
       playTrackCollection(tracks, context, options);
     } catch (error) {
       setTrackLoading(false);
@@ -35450,6 +35459,10 @@ useEffect(() => {
   const homeMixCoversTried = useRef(new Set());
   const homeMixCoverAttempts = useRef(new Map()); // { mixId: failed attempts }
   const [homeMixCoverRetry, setHomeMixCoverRetry] = useState(0);
+  // Jump back in's playlist tile when it's one you haven't saved: Home asks
+  // for its mosaic, and the same effect builds it (#1806).
+  const [homeUnsavedPlaylist, setHomeUnsavedPlaylist] = useState(null);
+  const requestPlaylistMosaic = (ref) => setHomeUnsavedPlaylist(prev => (prev && prev.id === ref.id ? prev : ref));
   const homeMixes = useMemo(
     () => withMixMosaics(flattenHistoryMixes(historyMixEntries), homeMixCovers),
     [historyMixEntries, homeMixCovers]
@@ -35457,42 +35470,49 @@ useEffect(() => {
   // Builds those mosaics while Home is showing, one mix at a time, after the
   // mixes have painted: the tracks come through lookupRecommendationPlaylist,
   // the lookup Play uses (so a Play right after reuses it), the covers through
-  // getPlaylistCovers (cached by playlist id). A lookup that fails (the
-  // network is often not ready in the first seconds after launch) is retried
-  // a minute later, up to 3 attempts; after that, or with no covers found,
-  // the mix keeps its placeholder for the session.
+  // getPlaylistCovers (cached by playlist id). Jump back in's unsaved playlist
+  // goes first, its tracks from playlistReferenceTracks, which its Play uses
+  // too. A lookup that fails (the network is often not ready in the first
+  // seconds after launch) is retried a minute later, up to 3 attempts; after
+  // that, or with no covers found, the card or tile keeps its placeholder for
+  // the session.
   useEffect(() => {
     if (activeView !== 'home') return;
-    const todo = mixesNeedingMosaic(homeMixes, homeMixCoversTried.current);
+    const todo = [
+      ...unsavedNeedingMosaic(homeUnsavedPlaylist, homeMixCoversTried.current),
+      ...mixesNeedingMosaic(homeMixes, homeMixCoversTried.current),
+    ];
     if (todo.length === 0) return;
     (async () => {
-      for (const mix of todo) {
-        if (homeMixCoversTried.current.has(mix.id)) continue;
-        homeMixCoversTried.current.add(mix.id);
+      for (const item of todo) {
+        if (homeMixCoversTried.current.has(item.id)) continue;
+        homeMixCoversTried.current.add(item.id);
         try {
-          const cached = playlistCoverCache.current[mix.id];
+          const cached = playlistCoverCache.current[item.id];
           let covers = cached && Array.isArray(cached.covers) && cached.covers.length > 0 ? cached.covers : null;
           if (!covers) {
-            const { tracks } = await lookupRecommendationPlaylist(mix);
-            covers = await getPlaylistCovers(mix.id, tracks);
+            const tracks = item.ref
+              ? await playlistReferenceTracks(item.ref)
+              : (await lookupRecommendationPlaylist(item)).tracks;
+            covers = await getPlaylistCovers(item.id, tracks);
           }
           if (covers && covers.length > 0) {
-            setHomeMixCovers(prev => ({ ...prev, [mix.id]: covers.slice(0, 4) }));
+            setHomeMixCovers(prev => ({ ...prev, [item.id]: covers.slice(0, 4) }));
           }
         } catch (err) {
-          const attempts = (homeMixCoverAttempts.current.get(mix.id) || 0) + 1;
-          homeMixCoverAttempts.current.set(mix.id, attempts);
-          console.warn(`[Home] No mosaic for mix "${mix.name}" (attempt ${attempts} of ${HOME_MIX_COVER_ATTEMPTS}):`, err?.message || err);
+          const attempts = (homeMixCoverAttempts.current.get(item.id) || 0) + 1;
+          homeMixCoverAttempts.current.set(item.id, attempts);
+          console.warn(`[Home] No mosaic for "${item.name}" (attempt ${attempts} of ${HOME_MIX_COVER_ATTEMPTS}):`, err?.message || err);
           if (attempts < HOME_MIX_COVER_ATTEMPTS) {
             setTimeout(() => {
-              homeMixCoversTried.current.delete(mix.id);
+              homeMixCoversTried.current.delete(item.id);
               setHomeMixCoverRetry(n => n + 1);
             }, HOME_MIX_COVER_RETRY_MS);
           }
         }
       }
     })();
-  }, [activeView, homeMixes, homeMixCoverRetry]);
+  }, [activeView, homeMixes, homeUnsavedPlaylist, homeMixCoverRetry]);
   // Each plugin's colour for Home's source chips, from the loader's whole
   // registry: ListenBrainz and Last.fm are meta services, so loadedResolvers
   // (content resolvers only) leaves their chips grey. Meta services load
@@ -35979,7 +35999,7 @@ useEffect(() => {
     loadCharts, loadConcerts, loadCriticsPicks, loadNewReleases, loadPlaylist,
     loadHomeHistoryMixes, loadHomeRecommendations, navigateTo, openArtistOnTour, openChartsAlbum, openCriticsPicksAlbum, openHomeBannerCta, openPluginPanel, openServicePlaylist,
     openTopAlbum, openWhatsNew, playServicePlaylist, playTrackCollection, prefetchTopAlbumTracks,
-    queueServicePlaylist, showHomeContextMenu, skipGettingStarted, startGettingStarted,
+    queueServicePlaylist, requestPlaylistMosaic, showHomeContextMenu, skipGettingStarted, startGettingStarted,
   });
 
   // Stable function props for the memo'd CollectionPage: same identity on
@@ -36190,7 +36210,7 @@ useEffect(() => {
 
         // HOME view - dynamic personalized landing page
         activeView === 'home' && React.createElement(HomePage, {
-          allPlaylistCovers, appVersion, bannerItems, cacheLoaded, charts, chartsError, chartsLoaded, chartsLoading, chatAvailable: homeChatAvailable, collectionData, collectionLoading, concerts: homeConcerts, contentWidth: mainContentWidth, concertsArtistImages, concertsError, concertsLoaded, concertsLoading, concertsLocation, criticsPicks, criticsPicksError, criticsPicksLoaded, criticsPicksLoading, extensionConnected, gettingStarted: homeGettingStartedModel, homeActive, homeData, homeSetupDismissed, recentContexts, library, mixes: homeMixes, newReleases, newReleasesError, newReleasesLoaded, newReleasesLoading, playlists, playlistsLoading, recommendationAlbums, recommendations, setAddToPlaylistPanel, setCollectionSort, setCollectionTab, setExtensionInfoOpen, setSettingsTab, setShowUrlImportDialog, showToast, sourceColors: homeSourceColors, watchFolders, whatsNewUnread,
+          allPlaylistCovers, appVersion, bannerItems, cacheLoaded, charts, chartsError, chartsLoaded, chartsLoading, chatAvailable: homeChatAvailable, collectionData, collectionLoading, concerts: homeConcerts, contentWidth: mainContentWidth, concertsArtistImages, concertsError, concertsLoaded, concertsLoading, concertsLocation, criticsPicks, criticsPicksError, criticsPicksLoaded, criticsPicksLoading, extensionConnected, gettingStarted: homeGettingStartedModel, homeActive, homeData, homeSetupDismissed, recentContexts, library, mixes: homeMixes, newReleases, newReleasesError, newReleasesLoaded, newReleasesLoading, playlists, playlistsLoading, recommendationAlbums, recommendations, setAddToPlaylistPanel, setCollectionSort, setCollectionTab, setExtensionInfoOpen, setSettingsTab, setShowUrlImportDialog, showToast, sourceColors: homeSourceColors, unsavedCovers: homeMixCovers, watchFolders, whatsNewUnread,
           ...homePageHandlers
         }),
 

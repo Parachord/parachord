@@ -10,7 +10,7 @@ const { normalizeAlbumTitle, normalizeArtistName } = require('./album-catalog');
 const { timeAgo } = require('./time-ago');
 const { playlistChangedAt } = require('./playlists-sort');
 const { unfinishedContexts, pruneRecentContexts, contextKey } = require('./recent-contexts');
-const { contextPlaylistTarget } = require('./playlist-context');
+const { contextPlaylistTarget, canReload } = require('./playlist-context');
 
 const DAY_MS = 86400000;
 const BADGE_WINDOW_MS = 7 * DAY_MS;
@@ -163,7 +163,8 @@ function playlistForEntry(playlists, entry) {
 // something to jump back into. The album tile falls back to the album behind
 // your latest love, the mix tile to the first mix. A playlist you haven't
 // saved (Weekly Jams, a service's playlist) can be the playlist tile too,
-// marked `unsaved`; one that is one of Home's mixes is the mix tile's.
+// marked `unsaved` and carrying the `context` its Play plays it under; one
+// that is one of Home's mixes is the mix tile's.
 function jumpBackInTiles({ playlists, loves, mixes, active, recent, now = Date.now() } = {}) {
   const tiles = [];
   const unfinished = unfinishedContexts(recent, now);
@@ -200,7 +201,7 @@ function jumpBackInTiles({ playlists, loves, mixes, active, recent, now = Date.n
       item: startedPlaylist.found.playlist,
       subtitle: `Playlist · ${progressLine(startedPlaylist.entry)}`,
       resume: startedPlaylist.entry,
-      ...(startedPlaylist.found.saved ? {} : { unsaved: true }),
+      ...(startedPlaylist.found.saved ? {} : { unsaved: true, context: startedPlaylist.entry.context }),
     });
   }
   const lastPlaylist = startedPlaylist ? null : firstOf(pruneRecentContexts(recent, now), playlistOf);
@@ -209,7 +210,7 @@ function jumpBackInTiles({ playlists, loves, mixes, active, recent, now = Date.n
       kind: 'playlist',
       item: lastPlaylist.found.playlist,
       subtitle: `Playlist · played ${timeAgo(lastPlaylist.entry.lastPlayedAt, now)}`,
-      ...(lastPlaylist.found.saved ? {} : { unsaved: true }),
+      ...(lastPlaylist.found.saved ? {} : { unsaved: true, context: lastPlaylist.entry.context }),
     });
   }
   const lovesList = loves || [];
@@ -491,6 +492,16 @@ function mixesNeedingMosaic(mixes, tried) {
     && !(Array.isArray(m.mosaic) && m.mosaic.length > 0) && !(tried && tried.has(m.id)));
 }
 
+// The same for the playlist you haven't saved in Jump back in (#1806): it is
+// in no list of playlists, so nothing else builds its mosaic. `ref` is the
+// tile's reference (lib/playlist-context.js playlistRef); one with its own
+// cover, or with nothing to load its tracks from, needs none. Returns a list
+// of at most one, to join the mixes'.
+function unsavedNeedingMosaic(ref, tried) {
+  if (!canReload(ref) || ref.coverArt || (tried && tried.has(ref.id))) return [];
+  return [{ id: ref.id, name: ref.title, ref }];
+}
+
 // A mosaic lookup that fails is retried this long after, this many tries in
 // all (the first seconds after launch often have no network yet).
 const HOME_MIX_COVER_ATTEMPTS = 3;
@@ -526,5 +537,5 @@ module.exports = {
   normalizeHistoryMixes, flattenHistoryMixes, mixContext, mixForContext, historyMixCacheEntry, historyMixEntriesFor, sameHistoryMixEntries,
   exampleShufflePrompt, filterBySource, homeTopArtists, albumsNeedingArt,
   shouldLoadHomeRecommendations, shouldStampHomeRecommendationsLoad, HOME_RECOMMENDATIONS_THROTTLE_MS,
-  pluginColors, mixesNeedingMosaic, withMixMosaics, HOME_MIX_COVER_ATTEMPTS, HOME_MIX_COVER_RETRY_MS, lovesMosaicAlbums,
+  pluginColors, mixesNeedingMosaic, unsavedNeedingMosaic, withMixMosaics, HOME_MIX_COVER_ATTEMPTS, HOME_MIX_COVER_RETRY_MS, lovesMosaicAlbums,
 };
