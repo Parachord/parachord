@@ -188,7 +188,7 @@ describe('resolveTrack with a stale miss', () => {
       // Both named-track helpers resolveTrack now uses: the pick for whatever
       // a plug-in's resolve answered (a list or one track), and the ISRC the
       // request carries for it.
-      pickResolveAnswer: require('../../sync-providers/resolve-answer').pickResolveAnswer,
+      ...require('../../sync-providers/resolve-answer'),
       pickTrackIsrc: (t) => (t && t.isrc) || null,
       collectionTracksRef: ref([]),
       queueCollectionSourceUpdate: jest.fn(),

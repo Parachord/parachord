@@ -80,10 +80,10 @@ describe('pickResolveAnswer', () => {
   });
 
   // The invariant this module exists for: no play path scores whatever a
-  // plug-in happened to hand back. Every resolve call on a renderer path names
-  // its answer first and hands it to the helper on the next lines, so the check
-  // is: after each resolve line, before the next one, there is a helper call.
-  test('every resolve call on a renderer path is wrapped in the helper', () => {
+  // plug-in happened to hand back, and none skips the plug-in's confirm step.
+  // resolveAndPick is the one place that calls a plug-in's `resolve`, so a
+  // renderer path never does it itself.
+  test('no renderer path calls a plug-in\'s resolve itself: they all go through resolveAndPick', () => {
     const files = [];
     for (const dir of ['src/renderer', 'tools']) {
       const walk = (d) => {
@@ -101,28 +101,38 @@ describe('pickResolveAnswer', () => {
     const CALL = /\b([\w$]+(?:\.[\w$]+)*)\.resolve\(|\[(?:'|")resolve(?:'|")\]\(/;
     const NOT_A_RESOLVER = /^(?:Promise|ask|job|waiter|w|path|deferred|_deferred)$/;
     const isOtherResolve = (receiver) => NOT_A_RESOLVER.test(receiver) || /\.current$/.test(receiver);
-    const unwrapped = [];
-    let seen = 0;
+    const direct = [];
+    let asked = 0;
     for (const file of files) {
-      const lines = fs.readFileSync(file, 'utf8').split('\n');
-      const calls = [];
-      lines.forEach((line, i) => {
+      fs.readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
+        if (/^\s*(?:\*|\/\/)/.test(line)) return;
+        if (/await resolveAndPick\(/.test(line)) asked++;
         const hit = line.match(CALL);
-        if (!hit || /^\s*\*/.test(line)) return;
-        if (hit[1] && isOtherResolve(hit[1])) return;
-        calls.push(i);
-      });
-      seen += calls.length;
-      calls.forEach((at, n) => {
-        const end = n + 1 < calls.length ? calls[n + 1] : lines.length;
-        const block = lines.slice(at + 1, Math.min(end, at + 8));
-        if (!block.some((l) => /pickResolveAnswer\(/.test(l))) {
-          unwrapped.push(`${path.relative(ROOT, file)}:${at + 1}: ${lines[at].trim()}`);
-        }
+        if (!hit || (hit[1] && isOtherResolve(hit[1]))) return;
+        direct.push(`${path.relative(ROOT, file)}:${i + 1}: ${line.trim()}`);
       });
     }
-    expect(seen).toBeGreaterThan(5);
-    expect(unwrapped).toEqual([]);
+    expect(direct).toEqual([]);
+    // Every path that asked one when #1740 was built.
+    expect(asked).toBeGreaterThanOrEqual(12);
+  });
+
+  // A pick from one plug-in's search is the app's pick too.
+  test('a pick from one plug-in\'s own search is confirmed', () => {
+    const unconfirmed = [];
+    let seen = 0;
+    for (const rel of ['src/renderer/app.js', 'src/renderer/hooks/use-playback-engine.js']) {
+      const lines = fs.readFileSync(path.join(ROOT, rel), 'utf8').split('\n');
+      lines.forEach((line, i) => {
+        if (!/await resolver\.search\(/.test(line)) return;
+        const block = lines.slice(i + 1, i + 5).join('\n');
+        if (!/pickTrackMatch\(|findBestMatch\(/.test(block)) return;
+        seen++;
+        if (!/confirmPick\(/.test(block)) unconfirmed.push(`${rel}:${i + 1}`);
+      });
+    }
+    expect(seen).toBe(3);
+    expect(unconfirmed).toEqual([]);
   });
 
   test('the detector sees a short alias, and ignores another kind of resolve', () => {

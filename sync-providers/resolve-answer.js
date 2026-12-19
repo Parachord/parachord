@@ -23,9 +23,12 @@
 // applies MIN_CONFIDENCE_THRESHOLD as it always did, so a list and a single
 // track reach that floor by the same rule.
 //
-// Pure, no browser or Node API, loads under plain Node: the desktop renderer,
-// the main process (tools/dj-tools.js) and the tests share it, and it is the
-// reference the mobile hosts port (`selectBestMatch`).
+// No browser or Node API, loads under plain Node: the desktop renderer and the
+// tests share it, and it is the reference the mobile hosts port
+// (`selectBestMatch`).
+//
+// Every path that resolves a named track calls resolveAndPick, the whole step:
+// ask the plug-in, pick, then have the plug-in confirm the pick (#1740).
 
 const { pickTrackMatch } = require('./track-match');
 
@@ -41,4 +44,62 @@ function pickResolveAnswer(answer, target = {}) {
   return pickTrackMatch(candidates || [answer], artist, title, { mbid, isrc, album });
 }
 
-module.exports = { pickResolveAnswer };
+// How long the confirm step may take, and how long after the plug-in was asked
+// it may still start: together they are RESOLVE_BUDGET_MS (resolver-limiter.js),
+// so confirming never makes a row wait longer than one resolve may.
+const CONFIRM_START_BY_MS = 5000;
+const CONFIRM_BUDGET_MS = 3000;
+
+// The app's pick, once the plug-in has had its say. A plug-in that returns its
+// results unchecked, because checking costs a request per track (whether a
+// Bandcamp track streams), implements confirmSources(tracks, config) and
+// answers the same tracks in the same order, each unchanged or with details
+// added (`streamable: false` on a buy-only one). It takes a list so a later
+// version can send more than one; today it gets the pick alone, and there is no
+// "not this track" answer. An entry's fields go over the pick's.
+//
+// The check only adds: one that fails, answers something else, has no time left
+// or takes too long leaves the pick as it was. `startedAt` is when the plug-in
+// was asked for the track (now, when left out); an aborted `signal` skips it.
+async function confirmPick(resolver, pick, config, { startedAt = Date.now(), signal } = {}) {
+  if (!pick || !resolver || typeof resolver.confirmSources !== 'function') return pick || null;
+  if (signal?.aborted || Date.now() - startedAt > CONFIRM_START_BY_MS) return pick;
+  let timer = null;
+  try {
+    const gaveUp = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`no answer within ${CONFIRM_BUDGET_MS}ms`)), CONFIRM_BUDGET_MS);
+    });
+    const answer = await Promise.race([resolver.confirmSources([pick], config), gaveUp]);
+    const confirmed = Array.isArray(answer) ? answer[0] : null;
+    if (!confirmed || typeof confirmed !== 'object' || Array.isArray(confirmed)) return pick;
+    return { ...pick, ...confirmed };
+  } catch (error) {
+    console.warn(`  ⚠️ ${resolver.name || resolver.id}: couldn't confirm its source, keeping it:`, error && error.message);
+    return pick;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// A named track on one plug-in: asks its `resolve`, picks, confirms. `target`
+// is pickResolveAnswer's. Returns the track to use, or null for no match;
+// rejects when `resolve` did, so a failure is never recorded as a miss.
+//
+//   askAlbum  the album to ask with, when it isn't target.album
+//   exclude   (row) => true for a source that may not be used (one the user
+//             reported as wrong): the next match is picked instead
+//   signal    an aborted resolution isn't confirmed
+async function resolveAndPick(resolver, target, config, { askAlbum = target.album, exclude, signal } = {}) {
+  const startedAt = Date.now();
+  const answer = await resolver.resolve(target.artist, target.title, askAlbum, config);
+  let pick = pickResolveAnswer(answer, target);
+  if (!pick && answer && !Array.isArray(answer)) {
+    console.warn(`  ⚠️ ${resolver.name || resolver.id}: Rejecting "${answer.title}" by "${answer.artist}" — does not match "${target.title}" by "${target.artist}"`);
+  }
+  if (pick && exclude && exclude(pick)) {
+    pick = pickResolveAnswer(Array.isArray(answer) ? answer.filter(row => !exclude(row)) : null, target);
+  }
+  return confirmPick(resolver, pick, config, { startedAt, signal });
+}
+
+module.exports = { pickResolveAnswer, resolveAndPick, confirmPick, CONFIRM_START_BY_MS, CONFIRM_BUDGET_MS };
