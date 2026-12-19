@@ -57,9 +57,8 @@ module.exports = {
     // "ROTD-Ep100 Judy Is a Punk" is a 29-minute podcast. The artist's own
     // uploads come first, the app's tie-break between equal matches.
     // Only tracks the widget will play: streamable, not preview or blocked.
-    // Mobile's pickSoundCloudTrack (parachord-mobile#597) decides whose upload
-    // it is the same way. capabilities.resolvePicks has the host's play-time
-    // resolve call this: search's rows haven't been through this check.
+    // capabilities.resolvePicks has the host's play-time resolve call this:
+    // search's rows haven't been through this check.
     // This .axe also runs in the mobile JS runtime, so no property-escape
     // literal, which would stop the whole function parsing on an engine
     // without them.

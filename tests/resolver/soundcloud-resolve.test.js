@@ -7,8 +7,8 @@
  * the first result, so Ramones "Judy Is a Punk" resolved to the preview-only
  * "1975 Demo"; matching by containment took "ROTD-Ep100 Judy Is a Punk" by
  * "Ramones of the Day", a 29-minute podcast. The result lists are SoundCloud's,
- * logged on a Pixel 9a (Nov 2026). The vectors are mobile's SoundCloudPickTest
- * (parachord-mobile#597), whose pickSoundCloudTrack has the same rule.
+ * logged on a Pixel 9a (Nov 2026). The vectors came
+ * from parachord-mobile#597.
  */
 const fs = require('fs');
 const path = require('path');
