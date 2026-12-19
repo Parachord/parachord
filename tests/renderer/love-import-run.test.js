@@ -489,13 +489,13 @@ describe('wiring (source markers)', () => {
   });
 
   test('a removal mid-run drops queued love-pushes (the push must not land after the removal)', () => {
-    expect(app).toContain('loveRetryQueueRef.current.delete(matchId);');
+    expect(app).toContain('ids.forEach(id => loveRetryQueueRef.current.delete(id));');
     expect(app).toContain('if (!stillThere) { removedMidRun++; continue; }');
     expect(app).toContain('const stillThere = (collectionDataRef.current?.tracks || []).some((t) => t && t.id === track.id);');
   });
 
   test('a removal deletes the removed row\'s love-push mark (a post-ship removal has its own name tombstone)', () => {
-    expect(app).toContain('delete without[matchId];');
+    expect(app).toContain('ids.forEach(id => { delete without[id]; });');
   });
 
   test('the cross-service push is gated on the confirmed save (confirmedIds carries only saveOk batches)', () => {

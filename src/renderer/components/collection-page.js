@@ -451,6 +451,8 @@ React.createElement('div', { className: 'ml-auto' },
                         type: 'track',
                         track: track,
                         isInCollection: inCollection,
+                        // Remove takes this row, not the song's other copies.
+                        oneRow: true,
                         isLibraryTrack: !!(track.filePath || track.sources?.localfiles?.filePath)
                       });
                     },

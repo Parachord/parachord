@@ -98,7 +98,9 @@ describe('pause semantics', () => {
     expect(app).toMatch(/if \(syncSettings\?\.applemusic\?\.enabled\) \{\s*console\.log\('\[Sync\] Apple Music re-authenticated with sync enabled/);
   });
   test('love and unlove only reach Spotify while its sync is on', () => {
-    for (const id of ['existingTrack', 'existingAlbum', 'existingArtist']) {
+    // A song can be saved as two copies (#1240), so tracks go as a list.
+    expect(app).toContain('if (syncSettings?.spotify?.enabled && spotifyIds.length > 0) {');
+    for (const id of ['existingAlbum', 'existingArtist']) {
       expect(app).toContain(`if (syncSettings?.spotify?.enabled && ${id}.spotifyId) {`);
       expect(app).not.toContain(`(${id}.syncSources?.spotify || syncSettings?.spotify?.enabled)`);
     }

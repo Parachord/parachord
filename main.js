@@ -4735,7 +4735,10 @@ ipcMain.handle('show-track-context-menu', async (event, data) => {
             safeSendToRenderer('track-context-menu-action', {
               action: 'remove-from-collection',
               type: 'track',
-              track: data.track
+              track: data.track,
+              // Collection's own rows remove that row; anywhere else, every
+              // saved copy of the song (#1240).
+              oneRow: data.oneRow === true
             });
           }
         });
