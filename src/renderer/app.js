@@ -6373,8 +6373,8 @@ const Parachord = () => {
   // playback_spatial drive lib/widevine-player's variant selection (Amazon
   // Music today); changes apply live to the current stream. playback_spatial
   // is the Dolby-Atmos opt-in (E-AC-3 JOC). playback_quality also sets Apple
-  // Music's MusicKit bitrate (musickit-web.js setQuality): Data saver is its
-  // standard bitrate, every other level its high one.
+  // Music's MusicKit bitrate (musickit-web.js setQuality): Low (`saver`)
+  // is its standard bitrate, every other level its high one.
   const [playbackQuality, setPlaybackQuality] = useState('max');
   const [playbackAbr, setPlaybackAbr] = useState(true);
   const [playbackSpatial, setPlaybackSpatial] = useState(false);
