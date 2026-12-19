@@ -92,7 +92,7 @@ module.exports = {
       return n.indexOf('the') === 0 ? n.slice(3) : n;
     };
     var VARIANT =
-      /\b(live|medley|remix(es|ed)?|rmx|cover(s|ed)?|covering|tribute|karaoke|instrumental|acoustic|demo|unplugged|rework|bootleg|mashup|reprise|edit|jam track|sped up|slowed|in the style of)\b/gi;
+      /\b(live|medley|remix(es|ed)?|rmx|cover(s|ed)?|covering|tribute|karaoke|instrumental|acoustic|demo|rehearsal|unplugged|rework|bootleg|mashup|reprise|edit|jam track|sped up|slowed|in the style of)\b/gi;
     var hasVariant = function (s, target) {
       var words = (s || '').toString().match(VARIANT) || [];
       var t = (target || '').toString().toLowerCase();

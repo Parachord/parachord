@@ -42,6 +42,7 @@ describe('Bandcamp resolve', () => {
     expect(await resolveWith([r('The Beatles', 'Dear Prudence (Cover)')], 'The Beatles', 'Dear Prudence')).toBeNull();
     expect(await resolveWith([r('Franz Ferdinand', 'TAKE ME OUT (FUZZ REMIX)')], 'Franz Ferdinand', 'Take Me Out')).toBeNull();
     expect(await resolveWith([r('Sparta', 'Lines In Sand (Acoustic)')], 'Sparta', 'Lines In Sand')).toBeNull();
+    expect(await resolveWith([r('Nirvana', 'Come As You Are (Rehearsal)')], 'Nirvana', 'Come As You Are')).toBeNull();
   });
 
   test('a version word the requested title has is not a reason to reject', async () => {
@@ -92,6 +93,8 @@ describe('isOtherVersion (renderer)', () => {
     [['Franz Ferdinand', 'Take Me Out (Live) [Remix]'], ['Franz Ferdinand', 'Take Me Out (Live)'], true],
     [['The Beatles', 'You Never Give Me Your Money/Sun King/The End/Her Majesty'], ['The Beatles', 'Her Majesty'], true],
     [['The Beatles', 'Abbey Road Medley'], ['The Beatles', 'Her Majesty'], true],
+    [['Nirvana', 'Come As You Are (Rehearsal)'], ['Nirvana', 'Come As You Are'], true],
+    [['Nirvana', 'Come As You Are (Rehearsal)'], ['Nirvana', 'Come As You Are (Rehearsal)'], false],
     [['Bill Medley', 'Brown Eyed Woman'], ['Bill Medley', 'Brown Eyed Woman'], false],
     [['AC/DC', 'AC/DC - Back in Black'], ['AC/DC', 'Back in Black'], false],
     [['Ghostface Killah', '24/7'], ['Ghostface Killah', '24/7'], false],

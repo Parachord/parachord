@@ -42,6 +42,33 @@ describe('pickTrackMatch', () => {
     });
   });
 
+  describe('a rehearsal take is another version', () => {
+    const studio = { artist: 'Nirvana', title: 'Come As You Are - Album Version', album: 'Nevermind' };
+    const rehearsal = {
+      artist: 'Nirvana', title: 'Come As You Are (Rehearsal)',
+      album: 'MTV Unplugged In New York (Live Acoustic) [25th Anniversary Edition]',
+    };
+
+    // Live from iTunes: "(Live Acoustic)" counted as another version and
+    // "(Rehearsal)" didn't, so the rehearsal beat the concert's own cut.
+    test('it does not beat the concert cut listed above it', () => {
+      const concert = {
+        artist: 'Nirvana', title: 'Come As You Are (Live Acoustic)',
+        album: 'MTV Unplugged In New York (Live Acoustic)',
+      };
+      expect(pickTrackMatch([concert, rehearsal], 'Nirvana', 'Come as You Are', { album: 'MTV Unplugged in New York' })).toBe(concert);
+    });
+
+    test('it does not beat the song itself', () => {
+      expect(pickTrackMatch([rehearsal, studio], 'Nirvana', 'Come as You Are')).toBe(studio);
+    });
+
+    test('it still plays when asked for by name, or when nothing else matches', () => {
+      expect(pickTrackMatch([studio, rehearsal], 'Nirvana', 'Come As You Are (Rehearsal)')).toBe(rehearsal);
+      expect(pickTrackMatch([rehearsal], 'Nirvana', 'Come as You Are')).toBe(rehearsal);
+    });
+  });
+
   describe('accepts the same song written differently', () => {
     test.each([
       ['case', 'radiohead', 'creep', 'Radiohead', 'Creep'],
