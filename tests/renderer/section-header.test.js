@@ -92,7 +92,7 @@ describe('every page draws the shared header', () => {
   test('Recommendations rows and their skeleton, search results and the artist\'s concerts use SectionHeader', () => {
     const app = require('../helpers/renderer-source').appWithPages(); // app.js and the pages moved out of it (#1451)
     expect(app).toContain("const { SectionHeader, SECTION_HEADER_GAP } = require('./components/section-header');");
-    expect(app).toMatch(/const subsectionHeader = \(sub, \{ expanded, showToggle \}\) => React\.createElement\(SectionHeader, \{/);
+    expect(app).toMatch(/const subsectionHeader = \(sub, items, \{ expanded, showToggle \}\) => React\.createElement\(SectionHeader, \{/);
     expect(read('recommendation-skeletons.js')).toMatch(/React\.createElement\(SectionHeader, \{/);
 
     const search = read('search-page.js');

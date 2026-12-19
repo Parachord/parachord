@@ -111,6 +111,13 @@ function artistRowTitle(seeds) {
   return `Because you like ${names.slice(0, 3).join(', ')} and more`;
 }
 
+// A row's title over the items showing: the artist row names only their
+// artists, so a source picked in the filter bar never leaves it naming another
+// source's. Every other row keeps its own title.
+function rowTitle(sub, items) {
+  return sub.category === 'artist' ? artistRowTitle((items || []).map(i => i.seedArtist)) : sub.title;
+}
+
 // Per-type dedupe key: two providers recommending the same thing is one row.
 function recommendationItemKey(item) {
   if (!item) return '';
@@ -341,6 +348,23 @@ function interleave(lists) {
   return out;
 }
 
+// The artist row's items with its artists taking turns, in order of first
+// appearance, so one card row shows several of them and the title's names are
+// the first cards' artists. The blend alone can't: it runs before the rows are
+// split, so a provider whose other albums come first leaves another provider's
+// one artist alone at the front. Items with no seed artist share one turn.
+// Items not in `firstPages` (a loaded page's) stay after them, in order.
+function byArtistTurns(items, firstPages) {
+  const bySeed = new Map();
+  for (const item of items) {
+    if (!firstPages.has(item)) continue;
+    const seed = (item.seedArtist || '').toLowerCase();
+    if (!bySeed.has(seed)) bySeed.set(seed, []);
+    bySeed.get(seed).push(item);
+  }
+  return [...interleave([...bySeed.values()]), ...items.filter(item => !firstPages.has(item))];
+}
+
 function subsection(fields) {
   return {
     key: fields.key,
@@ -509,6 +533,7 @@ function buildRecommendationPage({ providers, shuffleupagus, expandedSections, e
       // One dedupe across the first pages and the extra pages, so a paged
       // item a first page already showed stays where it is.
       const owned = mergeOwned([...base.map(p => p.byType[type]), ...extra.map(p => p.byType[type])]);
+      const firstPages = new Set(owned.slice(0, base.length).flat());
       let items = [...interleave(owned.slice(0, base.length)), ...owned.slice(base.length).flat()];
       // Each album's place in the blend, before categoryRows splits it, so
       // Home's "Albums you might love" (app.js recommendationAlbums) can
@@ -541,7 +566,7 @@ function buildRecommendationPage({ providers, shuffleupagus, expandedSections, e
           items = items.filter(item => !excludePlaylistIds.has(item.id));
         }
       }
-      if (CATEGORY_TABLES[type]) rows = categoryRows(type, items, pageableByCategory[type], order, names);
+      if (CATEGORY_TABLES[type]) rows = categoryRows(type, items, firstPages, pageableByCategory[type], order, names);
       if (!rows && items.length) {
         const sources = sourcesFor(items, order, names);
         row = subsection({
@@ -565,8 +590,10 @@ const CATEGORY_ROW_PREFIX = { playlist: 'playlists', album: 'albums' };
 // caller then builds today's single row (key type:<type>, category null).
 // `items` is the merged list (for playlists, after the weekly and history-mix
 // rules), so each row keeps its items' relative order and weekly playlists
-// lead Made for you. `pageableByCategory` is that type's { category: entries }.
-function categoryRows(type, items, pageableByCategory, order, names) {
+// lead Made for you; in the artist row the artists take turns (byArtistTurns;
+// `firstPages` is the Set of items that aren't from a loaded page).
+// `pageableByCategory` is that type's { category: entries }.
+function categoryRows(type, items, firstPages, pageableByCategory, order, names) {
   // A type with no table has no rows. Checked by key, not by negating a
   // `table` local: Tailwind scans this file, and a bang before that word
   // reads to it as the important variant of its `table` class.
@@ -582,8 +609,8 @@ function categoryRows(type, items, pageableByCategory, order, names) {
   if (byCategory.size < 2) return null;
   const rows = [];
   for (const { id, title } of table) {
-    const rowItems = byCategory.get(id);
-    if (!rowItems) continue;
+    if (!byCategory.has(id)) continue;
+    const rowItems = id === 'artist' ? byArtistTurns(byCategory.get(id), firstPages) : byCategory.get(id);
     const sources = sourcesFor(rowItems, order, names);
     const row = subsection({
       key: `${CATEGORY_ROW_PREFIX[type]}:${id}`,
@@ -920,6 +947,7 @@ module.exports = {
   categoryFor,
   playlistCategory,
   artistRowTitle,
+  rowTitle,
   TYPE_SECTIONS,
   RECOMMENDATION_TYPES,
   blockedItemPick,

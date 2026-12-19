@@ -7002,19 +7002,27 @@ module.exports = {
       if (/^\s*recently played\s*$/i.test(String(s.title || ''))) return 'personal';
       return 'editorial';
     };
-    // The artist a "by artist" shelf is seeded on: the one artist every
-    // album shares (trimmed, case-insensitive, first spelling). Never read
-    // from the shelf title; mixed or blank artists give no seed and the row
-    // title falls back.
+    // The artist a "by artist" shelf is seeded on: the one every album's
+    // credit has, alone or with others (one "FIDLAR, Wavves" among ten
+    // FIDLAR albums used to leave the shelf with no name). Amazon joins a
+    // joint credit with ", ", so this is the longest run of the first credit's
+    // parts found in every other one: whole parts, so "Beach" is not in
+    // "Beach House", and the longest, so "Tyler, The Creator" stays whole.
+    // Case-insensitive, the first credit's spelling. Never read from the shelf
+    // title; mixed or blank artists give no seed and the row title falls back.
     const seedArtistOf = (items) => {
-      let seed = null;
-      for (let i = 0; i < items.length; i++) {
-        const a = items[i] && typeof items[i].artist === 'string' ? items[i].artist.trim() : '';
-        if (!a) return undefined;
-        if (seed === null) seed = a;
-        else if (seed.toLowerCase() !== a.toLowerCase()) return undefined;
+      const credits = items.map((item) => (item && typeof item.artist === 'string' ? item.artist.trim() : '').split(/\s*,\s*/));
+      if (!credits.length || credits.some((parts) => !parts[0])) return undefined;
+      const key = (parts) => ',' + parts.join(',').toLowerCase() + ',';
+      const keys = credits.map(key);
+      const first = credits[0];
+      for (let size = first.length; size > 0; size--) {
+        for (let at = 0; at + size <= first.length; at++) {
+          const run = first.slice(at, at + size);
+          if (keys.every((k) => k.includes(key(run)))) return run.join(', ');
+        }
       }
-      return seed === null ? undefined : seed;
+      return undefined;
     };
     return (sections || [])
       .filter((s) => s && Array.isArray(s.items) && s.items.length > 0 && !isFeatured(s))

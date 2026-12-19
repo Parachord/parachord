@@ -10,7 +10,7 @@
 // tests/renderer/page-memo.test.js). The markup moved as it was.
 // Loads under plain Node: window is read only inside handlers, at run time.
 
-const { filterRowBySource, pageSources } = require('../lib/recommendation-model');
+const { filterRowBySource, pageSources, rowTitle } = require('../lib/recommendation-model');
 const { releaseDateKey, upcomingLabel } = require('../lib/release-date');
 const { TrackRow } = require('./track-lists');
 const { playlistRef } = require('../lib/playlist-context');
@@ -609,8 +609,8 @@ React.createElement('p', {
             // "See all" (not "See all in <page>") and takes the accent (no
             // destination page's colour). Sources are filtered for the whole
             // page in the filter bar under the hero.
-            const subsectionHeader = (sub, { expanded, showToggle }) => React.createElement(SectionHeader, {
-              title: sub.title,
+            const subsectionHeader = (sub, items, { expanded, showToggle }) => React.createElement(SectionHeader, {
+              title: rowTitle(sub, items),
               // A category row is a subsection under the section's "Playlists"
               // heading, a step down from a section title.
               size: sub.category ? 'sub' : 'section',
@@ -661,7 +661,7 @@ React.createElement('p', {
               // Skeleton lines: an album card has title, artist and year; a
               // playlist card title and source; an artist card its name.
               const cardLines = sub.type === 'album' ? 3 : sub.type === 'playlist' ? 2 : 1;
-              const header = subsectionHeader(sub, { expanded, showToggle });
+              const header = subsectionHeader(sub, items, { expanded, showToggle });
 
               let body;
               if (isSongs) {

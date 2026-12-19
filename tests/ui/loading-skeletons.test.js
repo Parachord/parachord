@@ -200,7 +200,7 @@ describe('Recommendations skeletons match the sectioned page', () => {
   });
 
   test('the real section header and the skeleton header share the heading line', () => {
-    const header = view.slice(view.indexOf('const subsectionHeader = (sub, { expanded, showToggle }) =>'), view.indexOf('const renderSubsection = (sub, { cardRows = CARD_ROWS } = {}) => {'));
+    const header = view.slice(view.indexOf('const subsectionHeader = (sub, items, { expanded, showToggle }) =>'), view.indexOf('const renderSubsection = (sub, { cardRows = CARD_ROWS } = {}) => {'));
     // Both draw the app's SectionHeader with the shared gap below it.
     expect(header).toMatch(/React\.createElement\(SectionHeader, \{/);
     expect(header).toContain('style: SECTION_HEADER_GAP');
