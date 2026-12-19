@@ -25,6 +25,7 @@
 ## Playlists
 
 - **Syncing a playlist adds the right version of each song.** When Parachord sends a playlist to Spotify or Apple Music and has to look a song up there, it now uses the album to choose. Before, a live version could end up in your playlist in place of the studio one. Songs already in your playlists don't change.
+- **A service outage no longer marks your synced playlists as deleted.** Parachord now checks that the service is answering before it decides a synced copy is gone. Before, one wrong answer was enough, and that copy stopped getting updates. If a copy marked as deleted is in the service's list again, the mark clears on the next sync that reads your playlists there.
 
 ## Recommendations
 
