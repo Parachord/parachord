@@ -7,6 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const {
+  TIER_SUMMARY,
   playbackQualityLine,
   playbackQualityCopy,
   followsWidevine,
@@ -27,10 +28,10 @@ const MAX = { quality: 'max', abr: false, spatial: false };
 describe('a plug-in that follows Playback Quality', () => {
   test('a Widevine plug-in with its own manifest and licence follows every option', () => {
     expect(followsWidevine(amazon())).toBe(true);
-    expect(playbackQualityLine(amazon(), MAX)).toEqual({ follows: true, summary: 'Follows Playback Quality: HD: best available, lossless where playable' });
+    expect(playbackQualityLine(amazon(), MAX)).toEqual({ follows: true, summary: 'Follows Playback Quality: Ultra: best available, lossless where playable' });
     expect(playbackQualityLine(amazon(), { quality: 'standard', abr: true, spatial: true }).summary)
       .toBe('Follows Playback Quality: Standard: up to 200 kbps · Adjust to your connection · Dolby Atmos when available');
-    expect(playbackQualityLine(amazon(), { quality: 'saver' }).summary).toBe('Follows Playback Quality: Data saver: up to 100 kbps');
+    expect(playbackQualityLine(amazon(), { quality: 'saver' }).summary).toBe('Follows Playback Quality: Low: up to 100 kbps');
     expect(playbackQualityLine(amazon(), { quality: 'high' }).summary).toBe('Follows Playback Quality: High: up to 500 kbps');
   });
 
@@ -41,7 +42,7 @@ describe('a plug-in that follows Playback Quality', () => {
 
   test('Apple Music follows the tier through MusicKit JS, and the Music app\'s setting through the macOS helper', () => {
     expect(playbackQualityLine(plugin('applemusic'), { quality: 'saver', abr: true, spatial: true }))
-      .toEqual({ follows: true, summary: 'Follows Playback Quality: Data saver: up to 100 kbps' });
+      .toEqual({ follows: true, summary: 'Follows Playback Quality: Low: up to 100 kbps' });
     expect(playbackQualityLine(plugin('applemusic'), MAX, { nativeApp: true }))
       .toEqual({ follows: false, summary: 'Set in the Music app (Settings › Playback › Audio Quality)' });
     expect(playbackQualityLine(plugin('applemusic'), MAX, { nativeApp: false }).follows).toBe(true);
@@ -104,9 +105,9 @@ describe('the dialog\'s row', () => {
   const render = (props) => ReactDOMServer.renderToStaticMarkup(global.React.createElement(PlaybackQualityRow, props));
 
   test('a plug-in that follows it gets Change, which opens the setting', () => {
-    const html = render({ line: { follows: true, summary: 'Follows Playback Quality: HD: best available, lossless where playable' }, onOpenSettings() {} });
+    const html = render({ line: { follows: true, summary: 'Follows Playback Quality: Ultra: best available, lossless where playable' }, onOpenSettings() {} });
     expect(html).toContain('Playback quality');
-    expect(html).toContain('Follows Playback Quality: HD: best available, lossless where playable');
+    expect(html).toContain('Follows Playback Quality: Ultra: best available, lossless where playable');
     expect(html).toContain('aria-label="Change Playback Quality in Settings"');
   });
 
@@ -133,6 +134,16 @@ describe('the wiring', () => {
     expect(settings).toContain('description: qualityCopy.description');
     expect(settings).not.toContain('Amazon Music and Apple Music use these settings');
     expect(settings).not.toContain("hint: 'Amazon Music only.");
+  });
+
+  // The names mobile uses (#1789). "HD" is Amazon's word for a lossless
+  // stream and mobile's badge for the High tier, so no tier here is called it.
+  test('the Quality choices are Ultra, High, Standard and Low, over the same stored values', () => {
+    expect(settings).toContain("options: [{ value: 'max', label: 'Ultra (best available, lossless where playable)' }, { value: 'high', label: 'High (up to 500 kbps)' }, { value: 'standard', label: 'Standard (up to 200 kbps)' }, { value: 'saver', label: 'Low (up to 100 kbps)' }]");
+    expect(settings).toContain('Apple Music has two levels: Low plays its lower bitrate, every other level its best.');
+    expect(settings).toContain('instead of lossless FLAC when quality is Ultra.');
+    expect(settings).not.toMatch(/Data saver|\bHD\b/);
+    expect(Object.keys(TIER_SUMMARY)).toEqual(['max', 'high', 'standard', 'saver']);
   });
 
   test('the host says when it plays a plug-in with the service\'s own app, and Change opens General at the section', () => {

@@ -15,7 +15,7 @@
 // plugins-src/amazonmusic) have copies too. Keep them all the same, the slash check
 // included (tests/resolver/bandcamp-version-variants.test.js holds them to it).
 
-const VARIANT_WORDS = /\b(live|medley|remix(es|ed)?|rmx|cover(s|ed)?|covering|tribute|karaoke|instrumental|acoustic|demo|unplugged|rework|bootleg|mashup|reprise|edit|jam track|sped up|slowed|in the style of)\b/gi;
+const VARIANT_WORDS = /\b(live|medley|remix(es|ed)?|rmx|cover(s|ed)?|covering|tribute|karaoke|instrumental|acoustic|demo|rehearsal|unplugged|rework|bootleg|mashup|reprise|edit|jam track|sped up|slowed|in the style of)\b/gi;
 
 function hasVariantWord(name, target) {
   const words = String(name || '').match(VARIANT_WORDS) || [];

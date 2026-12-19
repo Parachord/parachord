@@ -14,7 +14,7 @@
 //     option and the Atmos preference, lib/widevine-quality.js);
 //   - the plug-in's own word, settings.playbackQuality in its manifest:
 //       { "follows": true }  it follows the tier (Apple Music on MusicKit JS:
-//                            Data saver is its lower bitrate, every other
+//                            Low is its lower bitrate, every other
 //                            level its best, musickit-web.js setQuality)
 //       { "nativeApp": "…" } what to say instead when the host plays it with
 //                            the service's own app (hostPlayback[id].nativeApp:
@@ -27,12 +27,13 @@
 //
 // Mobile has the same rule (parachord-mobile PlaybackQualityLine.kt, #774).
 
-// The tiers in the dialog's words (Settings' own labels, as one phrase).
+// The tiers in the dialog's words (Settings' own labels, as one phrase), by
+// stored value. The names are mobile's (#1789).
 const TIER_SUMMARY = {
-  max: 'HD: best available, lossless where playable',
+  max: 'Ultra: best available, lossless where playable',
   high: 'High: up to 500 kbps',
   standard: 'Standard: up to 200 kbps',
-  saver: 'Data saver: up to 100 kbps',
+  saver: 'Low: up to 100 kbps',
 };
 const ADJUST_SUFFIX = ' · Adjust to your connection';
 const ATMOS_SUFFIX = ' · Dolby Atmos when available';
