@@ -436,7 +436,9 @@ describe('the five-section page render', () => {
     expect(typeSection).toMatch(/visibleRows\.map\(sub => renderSubsection\(sub, \{ cardRows \}\)\)/);
     const header = between('const subsectionHeader = (sub, ', 'const renderSubsection = (sub, { cardRows = CARD_ROWS } = {}) => {');
     // The app's section title (Home's), not a page-local heading.
-    expect(header).toMatch(/React\.createElement\(SectionHeader, \{\s*title: sub\.title,/);
+    // The title covers only the items the source filter keeps.
+    expect(header).toMatch(/React\.createElement\(SectionHeader, \{\s*title: rowTitle\(sub, items\),/);
+    expect(app).toMatch(/const items = filterRowBySource\(sub, activeSourceFilter\);[\s\S]*?subsectionHeader\(sub, items, \{ expanded, showToggle \}\)/);
     // No provider row titles or per-row source tags any more.
     expect(view).not.toContain('const sourceTags = ');
     expect(header).not.toMatch(/React\.createElement\('h3'/);

@@ -55,7 +55,7 @@ describe('Amazon Music sends playlist categories', () => {
     expect(sections[0].seedArtist).toBeUndefined();
     expect(sections[1].seedArtist).toBeUndefined();
     expect(sections[2].seedArtist).toBe('FIDLAR');
-    expect(axe.manifest.version).toBe('1.30.0');
+    expect(axe.manifest.version).toBe('1.31.0');
   });
 
   test('Amazon files its other shelves too, and drops only Featured', async () => {
@@ -91,6 +91,21 @@ describe('Amazon Music sends playlist categories', () => {
     ]);
     expect(sections[0].category).toBe('artist');
     expect(sections[0].seedArtist).toBeUndefined();
+  });
+
+  test.each([
+    ['a guest on one album', ['FIDLAR', 'FIDLAR, Best Coast', 'fidlar'], 'FIDLAR'],
+    ['the guest album first', ['Best Coast, FIDLAR', 'FIDLAR'], 'FIDLAR'],
+    ['a guest on every album', ['FIDLAR, Wavves', 'FIDLAR, Best Coast'], 'FIDLAR'],
+    ['a comma in the name', ['Tyler, The Creator, Kali Uchis', 'Tyler, The Creator'], 'Tyler, The Creator'],
+    ['the same pair throughout', ['FIDLAR, Wavves', 'FIDLAR, Wavves'], 'FIDLAR, Wavves'],
+    ['part of a longer name', ['Beach', 'Beach House'], undefined],
+    ['one album by someone else', ['FIDLAR', 'FIDLAR, Wavves', 'Wavves'], undefined],
+    ['an album with no artist, which is never shown', ['FIDLAR', ''], 'FIDLAR'],
+  ])('Amazon artist shelf, %s', async (_, artists, seed) => {
+    const { sections } = await runAmazon([section('mp3ByArtistStrategy', 'Not read', artists.map(album))]);
+    expect(sections[0].category).toBe('artist');
+    expect(sections[0].seedArtist).toBe(seed);
   });
 
   test('Amazon artist shelf with mixed artists has no seed', async () => {

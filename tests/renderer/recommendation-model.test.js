@@ -695,7 +695,8 @@ describe('playlist category rows', () => {
     const artist = row(page, 'playlists:artist');
     expect(artist.title).toBe('Because you like Radiohead and Blur');
     expect(artist.category).toBe('artist');
-    expect(artist.items.map(i => i.seedArtist)).toEqual(['Radiohead', 'radiohead', 'Blur']);
+    // The artists take turns, and a name's case doesn't make it another artist.
+    expect(artist.items.map(i => i.seedArtist)).toEqual(['Radiohead', 'Blur', 'radiohead']);
     expect(row(page, 'playlists:personal').items[0].seedArtist).toBeUndefined();
   });
 
@@ -825,6 +826,58 @@ describe('album category rows', () => {
     expect(row(page, 'albums:artist').title).toBe('Because you like FIDLAR');
     expect(row(page, 'albums:artist').items[0].seedArtist).toBe('FIDLAR');
     expect(row(page, 'albums:personal').items[0].seedArtist).toBeUndefined();
+  });
+
+  describe('the artists of a Because you like row take turns', () => {
+    const seeded = (id, seedArtist, ...items) => ({ id, title: id, category: 'artist', ...(seedArtist ? { seedArtist } : {}), items });
+    // Apple's albums for other rows come first in its answer, which used to
+    // leave Amazon's one artist alone at the front of this row.
+    const apple = norm('a', 'A', [
+      { id: 'new', title: 'New', items: [al('N1'), al('N2'), al('N3')] },
+      seeded('x', 'X', al('X1'), al('X2')),
+      seeded('y', 'Y', al('Y1'))
+    ]);
+    const amazon = norm('z', 'Z', [seeded('p', 'P', al('P1'), al('P2'), al('P3'))]);
+
+    test('one album per artist, then round again; the title names them in that order', () => {
+      const artist = row(m.buildRecommendationPage({ providers: [apple, amazon] }), 'albums:artist');
+      expect(names(artist)).toEqual(['P1', 'X1', 'Y1', 'P2', 'X2', 'P3']);
+      expect(artist.title).toBe('Because you like P, X and Y');
+    });
+
+    test('albums whose service named no artist take one turn together', () => {
+      const unnamed = norm('z', 'Z', [seeded('p', null, al('P1'), al('P2'))]);
+      const artist = row(m.buildRecommendationPage({ providers: [apple, unnamed] }), 'albums:artist');
+      expect(names(artist)).toEqual(['P1', 'X1', 'Y1', 'P2', 'X2']);
+      expect(artist.title).toBe('Because you like X and Y');
+    });
+
+    test('a loaded page is added after them and moves nothing', () => {
+      const build = (items) => row(m.buildRecommendationPage({
+        providers: [apple, amazon], expandableResolverIds: ['z'],
+        expandedSections: items ? { 'z|p': { items, nextCursor: null } } : {}
+      }), 'albums:artist');
+      const before = names(build(null));
+      expect(names(build([al('P4'), al('P5')]))).toEqual([...before, 'P4', 'P5']);
+    });
+
+    test('the blend order Home reads is unchanged, and so are the other rows', () => {
+      const page = m.buildRecommendationPage({ providers: [apple, amazon] });
+      const at = Object.fromEntries(rowsOf(page, 'album').flatMap(s => s.items).map(i => [i.name, i.blendIndex]));
+      expect(at).toEqual({ N1: 0, P1: 1, N2: 2, P2: 3, N3: 4, P3: 5, X1: 6, X2: 7, Y1: 8 });
+      expect(names(row(page, 'albums:other'))).toEqual(['N1', 'N2', 'N3']);
+    });
+
+    test('with a source picked, the title names only the artists still shown', () => {
+      const page = m.buildRecommendationPage({ providers: [apple, amazon] });
+      const artist = row(page, 'albums:artist');
+      const titleFor = (id) => m.rowTitle(artist, m.filterRowBySource(artist, id));
+      expect(titleFor('all')).toBe(artist.title);
+      expect(titleFor('a')).toBe('Because you like X and Y');
+      expect(titleFor('z')).toBe('Because you like P');
+      const other = row(page, 'albums:other');
+      expect(m.rowTitle(other, m.filterRowBySource(other, 'a'))).toBe('More albums');
+    });
   });
 
   test('providers disagree on an album: the earliest album category wins', () => {
