@@ -21,8 +21,10 @@ module.exports = {
     };
     if (Date.now() < (g.__parachordSpotifyRetryAt || 0)) throw rateLimited();
     const doSearch = async (token) => {
+      // 10 is the most Spotify allows; left out, it answers 5 (since February
+      // 2026), which can leave out the copy on the album asked for.
       const response = await fetch(
-        `https://api.spotify.com/v1/search?q=${encodeURIComponent(query)}&type=track`,
+        `https://api.spotify.com/v1/search?q=${encodeURIComponent(query)}&type=track&limit=10`,
         { headers: { Authorization: `Bearer ${token}` } },
       );
       if (!response.ok) {
@@ -86,22 +88,20 @@ module.exports = {
     }
   },
   resolve: async function (artist, track, album, config) {
+    // Spotify's results, unfiltered: which one is the track is the app's choice
+    // (parachord#1258 step 2), made by the shared matcher in
+    // sync-providers/resolve-answer.js and track-match.js. What stays here is
+    // how to ask: by field, then in plain words when that finds nothing.
     const clean = (s) => (s || '').replace(/["]/g, '').replace(/\s+/g, ' ').trim();
     const cleanArtist = clean(artist);
     const cleanTrack = clean(track);
-    if (!cleanArtist && !cleanTrack) return null;
+    if (!cleanArtist && !cleanTrack) return [];
     let query = '';
     if (cleanArtist) query += `artist:"${cleanArtist}" `;
     if (cleanTrack) query += `track:"${cleanTrack}"`;
-    query = query.trim();
-    const results = await this.search(query, config);
-    if (results.length > 0) return results[0];
-    const fallbackQuery = `${cleanArtist} ${cleanTrack}`.trim();
-    if (fallbackQuery && fallbackQuery !== query) {
-      const fallbackResults = await this.search(fallbackQuery, config);
-      return fallbackResults[0] || null;
-    }
-    return null;
+    const results = await this.search(query.trim(), config);
+    if (results.length > 0) return results;
+    return this.search(`${cleanArtist} ${cleanTrack}`.trim(), config);
   },
   lookupUrl: async function (url, config) {
     if (!config.token) return null;
