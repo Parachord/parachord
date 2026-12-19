@@ -9,6 +9,9 @@ const MetadataReader = require('./metadata-reader');
 const { findMissingFiles, removeMissingFiles } = require('./missing-files');
 const { writeTags } = require('./tag-writer');
 
+// How many of resolve()'s rows have their cover read from the file.
+const RESOLVE_ART_ROWS = 5;
+
 // 'present' | 'missing' | 'unknown'. Only a definite ENOENT/ENOTDIR is
 // missing; a permission error or a stalled network mount is unknown.
 async function pathStatus(filePath) {
@@ -219,12 +222,13 @@ class LocalFilesService {
     const dbResults = this.db.resolve(artist, track, album);
     console.log(`[LocalFiles] Found ${dbResults.length} result(s)`);
 
-    if (dbResults.length === 0) return null;
-
-    // Return the best match with resolved album art
+    // Best first. Reading a cover can mean opening the file, so only the
+    // likeliest few get that; the rest carry a cover already extracted, if any.
     const results = [];
     for (const dbTrack of dbResults) {
-      const formatted = await this.formatTrackForRendererWithArt(dbTrack);
+      const formatted = results.length < RESOLVE_ART_ROWS
+        ? await this.formatTrackForRendererWithArt(dbTrack)
+        : this.formatTrackForRenderer(dbTrack);
       formatted.confidence = dbTrack.confidence;
       results.push(formatted);
     }

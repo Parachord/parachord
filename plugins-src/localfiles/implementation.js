@@ -1,4 +1,4 @@
-// Source of truth for plugins/localfiles.axe v1.0.0.
+// Source of truth for plugins/localfiles.axe.
 // Imported from the .axe by `node scripts/build-axes.js --import`.
 // Edit here, bump manifest.version in manifest.json, then run `node scripts/build-axes.js`.
 // The functions materialize fully isolated (resolver-loader.js uses
@@ -18,30 +18,26 @@ module.exports = {
     }
   },
   resolve: async function (artist, track, album, config) {
+    // Every file that could be the track: which one is, is the app's choice
+    // (parachord#1258 step 2), made by the shared matcher in
+    // sync-providers/resolve-answer.js and track-match.js. A lookup that fails
+    // throws: an empty list is saved as the library not having the song.
     if (!window.electron?.localFiles) {
       console.error('Local Files API not available');
-      return null;
+      return [];
     }
-    try {
-      console.log('LocalFiles resolver querying:', artist, track, album);
-      const results = await window.electron.localFiles.resolve({ artist, track, album });
-      console.log('LocalFiles resolver results:', results?.length || 0);
-      if (!results || results.length === 0) return null;
-      const best = results[0];
-      return {
-        title: best.title,
-        artist: best.artist,
-        album: best.album,
-        filePath: best.filePath,
-        fileUrl: best.sources?.localfiles?.fileUrl || `file://${best.filePath}`,
-        confidence: best.confidence || 0.95,
-        duration: best.duration,
-        albumArt: best.albumArt,
-      };
-    } catch (error) {
-      console.error('Local Files resolve error:', error);
-      return null;
-    }
+    const rows = (await window.electron.localFiles.resolve({ artist, track, album })) || [];
+    return rows.map((row) => ({
+      title: row.title,
+      artist: row.artist,
+      album: row.album,
+      isrc: row.sources?.localfiles?.isrc || null,
+      filePath: row.filePath,
+      fileUrl: row.sources?.localfiles?.fileUrl || `file://${row.filePath}`,
+      confidence: row.confidence || 0.95,
+      duration: row.duration,
+      albumArt: row.albumArt,
+    }));
   },
   // Album search for the catalog fallback (docs/architecture/plugins.md,
   // "searchAlbums"): albums in the user's own library, which works offline.
