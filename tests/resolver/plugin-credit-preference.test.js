@@ -1,14 +1,13 @@
 /**
  * Plugins that fall back to a top result instead of filtering.
  *
- * Bandcamp's and Apple Music's resolve() always hand the platform something when
- * there are results, and the confidence gate decides. So they can't lose a correct
- * track by refusing it, as Subsonic and Amazon Music could while they filtered
- * their own results. They can lose it by choosing: resolve returns one track, so a
- * wrong artist ranked above the right one is what the gate sees, and the gate drops
- * it. These tests hold them to preferring what the gate would accept — they are the
- * plug-ins that still pick, once Subsonic 0.6.0 and Amazon Music 1.26.0 began
- * returning their lists (parachord#1258 step 2).
+ * Bandcamp's resolve() hands the platform something when there are results, and
+ * the confidence gate decides. So it can't lose a correct track by refusing it.
+ * It can lose it by choosing: resolve returns one track, so a wrong artist ranked
+ * above the right one is what the gate sees, and the gate drops it. These tests
+ * hold it to preferring what the gate would accept. It is the last plug-in here:
+ * Subsonic 0.6.0, Amazon Music 1.26.0 and Apple Music 1.6.0 return their lists
+ * (parachord#1258 step 2), and Bandcamp follows with the verify step (#1740).
  */
 
 const fs = require('fs');
@@ -57,8 +56,6 @@ function NoPropertyEscapes(pattern, flags) {
 beforeEach(() => {
   global.window = {};
   jest.spyOn(console, 'log').mockImplementation(() => {});
-  // Apple Music's album cache expires on a 60s timer, which would hold jest open.
-  jest.spyOn(global, 'setTimeout').mockImplementation(() => 0);
 });
 
 afterEach(() => {
@@ -68,7 +65,7 @@ afterEach(() => {
 
 const BREEZY_REQUEST = ['Erykah Badu and The Alchemist', 'Breezy'];
 
-describe.each(['bandcamp', 'applemusic'])('%s resolve prefers what the gate accepts', (id) => {
+describe.each(['bandcamp'])('%s resolve prefers what the gate accepts', (id) => {
   test('finds the credit behind a result with the wrong one', async () => {
     const hit = await instantiate(id, [
       row('Erykah Badu & Madlib', 'Breezy'),
@@ -190,64 +187,5 @@ describe('bandcamp resolve keeps its passes', () => {
     );
     expect(hit.artist).toBe('Erykah Badu & Madlib');
     expect(hit.title).toBe('Breezy');
-  });
-});
-
-describe('applemusic resolve keeps its fallback and its album cache', () => {
-  test('when nothing passes, the top result goes to the gate', async () => {
-    const top = row('Erykah Badu & Madlib', 'Breezy');
-    const hit = await instantiate('applemusic', [top, DECOY]).resolve(...BREEZY_REQUEST);
-    expect(hit).toBe(top);
-  });
-
-  test('no results is no match', async () => {
-    expect(await instantiate('applemusic', []).resolve(...BREEZY_REQUEST)).toBeNull();
-  });
-
-  test('a result containing the request still beats a shorter title the gate would also accept', async () => {
-    const hit = await instantiate('applemusic', [
-      row('Artist', 'Stay'),
-      row('Artist', 'Stay With Me'),
-    ]).resolve('Artist', 'Stay With Me');
-    expect(hit.title).toBe('Stay With Me');
-  });
-
-  test('the album search finds a differently joined credit, with no second search', async () => {
-    const right = row('Erykah Badu & The Alchemist', 'Breezy');
-    const plugin = instantiate('applemusic', [row('Erykah Badu & Madlib', 'Breezy'), right]);
-    const hit = await plugin.resolve(...BREEZY_REQUEST, 'Some Album');
-    expect(hit).toBe(right);
-    expect(plugin.queries).toEqual(['Erykah Badu and The Alchemist Some Album']);
-  });
-
-  test('a second track on the album comes from the cache', async () => {
-    const plugin = instantiate('applemusic', [
-      row('Erykah Badu & The Alchemist', 'Breezy'),
-      row('Erykah Badu & The Alchemist', 'Other'),
-    ]);
-    await plugin.resolve(...BREEZY_REQUEST, 'Some Album');
-    const hit = await plugin.resolve('Erykah Badu and The Alchemist', 'Other', 'Some Album');
-    expect(hit.title).toBe('Other');
-    expect(plugin.queries).toHaveLength(1);
-  });
-
-  test('a shorter title on the album does not stop the search for the requested one', async () => {
-    const right = row('Artist', 'Song Part 2');
-    const plugin = instantiate('applemusic', (query) =>
-      query === 'Artist Album' ? [row('Artist', 'Song')] : [right],
-    );
-    const hit = await plugin.resolve('Artist', 'Song Part 2', 'Album');
-    expect(hit).toBe(right);
-    expect(plugin.queries).toEqual(['Artist Album', 'Artist Song Part 2']);
-  });
-
-  test('two non-Latin albums do not share a cache entry', async () => {
-    const plugin = instantiate('applemusic', (query) =>
-      query.includes('一') ? [row('椎名林檎', '曲一')] : [row('宇多田ヒカル', '曲二')],
-    );
-    await plugin.resolve('椎名林檎', '曲一', '一');
-    const hit = await plugin.resolve('宇多田ヒカル', '曲二', '二');
-    expect(hit.title).toBe('曲二');
-    expect(plugin.queries).toEqual(['椎名林檎 一', '宇多田ヒカル 二']);
   });
 });
