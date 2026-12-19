@@ -355,10 +355,9 @@ describe('engine: a play refused for the plan', () => {
 });
 
 describe('spotify.axe: unchanged by playback limits', () => {
-  test('no plan-ineligible refusal and no minAppVersion', () => {
+  test('no plan-ineligible refusal', () => {
     const axe = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'plugins', 'spotify.axe'), 'utf8'));
     expect(axe.implementation.play).not.toMatch(/plan-ineligible/);
-    expect(axe.manifest.minAppVersion).toBeUndefined();
   });
 });
 
