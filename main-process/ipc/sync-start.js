@@ -22,7 +22,7 @@
 
 const path = require('path');
 const Tombstones = require('../../sync-engine/tombstones');
-const { flagDeadMirrors } = require('../../sync-engine/dead-mirrors');
+const { flagDeadMirrors, clearReturnedMirrors } = require('../../sync-engine/dead-mirrors');
 const { detachMissingSources } = require('../../sync-engine/missing-sources');
 const { keepDroppedLinks } = require('../../sync-engine/playlist-save-guard');
 const { remoteUpdateAction, hasRealLocalEdits, applyPulledTracks, keepEditsMadeDuringPull, tracksFingerprint, seedTracksFingerprint, isHostedXspf } = require('../../sync-engine/auto-pull');
@@ -946,7 +946,10 @@ ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
 
       // Flag mirrors deleted on the provider. Without this only a push notices,
       // and an unedited playlist never pushes (parachord#1269).
-      const { playlists: playlistsToSave } = await flagDeadMirrors(currentPlaylists, remotePlaylists, provider, {
+      // One the provider lists again is unflagged first (parachord#1719).
+      const returned = clearReturnedMirrors(currentPlaylists, providerId, remotePlaylists);
+      if (returned.cleared) console.log(`[Sync] ${returned.cleared} ${providerId} mirror(s) marked deleted are in its list again; unmarked`);
+      const { playlists: playlistsToSave } = await flagDeadMirrors(returned.playlists, remotePlaylists, provider, {
         providerId,
         token,
         isCancelled,

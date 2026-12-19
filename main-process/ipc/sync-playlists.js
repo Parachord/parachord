@@ -23,6 +23,10 @@
 const Tombstones = require('../../sync-engine/tombstones');
 const { channelOverrideExcludes } = require('../../sync-engine/playlist-push-candidate');
 const { copyDescription } = require('../../sync-engine/playlist-copies');
+const { isRemoteMissing, confirmRemoteGone } = require('../../sync-engine/dead-mirrors');
+
+// One sync can push to several deleted playlists; they share one read of the list.
+const REMOTE_LIST_TTL_MS = 60 * 1000;
 
 function registerSyncPlaylistsIpc({
   ipcMain,
@@ -153,6 +157,28 @@ ipcMain.handle('sync:fetch-playlist-tracks', async (event, providerId, playlistE
   }
 });
 
+  // The provider's playlist list, for checking a 404. A failed read isn't kept.
+  let remoteListRead = null;
+  const readRemoteList = async (provider, providerId, token) => {
+    const kept = remoteListRead;
+    if (kept && kept.providerId === providerId && kept.token === token && Date.now() - kept.at < REMOTE_LIST_TTL_MS) return kept.playlists;
+    const { playlists } = await provider.fetchPlaylists(token);
+    remoteListRead = { providerId, token, at: Date.now(), playlists };
+    return playlists;
+  };
+
+  // A push got a 404. PLAYLIST_NOT_FOUND makes the push loops mark the mirror
+  // deleted, so it's answered only when the service confirms it (#1719).
+  const missingRemoteResult = async (provider, providerId, externalId, token) => {
+    const gone = await confirmRemoteGone(externalId, provider, {
+      token,
+      fetchList: () => readRemoteList(provider, providerId, token),
+    });
+    if (gone) return { success: false, error: 'PLAYLIST_NOT_FOUND', message: 'The remote playlist no longer exists' };
+    console.warn(`[Sync] ${providerId} answered 404 for playlist ${externalId}, but its deletion isn't confirmed; not marking it deleted`);
+    return { success: false, error: 'PLAYLIST_NOT_CONFIRMED', message: 'The service could not confirm whether the playlist still exists' };
+  };
+
 // Push local playlist changes to the sync provider
 ipcMain.handle('sync:push-playlist', async (event, providerId, playlistExternalId, tracks, metadata) => {
   // N-way mutual exclusion (parachord#911). In 'new' mode the N-way reconcile
@@ -267,9 +293,7 @@ ipcMain.handle('sync:push-playlist', async (event, providerId, playlistExternalI
     // A provider can answer that the remote is gone without throwing
     // (ListenBrainz's 404). Reporting success here recorded a fresh sync against
     // a dead playlist, and Share kept handing out a link that 404s.
-    if (result?.remoteDeleted) {
-      return { success: false, error: 'PLAYLIST_NOT_FOUND', message: 'The remote playlist no longer exists' };
-    }
+    if (result?.remoteDeleted) return await missingRemoteResult(provider, providerId, playlistExternalId, token);
 
     // Fire-and-forget: if this push touched an LB-anchored playlist (either
     // we just pushed to LB, OR the local has an LB mirror via sync_playlist_links),
@@ -302,10 +326,7 @@ ipcMain.handle('sync:push-playlist', async (event, providerId, playlistExternalI
 
     return { success: true, snapshotId: result.snapshotId };
   } catch (error) {
-    // Detect remote playlist deletion (404)
-    if (error.message?.includes('404') || error.message?.includes('Not Found') || error.status === 404) {
-      return { success: false, error: 'PLAYLIST_NOT_FOUND', message: 'The remote playlist no longer exists' };
-    }
+    if (isRemoteMissing(error)) return await missingRemoteResult(provider, providerId, playlistExternalId, token);
     return { success: false, error: error.message };
   }
 });

@@ -4611,8 +4611,9 @@ const Parachord = () => {
                         playlistsChanged = true;
                         modifiedPlaylistIds.add(playlist.id);
                         pushOk = true;
-                      } else if (pushResult?.error === 'PLAYLIST_NOT_FOUND' || pushResult?.error?.includes('404')) {
-                        // Remote playlist was deleted
+                      } else if (pushResult?.error === 'PLAYLIST_NOT_FOUND') {
+                        // Deleted there: main checked that the service is answering and
+                        // its list doesn't have the playlist (sync-engine/dead-mirrors.js).
                         playlist.syncedTo[providerId].pendingAction = 'remote-deleted';
                         playlistsChanged = true;
                         modifiedPlaylistIds.add(playlist.id);
@@ -4620,12 +4621,6 @@ const Parachord = () => {
                         console.warn(`[Sync] Remote playlist "${playlist.title}" was deleted on ${providerId}`);
                       }
                     } catch (err) {
-                      if (err.message?.includes('404') || err.message?.includes('Not Found')) {
-                        playlist.syncedTo[providerId].pendingAction = 'remote-deleted';
-                        playlistsChanged = true;
-                        modifiedPlaylistIds.add(playlist.id);
-                        pushOk = true; // remote gone — definitive, not a rate-limit failure
-                      }
                       console.warn(`[Sync] Failed to push playlist "${playlist.title}" to ${providerId}:`, err.message);
                     }
                     if (notePushOutcome(pushOk)) break;
@@ -10172,7 +10167,7 @@ const Parachord = () => {
                     playlistsChanged = true;
                     modifiedPlaylistIds.add(playlist.id);
                     pushOk = true;
-                  } else if (pushResult?.error === 'PLAYLIST_NOT_FOUND' || pushResult?.error?.includes('404')) {
+                  } else if (pushResult?.error === 'PLAYLIST_NOT_FOUND') {
                     playlist.syncedTo[providerId].pendingAction = 'remote-deleted';
                     playlistsChanged = true;
                     modifiedPlaylistIds.add(playlist.id);
@@ -10180,12 +10175,6 @@ const Parachord = () => {
                     console.warn(`[Sync] Remote playlist "${playlist.title}" was deleted on ${providerId}`);
                   }
                 } catch (err) {
-                  if (err.message?.includes('404') || err.message?.includes('Not Found')) {
-                    playlist.syncedTo[providerId].pendingAction = 'remote-deleted';
-                    playlistsChanged = true;
-                    modifiedPlaylistIds.add(playlist.id);
-                    pushOk = true; // remote gone — definitive, not a rate-limit failure
-                  }
                   console.warn(`[Sync] Failed to push playlist "${playlist.title}" to ${providerId}:`, err.message);
                 }
                 if (notePushOutcome(pushOk)) break;
