@@ -2,7 +2,7 @@
   "manifest": {
     "id": "youtube",
     "name": "YouTube",
-    "version": "1.0.7",
+    "version": "1.1.0",
     "author": "Parachord Team",
     "description": "Search and play music videos from YouTube. Free, with ads.",
     "requirement": "No account needed. Videos play in your web browser.",
@@ -11,7 +11,9 @@
     "homepage": "https://youtube.com",
     "email": "support@parachord.com",
     "minAppVersion": {
-      "desktop": "0.9.13"
+      "desktop": "0.9.15",
+      "android": "0.9.14",
+      "ios": "0.3.1"
     }
   },
   "capabilities": {
