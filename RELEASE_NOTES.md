@@ -29,6 +29,7 @@
 ## Recommendations
 
 - **Apple Music's picks say which artist they're based on.** Playlists and albums Apple suggests because of an artist you like now sit under "Because you like…" with that artist's name. They used to be mixed in with everything else. It comes with an update to the Apple Music plug-in, which installs itself.
+- **"Because you like…" shows a mix of artists.** The row now takes turns between the artists it's based on, and its title names the ones you see first. Before, it could fill up with one artist and name others.
 
 ## Your music server
 
