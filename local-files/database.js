@@ -1,8 +1,12 @@
 const Database = require('better-sqlite3');
 const path = require('path');
 const fs = require('fs');
+const { validateResolvedTrack } = require('../sync-providers/confidence-scoring');
 
 const SEARCH_MAX_WORDS = 32;
+
+// The most copies of one song resolve() hands over, as search() caps its rows.
+const RESOLVE_MAX_ROWS = 50;
 
 // Bump when normalize() changes: the normalized columns are stored, and a file
 // that hasn't changed is never scanned again, so every row is rewritten once.
@@ -349,66 +353,47 @@ class LocalFilesDatabase {
       : rows;
   }
 
+  // Every file that could be the named track, best first: the rows the app's own
+  // gate accepts (validateResolvedTrack), so a file tagged "Simon & Garfunkel"
+  // is found for "Simon and Garfunkel". Which one is the track is the app's
+  // choice (sync-providers/resolve-answer.js). It used to need the tag to
+  // contain the whole name as asked, and missed most joint credits.
   resolve(artist, track, album) {
-    const artistNorm = this.normalize(artist);
-    const trackNorm = this.normalize(track);
-    const albumNorm = album ? this.normalize(album) : null;
+    const squash = (str) => this.normalize(str).replace(/ /g, '');
+    const wanted = squash(track);
     // A title that is only punctuation or emoji names nothing, and an empty
     // pattern would match every row.
-    if (!trackNorm) return [];
+    if (!wanted) return [];
+    // SQL narrows by title, the gate decides. The narrowing must keep every row
+    // the gate accepts, and the gate ignores a "(feat. A)" at the end, so a
+    // trailing bracket comes off what the file's title has to contain.
+    const core = squash(String(track).normalize('NFKD').replace(/[([][^)\]]*[)\]]\s*$/, '')) || wanted;
+    // The inner query reads only the title index, not whole rows: every lookup
+    // runs it over the full library, on the main process.
+    const candidates = this.db.prepare(`
+      SELECT * FROM tracks WHERE id IN (
+        SELECT id FROM tracks INDEXED BY idx_tracks_title
+        WHERE title_normalized <> ''
+          AND (instr(REPLACE(title_normalized, ' ', ''), ?) OR instr(?, REPLACE(title_normalized, ' ', '')))
+      )
+    `).all(core, wanted);
 
-    let stmt;
-    let results;
+    const artistNorm = this.normalize(artist);
+    const trackNorm = this.normalize(track);
+    const albumNorm = this.normalize(album);
+    const score = (row) =>
+      (row.artist_normalized === artistNorm ? 60 : row.artist_normalized.includes(artistNorm) ? 20 : 0) +
+      (row.title_normalized === trackNorm ? 60 : row.title_normalized.includes(trackNorm) ? 20 : 0) +
+      (albumNorm && row.album_normalized === albumNorm ? 15 : 0);
 
-    if (albumNorm) {
-      stmt = this.db.prepare(`
-        SELECT *,
-          (CASE WHEN artist_normalized = ? THEN 40 ELSE 0 END) +
-          (CASE WHEN title_normalized = ? THEN 40 ELSE 0 END) +
-          (CASE WHEN album_normalized = ? THEN 15 ELSE 0 END) +
-          (CASE WHEN artist_normalized LIKE ? THEN 20 ELSE 0 END) +
-          (CASE WHEN title_normalized LIKE ? THEN 20 ELSE 0 END) AS score
-        FROM tracks
-        WHERE (artist_normalized LIKE ? OR artist_normalized = ?)
-          AND (title_normalized LIKE ? OR title_normalized = ?)
-        ORDER BY score DESC
-        LIMIT 5
-      `);
-      const artistPattern = `%${artistNorm}%`;
-      const trackPattern = `%${trackNorm}%`;
-      results = stmt.all(
-        artistNorm, trackNorm, albumNorm,
-        artistPattern, trackPattern,
-        artistPattern, artistNorm,
-        trackPattern, trackNorm
-      );
-    } else {
-      stmt = this.db.prepare(`
-        SELECT *,
-          (CASE WHEN artist_normalized = ? THEN 40 ELSE 0 END) +
-          (CASE WHEN title_normalized = ? THEN 40 ELSE 0 END) +
-          (CASE WHEN artist_normalized LIKE ? THEN 20 ELSE 0 END) +
-          (CASE WHEN title_normalized LIKE ? THEN 20 ELSE 0 END) AS score
-        FROM tracks
-        WHERE (artist_normalized LIKE ? OR artist_normalized = ?)
-          AND (title_normalized LIKE ? OR title_normalized = ?)
-        ORDER BY score DESC
-        LIMIT 5
-      `);
-      const artistPattern = `%${artistNorm}%`;
-      const trackPattern = `%${trackNorm}%`;
-      results = stmt.all(
-        artistNorm, trackNorm,
-        artistPattern, trackPattern,
-        artistPattern, artistNorm,
-        trackPattern, trackNorm
-      );
-    }
-
-    return results.map(r => ({
-      ...r,
-      confidence: Math.min((r.score + 5) / 100, 1.0)
-    }));
+    return candidates
+      .filter((row) => validateResolvedTrack(row, artist, track))
+      .map((row) => {
+        const points = score(row);
+        return { ...row, score: points, confidence: Math.min((points + 5) / 100, 1.0) };
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, RESOLVE_MAX_ROWS);
   }
 
   getStats() {
