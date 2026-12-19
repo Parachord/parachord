@@ -21,6 +21,8 @@
 ## Your music server
 
 - **Subsonic signs in to servers that can't check its usual sign-in.** OpenCloud Music, and servers with LDAP accounts, refused the Subsonic plug-in because they can't check its hashed password. Turn on "Send the password itself" in the plug-in's settings and it sends the password instead. Use an app token or app password, over HTTPS, because the password can then end up in the server's logs. It comes with an update to the Subsonic plug-in, which installs itself. Thanks to @dschmidt.
+- **Plex plays the version from the album you picked.** When your library has a song on both a studio album and a live one, Parachord now uses the album to choose. Before, it played whichever copy Plex listed first. It comes with an update to the Plex plug-in, which installs itself.
+- **A Plex server that's off no longer holds up every song.** Parachord waits for it once, then skips it for 45 seconds before trying again. Before, it waited up to 6 seconds on each track, and could remember your songs as not being on Plex. It comes with the same update.
 
 ---
 
