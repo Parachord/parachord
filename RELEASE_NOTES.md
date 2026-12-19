@@ -22,6 +22,10 @@
 - **SoundCloud sticks to the artist's own music.** A song uploaded by a tribute, cover or karaoke account no longer plays as the artist's. It comes with an update to the SoundCloud plug-in, which installs itself.
 - **Parachord finds more of your own music files.** A file tagged "Simon & Garfunkel" now matches a song listed as "Simon and Garfunkel", and one tagged with only the main artist matches a song with a guest. If you have both a studio and a live copy, the album decides which one plays.
 
+## Collection
+
+- **A song you saved shows as saved from its other release too.** Save a song from the album and the heart now stays on when the single plays, and the other way round. Parachord checks that it's the same recording first, so a live take or a shorter edit still counts as its own song. If you have both copies saved, clicking the heart removes both.
+
 ## Playlists
 
 - **Syncing a playlist adds the right version of each song.** When Parachord sends a playlist to Spotify or Apple Music and has to look a song up there, it now uses the album to choose. Before, a live version could end up in your playlist in place of the studio one. Songs already in your playlists don't change.
