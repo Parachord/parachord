@@ -243,10 +243,10 @@ describe('sync:start finds mirrors deleted on the provider (#1269)', () => {
   test('saves the flag on a confirmed deleted mirror, and only there', async () => {
     const asked = [];
     const { result, harness } = await run({
-      playlistStatus: async (id, token) => { asked.push([id, token]); return { exists: false, isPublic: null }; },
+      playlistStatus: async (id, token) => { asked.push([id, token]); return { exists: id !== 'gone', isPublic: null }; },
     });
     expect(result.success).toBe(true);
-    expect(asked).toEqual([['gone', 'LB-TOK']]);
+    expect(asked).toEqual([['gone', 'LB-TOK'], ['there', 'LB-TOK']]);
     const saved = harness.store.data.local_playlists;
     expect(saved.find((p) => p.id === 'deleted').syncedTo.listenbrainz.pendingAction).toBe('remote-deleted');
     expect(saved.find((p) => p.id === 'kept').syncedTo.listenbrainz.pendingAction).toBeUndefined();
@@ -256,6 +256,21 @@ describe('sync:start finds mirrors deleted on the provider (#1269)', () => {
     const { result, harness } = await run({ playlistStatus: async () => ({ exists: true, isPublic: false }) });
     expect(result.success).toBe(true);
     expect(harness.store.data.local_playlists.find((p) => p.id === 'deleted').syncedTo.listenbrainz.pendingAction).toBeUndefined();
+  });
+
+  test('a service that 404s every playlist flags none (#1719)', async () => {
+    const { result, harness } = await run({ playlistStatus: async () => ({ exists: false, isPublic: null }) });
+    expect(result.success).toBe(true);
+    expect(harness.store.data.local_playlists.find((p) => p.id === 'deleted').syncedTo.listenbrainz.pendingAction).toBeUndefined();
+  });
+
+  test('a flagged mirror back in the list is unflagged (#1719)', async () => {
+    const harness = makeHarness({
+      provider: { fetchPlaylists: async () => ({ playlists: [{ externalId: 'there', name: 'There', tracks: [] }] }) },
+      storeData: { ...LB, local_playlists: [{ id: 'back', title: 'back', syncedTo: { listenbrainz: { externalId: 'there', pendingAction: 'remote-deleted' } } }] },
+    });
+    await harness.handlers.get('sync:start')(event, 'listenbrainz', { settings: { syncPlaylists: true } });
+    expect(harness.store.data.local_playlists.find((p) => p.id === 'back').syncedTo.listenbrainz.pendingAction).toBeUndefined();
   });
 
   test('a failing check does not fail the sync', async () => {

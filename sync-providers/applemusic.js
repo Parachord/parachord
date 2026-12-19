@@ -910,8 +910,8 @@ const AppleMusicSyncProvider = {
       if (err?.status === 404 && err.itemsBefore === 0) {
         current = [];
       } else {
-        // Apple's error is logged, not passed on: the push loops read a "404"
-        // in the message as a deleted playlist, and this one may be live.
+        // Apple's error is logged, not passed on: its 404 status would read as
+        // a deleted playlist, and this one may be live.
         console.warn(`[AppleMusic] Reading playlist ${playlistId}'s tracks failed:`, err?.message);
         throw new Error(`Couldn't read the tracks of Apple Music playlist ${playlistId}, so nothing was added; the next sync tries again`);
       }
@@ -1031,7 +1031,8 @@ const AppleMusicSyncProvider = {
       }
     );
     if (!resp.ok) {
-      throw new Error(`Failed to add tracks to Apple Music playlist: ${resp.status}`);
+      // The status says whether the playlist is gone (sync-engine/dead-mirrors.js).
+      throw Object.assign(new Error(`Failed to add tracks to Apple Music playlist: ${resp.status}`), { status: resp.status });
     }
     return catalogIds.length;
   },

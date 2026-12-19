@@ -119,6 +119,44 @@ describe('sync-playlists IPC surface', () => {
     expect(calls.achordion).toEqual([]);
   });
 
+  describe('sync:push-playlist and a 404 (#1719)', () => {
+    const missing = { updatePlaylistTracks: async () => ({ snapshotId: null, unresolvedTracks: [], remoteDeleted: true }) };
+    const push = (provider, ids = ['lb-gone']) => {
+      const { handlers } = makeHarness({ storeData: LB_STORE, provider });
+      return ids.reduce((p, id) => p.then(() => handlers.get('sync:push-playlist')(null, 'listenbrainz', id, [{ title: 'T', artist: 'A' }])), Promise.resolve());
+    };
+
+    test('"404" in the error text is not a deletion', async () => {
+      const result = await push({ updatePlaylistTracks: async () => { throw new Error('LB add tracks returned 400: no recording 3f404aaa'); } });
+      expect(result).toEqual({ success: false, error: 'LB add tracks returned 400: no recording 3f404aaa' });
+    });
+
+    test('a thrown 404 status is, once the list confirms it', async () => {
+      const gone = { updatePlaylistTracks: async () => { throw Object.assign(new Error('nope'), { status: 404 }); } };
+      expect((await push(gone)).error).toBe('PLAYLIST_NOT_FOUND');
+    });
+
+    test.each([
+      ['the list fails to load', { fetchPlaylists: async () => { throw new Error('503'); } }],
+      ['the list still has it', { fetchPlaylists: async () => ({ playlists: [{ externalId: 'lb-gone' }] }) }],
+      ['a listed playlist 404s too', {
+        fetchPlaylists: async () => ({ playlists: [{ externalId: 'there' }] }),
+        playlistStatus: async () => ({ exists: false, isPublic: null }),
+      }],
+    ])('unconfirmed when %s', async (_name, provider) => {
+      const result = await push({ ...missing, ...provider });
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('PLAYLIST_NOT_CONFIRMED');
+    });
+
+    test('several deleted playlists share one read of the list', async () => {
+      const fetchPlaylists = jest.fn(async () => ({ playlists: [{ externalId: 'there' }] }));
+      const result = await push({ ...missing, fetchPlaylists }, ['g1', 'g2', 'g3']);
+      expect(result.error).toBe('PLAYLIST_NOT_FOUND');
+      expect(fetchPlaylists).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('sync:playlist-status', () => {
     test('asks the provider with a token', async () => {
       const seen = [];

@@ -118,9 +118,11 @@ const PARITY_GUARDS = [
     markers: [
       'const syncInfo = playlist.syncedTo?.[providerId];',
       'else if (playlist.locallyModified || shouldPushToSource(playlist, providerId)) {',
-      // The 404 handling on a failed update push flags pendingAction so the
-      // UI can surface a remote deletion instead of re-pushing forever.
-      { text: "playlist.syncedTo[providerId].pendingAction = 'remote-deleted';", count: 2 },
+      // A confirmed deletion flags pendingAction so the UI can surface it
+      // instead of re-pushing forever. Main decides what's deleted (a 404 the
+      // service's list confirms); a loop never reads "404" out of a message (#1719).
+      "} else if (pushResult?.error === 'PLAYLIST_NOT_FOUND') {",
+      { text: "playlist.syncedTo[providerId].pendingAction = 'remote-deleted';", count: 1 },
     ],
   },
   {
@@ -141,7 +143,7 @@ const PARITY_GUARDS = [
   },
   {
     name: 'mutation bookkeeping (playlistsChanged flag + modifiedPlaylistIds set)',
-    markers: [{ text: 'playlistsChanged = true', count: 4 }, { text: 'modifiedPlaylistIds.add(', count: 5 }],
+    markers: [{ text: 'playlistsChanged = true', count: 3 }, { text: 'modifiedPlaylistIds.add(', count: 4 }],
   },
   {
     name: 'breaker trip is user-visible (toast text, the provider\'s name)',

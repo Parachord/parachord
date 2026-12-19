@@ -83,9 +83,16 @@ describe('Apple Music push never re-appends what the playlist has (#1705)', () =
     });
     const err = await am.updatePlaylistTracks('p.1', [want('1', 'A', 'One'), want('2', 'B', 'Two')], TOKEN).catch(e => e);
     expect(err.message).toMatch(/couldn.t read/i);
-    // The push loops read "404" in a message as a deleted playlist; this one is live.
+    // A 404 status reads as a deleted playlist; this one is live.
+    expect(err.status).toBeUndefined();
     expect(err.message).not.toMatch(/404|Not Found/);
     expect(posts).toEqual([]);
+  });
+
+  test('a 404 on the add carries its status, which is how a deleted playlist is noticed (#1719)', async () => {
+    global.fetch = jest.fn(async () => ({ ok: false, status: 404, statusText: 'Not Found', headers: { get: () => null }, json: async () => ({}) }));
+    const err = await am.updatePlaylistTracks('p.gone', [want('1', 'A', 'One')], TOKEN).catch(e => e);
+    expect(err.status).toBe(404);
   });
 
   test('a read that comes back without a list fails the push too', async () => {
