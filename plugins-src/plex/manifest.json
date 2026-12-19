@@ -2,7 +2,7 @@
   "manifest": {
     "id": "plex",
     "name": "Plex",
-    "version": "0.6.0",
+    "version": "0.6.1",
     "author": "JP Hastings-Spital (@jphastings)",
     "description": "Search and stream music from your Plex Media Servers. Sign in with your Plex account; every music library is used until you choose which.",
     "icon": "▶",
