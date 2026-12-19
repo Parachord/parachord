@@ -16,6 +16,7 @@
 ## Playing music
 
 - **Playback Quality has clearer names.** The top tier is now Ultra (it was HD), and Data saver is now Low, the same as on Parachord for Android. Your setting doesn't change.
+- **Apple Music plays the version from the album you picked.** When a song is on both a studio album and a live one, Parachord now uses the album to choose. Before, it could play the live recording because Apple listed it first. It comes with an update to the Apple Music plug-in, which installs itself.
 
 ## Your music server
 
