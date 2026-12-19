@@ -486,7 +486,7 @@ Props: `size` (default 24; a `w-*`/`h-*` class or `style` overrides it), `classN
 
 ### Service Logos
 
-Large service logos are stored in the `SERVICE_LOGOS` object (`brand-logos.js`), sized `w-16 h-16` and mostly white for coloured backgrounds. Services include: Spotify, Apple Music, Amazon Music, YouTube, Bandcamp, SoundCloud, Subsonic, Local Files, MusicBrainz, Last.fm, Libre.fm, ListenBrainz, ChatGPT, Claude, Gemini, Ollama, Shuffleupagus, Wikipedia, Discogs, Bandsintown, Songkick, SeatGeek, Ticketmaster and Achordion. SoundCloud and Subsonic are images; the rest are SVGs.
+Large service logos are stored in the `SERVICE_LOGOS` object (`brand-logos.js`), sized `w-16 h-16` and mostly white for coloured backgrounds. Services include: Spotify, Apple Music, Amazon Music, YouTube, Bandcamp, SoundCloud, Subsonic, Local Files, MusicBrainz, Last.fm, Libre.fm, ListenBrainz, ChatGPT, Claude, Gemini, Ollama, Custom LLM (our own drawing of an AI chip, since it isn't one company's service), Shuffleupagus, Wikipedia, Discogs, Bandsintown, Songkick, SeatGeek, Ticketmaster and Achordion. SoundCloud and Subsonic are images; the rest are SVGs. Every plug-in in `plugins-src/` has one (`tests/ui/service-logos.test.js`), and mobile copies them, so a new plug-in's logo is added here first.
 
 ### Custom Icons
 

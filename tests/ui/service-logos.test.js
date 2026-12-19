@@ -1,9 +1,10 @@
 /**
- * Every bundled content resolver (a plugins-src plugin with a search
- * capability) must have a card logo in SERVICE_LOGOS (the plugin settings
- * card, the marketplace detail, the playbar source picker) and a small badge
- * via SERVICE_LOGO_PATHS or SERVICE_LOGO_IMAGES (track rows, the playbar).
- * Amazon Music and Subsonic shipped with the emoji fallback (2026-10-17).
+ * Every plug-in in plugins-src must have a card logo in SERVICE_LOGOS (the
+ * Plug-Ins tile, its settings dialog, the AI provider menu); Custom LLM had
+ * none, so its tile was blank on Android (#1759). A content resolver (one with
+ * a search capability) also needs a small badge via SERVICE_LOGO_PATHS or
+ * SERVICE_LOGO_IMAGES (track rows, the playbar). Amazon Music and Subsonic
+ * shipped with the emoji fallback (2026-10-17).
  * Bitmap logos must point at files that exist, since a bad path renders as a
  * broken image on every row.
  */
@@ -31,9 +32,10 @@ const cardLogos = new Set([...logosBlock.matchAll(/^\s*(\w+): React\.createEleme
 const badgePaths = new Set([...pathsBlock.matchAll(/^\s*(\w+): (?:'|\{)/gm)].map((m) => m[1]));
 const badgeImages = new Set([...imagesBlock.matchAll(/^\s*(\w+): \{ src:/gm)].map((m) => m[1]));
 
-const contentResolvers = fs.readdirSync(path.join(ROOT, 'plugins-src')).filter((id) => {
+const allPlugins = fs.readdirSync(path.join(ROOT, 'plugins-src'))
+  .filter((id) => fs.existsSync(path.join(ROOT, 'plugins-src', id, 'manifest.json')));
+const contentResolvers = allPlugins.filter((id) => {
   const manifestPath = path.join(ROOT, 'plugins-src', id, 'manifest.json');
-  if (!fs.existsSync(manifestPath)) return false;
   const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   return !!(m.capabilities && m.capabilities.search);
 });
@@ -43,7 +45,7 @@ describe('service logos', () => {
     expect(contentResolvers).toEqual(expect.arrayContaining(['spotify', 'applemusic', 'amazonmusic', 'subsonic', 'localfiles']));
   });
 
-  test.each(contentResolvers)('%s has a card logo', (id) => {
+  test.each(allPlugins)('%s has a card logo', (id) => {
     expect(cardLogos.has(id)).toBe(true);
   });
 
