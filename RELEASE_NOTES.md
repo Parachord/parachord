@@ -26,6 +26,10 @@
 
 - **Syncing a playlist adds the right version of each song.** When Parachord sends a playlist to Spotify or Apple Music and has to look a song up there, it now uses the album to choose. Before, a live version could end up in your playlist in place of the studio one. Songs already in your playlists don't change.
 
+## Recommendations
+
+- **Apple Music's picks say which artist they're based on.** Playlists and albums Apple suggests because of an artist you like now sit under "Because you like…" with that artist's name. They used to be mixed in with everything else. It comes with an update to the Apple Music plug-in, which installs itself.
+
 ## Your music server
 
 - **Subsonic signs in to servers that can't check its usual sign-in.** OpenCloud Music, and servers with LDAP accounts, refused the Subsonic plug-in because they can't check its hashed password. Turn on "Send the password itself" in the plug-in's settings and it sends the password instead. Use an app token or app password, over HTTPS, because the password can then end up in the server's logs. It comes with an update to the Subsonic plug-in, which installs itself. Thanks to @dschmidt.
