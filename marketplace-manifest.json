@@ -122,7 +122,7 @@
     {
       "id": "applemusic",
       "name": "Apple Music",
-      "version": "1.5.10",
+      "version": "1.6.0",
       "author": "Parachord Team",
       "description": "Stream music via Apple Music with MusicKit. Requires Apple Music subscription and MusicKit developer token.",
       "icon": "🍎",
@@ -144,7 +144,12 @@
         "apple",
         "musickit",
         "url-lookup"
-      ]
+      ],
+      "minAppVersion": {
+        "desktop": "0.9.15",
+        "android": "0.9.14",
+        "ios": "0.3.1"
+      }
     },
     {
       "id": "amazonmusic",

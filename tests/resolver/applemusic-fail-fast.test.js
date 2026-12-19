@@ -58,7 +58,7 @@ describe('Apple Music fails fast while iTunes refuses', () => {
     expect(Object.keys(global.window._amAlbumPending)).toHaveLength(0);
     // The next resolve on the album searches again (not the dead promise).
     const hit = await resolver.resolve('Muse', 'Uprising', 'The Resistance', {});
-    expect(hit).toMatchObject({ title: 'Uprising', artist: 'Muse' });
+    expect(hit).toMatchObject([{ title: 'Uprising', artist: 'Muse' }]);
     expect(calls).toBe(2);
   });
 
@@ -74,6 +74,6 @@ describe('Apple Music fails fast while iTunes refuses', () => {
   test('a real "no results" is still an empty answer', async () => {
     global.window = { appleMusicSearchWithMusicKit: async () => [] };
     await expect(instantiate(axe).search('zzzz qqqq', {})).resolves.toEqual([]);
-    await expect(instantiate(axe).resolve('Nobody', 'Nothing', null, {})).resolves.toBeNull();
+    await expect(instantiate(axe).resolve('Nobody', 'Nothing', null, {})).resolves.toEqual([]);
   });
 });
