@@ -148,7 +148,7 @@ describe('Apple Music sends playlist categories', () => {
     ])]);
     const items = sections.flatMap(s => s.items);
     expect(items.map(i => i.category)).toEqual(['personal', 'editorial', 'community', undefined]);
-    expect(axe.manifest.version).toBe('1.6.0');
+    expect(axe.manifest.version).toBe('1.7.0');
   });
 
   test('Apple ignores inherited property names as playlistType', async () => {
@@ -156,9 +156,65 @@ describe('Apple Music sends playlist categories', () => {
     expect(sections.flatMap(s => s.items).map(i => i.category)).toEqual([undefined, undefined]);
   });
 
-  test('Apple sends no artist category', async () => {
+  // An artist-based group carries its artist's catalog id beside its title
+  // (title.contentIds, seen live 2026-12-18, #1378); no other group does.
+  const artistGroup = (id, title, contentIds, contents) => {
+    const g = grp(id, title, contents);
+    g.attributes.title.contentIds = contentIds;
+    return g;
+  };
+  const al = (id, name, artistName) => ({ id, type: 'albums', attributes: { name, artistName, url: `https://music.apple.com/us/album/x/${id}` } });
+  const artist = (artistId, artistName) => ({ wrapperType: 'artist', artistId, artistName });
+  const lookup = (results) => { global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ results }) })); };
+  afterEach(() => { delete global.fetch; jest.useRealTimers(); });
+
+  test('a group built around an artist says so, named from its id and not its title', async () => {
+    lookup([artist(22, 'Blur'), artist(11, 'Radiohead')]);
+    const { sections } = await run([
+      artistGroup('g2', 'Was Radiohead-Fans hören', ['11'], [pl('p6', 'Some Picks', 'editorial'), al('a1', 'The Bends', 'Someone Else')]),
+      grp('g4', 'Jazz', [pl('p7', 'Jazz Essentials', 'editorial')]),
+      artistGroup('g5', 'Mehr von Blur', ['22'], [al('a2', 'Parklife', 'Blur')])
+    ]);
+    expect(sections.map(s => [s.category, s.seedArtist])).toEqual([['artist', 'Radiohead'], [undefined, undefined], ['artist', 'Blur']]);
+    // A playlist's own category overrides its section's, and Apple marks these
+    // editorial, so it would stay in "From the editors".
+    expect(sections[0].items.map(i => i.category)).toEqual([undefined, undefined]);
+    expect(sections[1].items[0].category).toBe('editorial');
+    // One request for every artist.
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(global.fetch.mock.calls[0][0]).toBe('https://itunes.apple.com/lookup?id=11,22&country=us');
+  });
+
+  test('no artist group, no lookup', async () => {
+    lookup([]);
     const { sections } = await run([grp('g2', 'Radiohead Fans Like', [pl('p6', 'Some Picks', 'editorial')])]);
-    expect(sections.some(s => s.category === 'artist')).toBe(false);
-    expect(sections.flatMap(s => s.items).some(i => i.category === 'artist')).toBe(false);
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(sections[0].category).toBeUndefined();
+    expect(sections[0].items[0].category).toBe('editorial');
+  });
+
+  test.each([
+    ['fails', () => { global.fetch = jest.fn(async () => { throw new TypeError('Failed to fetch'); }); }],
+    ['is refused', () => { global.fetch = jest.fn(async () => ({ ok: false, status: 403, json: async () => ({}) })); }],
+    ['answers something else', () => { global.fetch = jest.fn(async () => ({ ok: true, json: async () => null })); }],
+    ['names no artist', () => lookup([{ wrapperType: 'collection', collectionId: 11, artistId: 11, artistName: 'Radiohead' }])],
+  ])('a lookup that %s leaves the group as it was', async (_, setUp) => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    setUp();
+    const { sections } = await run([artistGroup('g2', 'Radiohead Fans Like', ['11'], [pl('p6', 'Some Picks', 'editorial')])]);
+    expect(sections).toHaveLength(1);
+    expect(sections[0].category).toBeUndefined();
+    expect(sections[0].items[0].category).toBe('editorial');
+    console.warn.mockRestore();
+  });
+
+  test('a lookup that never answers is given up after 5 seconds', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest.useFakeTimers();
+    global.fetch = jest.fn((url, { signal }) => new Promise((ok, no) => signal.addEventListener('abort', () => no(new Error('aborted')))));
+    const pending = run([artistGroup('g2', 'Radiohead Fans Like', ['11'], [pl('p6', 'Some Picks', 'editorial')])]);
+    await jest.advanceTimersByTimeAsync(5000);
+    expect((await pending).sections[0].category).toBeUndefined();
+    console.warn.mockRestore();
   });
 });

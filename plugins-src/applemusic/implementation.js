@@ -139,6 +139,7 @@ module.exports = {
       return null;
     };
     var sections = [];
+    var artistGroups = [];
     var addGroup = function (g, depth) {
       var ga = g && g.attributes;
       if (!ga || ga.kind === 'recently-played') return;
@@ -151,9 +152,49 @@ module.exports = {
       var items = contents.map(mapItem).filter(Boolean);
       if (!items.length) return;
       var title = (ga.title && ga.title.stringForDisplay) || 'Apple Music';
-      sections.push({ id: 'applemusic:' + g.id, title: title, items: items });
+      var section = { id: 'applemusic:' + g.id, title: title, items: items };
+      sections.push(section);
+      var ids = ga.title && ga.title.contentIds;
+      if (Array.isArray(ids) && ids.length === 1 && /^\d+$/.test(String(ids[0]))) {
+        artistGroups.push({ artistId: String(ids[0]), section: section });
+      }
     };
     ((body && body.data) || []).forEach(function (g) { addGroup(g, 0); });
+    // "<artist> Fans Like" and "More from <artist>" carry the artist's catalog
+    // id (title.contentIds, #1378), the one structured sign of what a group is
+    // built around; the title is never read for it. Apple's public lookup names
+    // them all in one request. Only an id it calls an artist counts, and with
+    // no answer the groups keep no category, as before.
+    if (artistGroups.length) {
+      var controller = new AbortController();
+      var timer = setTimeout(function () { controller.abort(); }, 5000);
+      try {
+        var lookupIds = artistGroups.map(function (a) { return a.artistId; })
+          .filter(function (id, i, all) { return all.indexOf(id) === i; });
+        var res = await fetch(
+          'https://itunes.apple.com/lookup?id=' + lookupIds.join(',') +
+            '&country=' + ((config && config.storefront) || 'us'),
+          { signal: controller.signal },
+        );
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        var found = await res.json();
+        ((found && found.results) || []).forEach(function (r) {
+          if (!r || r.wrapperType !== 'artist' || !r.artistName) return;
+          artistGroups.forEach(function (a) {
+            if (a.artistId !== String(r.artistId)) return;
+            a.section.category = 'artist';
+            a.section.seedArtist = r.artistName;
+            // An item's own category overrides its section's, and Apple marks
+            // most of these playlists editorial.
+            a.section.items.forEach(function (item) { delete item.category; });
+          });
+        });
+      } catch (e) {
+        console.warn('[AppleMusic] recommendation artists not looked up:', e && e.message);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
     console.log('[AppleMusic] recommendations', sections.length, 'sections');
     return { sections: sections };
   },
