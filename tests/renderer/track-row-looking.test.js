@@ -5,8 +5,8 @@
  * asked). One, not one per service: three squares beside three icons
  * overflowed the column and squeezed the icons (2026-12-01).
  *
- * app.js keeps { trackId: how many services are still being asked }
- * (lookingSources), set around resolveTrack's waits on the services; every
+ * app.js keeps { trackId: { count, found } } (lookingSources: how many services
+ * are being asked, and the sources so far, #1808), set around resolveTrack's waits on the services; every
  * list hands it to TrackRow as `sources.looking`.
  */
 const fs = require('fs');
@@ -27,7 +27,7 @@ const row = (looking, t = track) => renderToStaticMarkup(React.createElement(Tra
 const placeholders = (html) => (html.match(/data-looking-placeholder/g) || []).length;
 
 test('a playable row still being asked about: its icon, then one placeholder', () => {
-  const html = row({ t1: 2 });
+  const html = row({ t1: { count: 2 } });
   expect(html).toContain('aria-label="Play from Spotify (100% match)"');
   expect(placeholders(html)).toBe(1);
   expect(html).toContain('aria-label="Finding more sources…"');
@@ -35,25 +35,26 @@ test('a playable row still being asked about: its icon, then one placeholder', (
 });
 
 test('one placeholder, however many services are asked', () => {
-  expect(placeholders(row({ t1: 1 }))).toBe(1);
-  expect(placeholders(row({ t1: 7 }))).toBe(1);
+  expect(placeholders(row({ t1: { count: 1 } }))).toBe(1);
+  expect(placeholders(row({ t1: { count: 7 } }))).toBe(1);
 });
 
-test('short of room, the placeholder gives way before the icons do', () => {
-  const html = row({ t1: 2 });
-  const ph = html.slice(html.lastIndexOf('<span', html.indexOf('data-looking-placeholder')), html.indexOf('>', html.indexOf('data-looking-placeholder')));
-  expect(ph).toMatch(/flex-shrink:\s*1000/);
-  expect(ph).toMatch(/min-width:\s*0/);
+test('short of room, the placeholder is what gets cut off, never an icon', () => {
+  const html = row({ t1: { count: 2 } });
+  // Past what the column holds, places start at its left edge (max(0px, …)).
+  expect(html).toContain('translateX(calc(max(0px, var(--source-col, 140px) - 44px) + 0px))');
+  expect(html).toContain('translateX(calc(max(0px, var(--source-col, 140px) - 44px) + 24px))');
+  expect(html).toMatch(/overflow:\s*hidden/);
 });
 
 test('not being asked about: just the icon', () => {
   expect(placeholders(row({}))).toBe(0);
   expect(placeholders(row(undefined))).toBe(0);
-  expect(placeholders(row({ other: 2 }))).toBe(0);
+  expect(placeholders(row({ other: { count: 2 } }))).toBe(0);
 });
 
 test('a row with nothing yet keeps its own "Finding sources" shimmer, unchanged', () => {
-  const html = row({ t1: 3 }, { id: 't1', title: 'X', artist: 'Y', sources: {} });
+  const html = row({ t1: { count: 3 } }, { id: 't1', title: 'X', artist: 'Y', sources: {} });
   expect(html).toContain('aria-label="Finding sources…"');
   expect(placeholders(html)).toBe(0);
 });

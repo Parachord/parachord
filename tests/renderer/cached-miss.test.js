@@ -183,6 +183,8 @@ describe('resolveTrack with a stale miss', () => {
       queueTrackSources: jest.fn(),
       // The row's "still looking" mark (lookingSources): a pass-through here.
       whileLooking: (id, n, work) => work,
+      noteFound: () => {},
+      knownSources: require('../../src/renderer/lib/known-sources').knownSources,
       confidenceForSource: () => 1,
       validateCachedSources: jest.fn(),
       // Both named-track helpers resolveTrack now uses: the pick for whatever

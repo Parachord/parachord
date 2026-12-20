@@ -203,8 +203,8 @@ describe('recommended playlist cards', () => {
     expect(mapper).toContain('...(t.amazonAsin ? { amazonAsin: t.amazonAsin } : {}),');
     expect(mapper).toContain('...(t.isrc ? { isrc: t.isrc } : {})');
     // The shortcut those fields feed.
-    expect(app).toMatch(/if \(track\.appleMusicId && currentActiveResolvers\.includes\('applemusic'\) && !persistedSources\.applemusic\)/);
-    expect(app).toMatch(/if \(track\.spotifyUri && track\.spotifyId && currentActiveResolvers\.includes\('spotify'\) && !persistedSources\.spotify\)/);
+    expect(app).toContain('for (const [resolverId, source] of Object.entries(knownSources(track, artistName))) {');
+    expect(app).toContain('if (currentActiveResolvers.includes(resolverId) && !persistedSources[resolverId]) persistedSources[resolverId] = source;');
   });
 
   test('every playlist action uses the same trackSlug-keyed tracks', () => {

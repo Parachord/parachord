@@ -276,6 +276,8 @@
       --motion-base: 200ms;
       --motion-slow: 300ms;
       --motion-deliberate: 400ms;
+      /* Between one item and the next when several move in turn (a track row's source icons). */
+      --motion-stagger: 60ms;
       --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
       --ease-out: cubic-bezier(0, 0, 0.2, 1);
       --ease-in: cubic-bezier(0.4, 0, 1, 1);
@@ -477,9 +479,13 @@
     .motion-fade-in { animation: motionFadeIn var(--motion-slow) var(--ease-out); }
     /* A panel that opens over the playbar (the Shuffleupagus prompt). */
     .motion-rise-in { animation: toastIn var(--motion-base) var(--ease-out); }
+    /* A track row's source icons (TrackSources): each eases to its new place in
+       its turn, and one that joins a row already on screen fades in. */
+    .source-slot { transition: transform var(--motion-base) var(--ease-standard) calc(var(--motion-stagger) * var(--turn, 0)); }
+    .source-fade-in { animation: motionFadeIn var(--motion-base) var(--ease-standard) calc(var(--motion-stagger) * var(--join-turn, 0)) both; }
     @keyframes motionFadeIn { from { opacity: 0; } to { opacity: 1; } }
     @media (prefers-reduced-motion: reduce) {
-      [role="menu"], [role="listbox"], [role="dialog"][aria-modal="true"]:not(.modal-panel), .motion-fade-in, .motion-rise-in { animation: none; }
+      [role="menu"], [role="listbox"], [role="dialog"][aria-modal="true"]:not(.modal-panel), .motion-fade-in, .motion-rise-in, .source-fade-in { animation: none; }
     }
     .dark .shadow-sm { box-shadow: var(--shadow-sm) !important; }
     .dark .shadow-md { box-shadow: var(--shadow-md) !important; }
@@ -487,7 +493,7 @@
 
     /* Reduced motion: every transition on the motion tokens settles at once. */
     @media (prefers-reduced-motion: reduce) {
-      :root { --motion-fast: 0.01ms; --motion-base: 0.01ms; --motion-slow: 0.01ms; --motion-deliberate: 0.01ms; }
+      :root { --motion-fast: 0.01ms; --motion-base: 0.01ms; --motion-slow: 0.01ms; --motion-deliberate: 0.01ms; --motion-stagger: 0ms; }
     }
 
     /* ========== End Design Tokens ========== */
