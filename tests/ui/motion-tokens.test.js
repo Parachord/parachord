@@ -12,7 +12,7 @@ test('the tokens, and reduced motion zeroes the durations', () => {
   for (const t of ['--motion-fast: 150ms', '--motion-base: 200ms', '--motion-slow: 300ms', '--motion-deliberate: 400ms', '--ease-standard:', '--ease-out:', '--ease-in:']) {
     expect(html).toContain(t);
   }
-  expect(html).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*:root \{ --motion-fast: 0\.01ms; --motion-base: 0\.01ms; --motion-slow: 0\.01ms; --motion-deliberate: 0\.01ms; \}/);
+  expect(html).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*:root \{ --motion-fast: 0\.01ms; --motion-base: 0\.01ms; --motion-slow: 0\.01ms; --motion-deliberate: 0\.01ms; --motion-stagger: 0ms; \}/);
 });
 
 test("index.html's transitions use the tokens", () => {
@@ -54,7 +54,7 @@ test('menus, pick lists, the side panel and the hero content animate in, and not
   expect(html).toContain('[role="menu"], [role="listbox"] { animation: menuIn var(--motion-base) var(--ease-out); }');
   expect(html).toContain('[role="dialog"][aria-modal="true"]:not(.modal-panel) { animation: sidePanelIn var(--motion-slow) var(--ease-out); }');
   expect(html).toMatch(/\.motion-fade-in \{ animation: motionFadeIn/);
-  expect(html).toMatch(/\[role="menu"\], \[role="listbox"\], \[role="dialog"\]\[aria-modal="true"\]:not\(\.modal-panel\), \.motion-fade-in, \.motion-rise-in \{ animation: none; \}/);
+  expect(html).toMatch(/\[role="menu"\], \[role="listbox"\], \[role="dialog"\]\[aria-modal="true"\]:not\(\.modal-panel\), \.motion-fade-in, \.motion-rise-in, \.source-fade-in \{ animation: none; \}/);
   const hero = fs.readFileSync(path.join(root, 'src/renderer/components/page-hero.js'), 'utf8');
   expect((hero.match(/motion-fade-in/g) || []).length).toBeGreaterThanOrEqual(2);
 });

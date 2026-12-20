@@ -529,7 +529,9 @@ describe('a track row\'s duration sits against its source icons', () => {
       allResolvers: [{ id: 'spotify', name: 'Spotify', color: '#1db954', play() {} }],
     }));
     // The icons (right-aligned in their column), then the duration last.
-    expect(row).toMatch(/<div class="flex items-center gap-1 justify-end"[^>]*>(?:(?!<\/div>).)*<\/button><\/div><span class="text-right tabular-nums flex-shrink-0"[^>]*>3:20<\/span>/);
+    expect(row).toMatch(/<div class="relative"[^>]*>(?:(?!<\/div>).)*<\/button><\/span><\/div><span class="text-right tabular-nums flex-shrink-0"[^>]*>3:20<\/span>/);
+    // One icon (20px) ends at the column's right edge.
+    expect(row).toContain('translateX(calc(max(0px, var(--source-col, 140px) - 20px) + 0px))');
     const ph = renderToStaticMarkup(React.createElement(TrackRowSkeleton, { duration: true }));
     expect(ph.indexOf('gap-1 justify-end')).toBeLessThan(ph.lastIndexOf('width:50px'));
   });

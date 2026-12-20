@@ -44,7 +44,8 @@ const { hasArtistPage } = require('../lib/artist-page-name');
 //   lead           a node in place of the number (the playlist page's
 //                  Move up / Move down in edit mode)
 //   isNowPlaying   this row is the one playing: accent title and ▶
-//   sources        { trackSources, playbackResolvers, resolverOrder }
+//   sources        { trackSources, looking, playbackResolvers, resolverOrder }
+//                  (looking: app.js's lookingSources, lookups still running)
 //   allResolvers   the plugin list (each icon's name, colour and play)
 //   onPlay         (resolverId?) => void: a row click, or one source's icon
 //   onOpenArtist   (artist) => void: the artist name is a link
@@ -88,6 +89,35 @@ const SOURCE_COLUMN = 'var(--source-col, 140px)';
 
 // A service's play button lives in components/source-icon-button.js.
 
+// One place in the source column: an icon or a placeholder square, the
+// `index`th of `count`. The last one ends at the column's right edge; more
+// than the column holds start at its left edge instead, so the ones cut off
+// are the user's last choices (or the "still looking" square), never the first.
+// When its place changes it eases there on its own, one `--motion-stagger`
+// after the one beside it, the one on the side they move toward first, so none
+// runs over another (moved together they read as one block sliding). `fadeIn`
+// is for an icon that joins a row already on screen. The motion is index.html's
+// .source-slot and .source-fade-in; --turn and --join-turn are its place in line.
+function SourceSlot({ name, index, count, width, fadeIn = false, above = false, children }) {
+  const place = count - 1 - index; // counted from the right, where the column is anchored
+  const last = React.useRef({ place, turn: 0 });
+  if (last.current.place !== place) {
+    last.current = { place, turn: place < last.current.place ? place : index };
+  }
+  const [joined] = React.useState(() => (fadeIn ? index : null));
+  const column = typeof width === 'number' ? `${width}px` : width;
+  return React.createElement('span', {
+    'data-source-slot': name,
+    // above: over the row's stretched button, so the icon takes the click.
+    className: `source-slot absolute inset-y-0 left-0 flex items-center${above ? ' card-above' : ''}${joined === null ? '' : ' source-fade-in'}`,
+    style: Object.assign({
+      position: 'absolute', pointerEvents: 'none',
+      transform: `translateX(calc(max(0px, ${column} - ${count * SOURCE_ICON_STEP - 4}px) + ${index * SOURCE_ICON_STEP}px))`,
+      '--turn': last.current.turn,
+    }, joined === null ? null : { '--join-turn': joined }),
+  }, children);
+}
+
 // The source column: a shimmer while resolving, the icons when playable,
 // nothing when unplayable (the row is dimmed). The icons sit at the
 // column's right edge, right up against the duration (the row's last
@@ -96,34 +126,37 @@ const SOURCE_COLUMN = 'var(--source-col, 140px)';
 // placeholder after its icons (`looking` > 0), so a Spotify playlist's rows
 // say they're still looking. One, not one per service: the column is one icon
 // per service wide, and three squares beside three icons overflowed it and
-// squeezed the icons. When the row is short of room, the placeholder gives it
-// up first (its flex-shrink far outweighs the icons'). A row with nothing yet
-// keeps the two-square shimmer.
-function TrackSources({ state, shown, allResolvers, onPlay, width = SOURCE_COLUMN, looking = 0 }) {
+// squeezed the icons. A row with nothing yet keeps the two-square shimmer.
+// When the icons or squares change, each moves in its own SourceSlot; a row
+// drawn for the first time shows them in place. `dark`: the queue drawer,
+// dark in both themes (the dark shimmer, the quiet icons).
+function TrackSources({ state, shown, allResolvers, onPlay, width = SOURCE_COLUMN, looking = 0, dark = false }) {
   const e = React.createElement;
-  const icon = ({ resolverId, source, dim }) => {
-    const resolver = (allResolvers || []).find((r) => r.id === resolverId);
-    if (!resolver || !resolver.play) return null;
-    return e(SourceIconButton, { key: resolverId, resolver, confidence: source && source.confidence, dim, onClick: () => onPlay(resolverId) });
-  };
+  const drawn = React.useRef(false);
+  // On screen once it has been painted: a page that renders twice as it opens
+  // still shows its icons in place.
+  React.useEffect(() => {
+    const frame = requestAnimationFrame(() => { drawn.current = true; });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  const icons = state !== 'playable' ? [] : shown
+    .map((s) => ({ ...s, resolver: (allResolvers || []).find((r) => r.id === s.resolverId) }))
+    .filter((s) => s.resolver && s.resolver.play);
+  const squares = state === 'resolving' ? 2 : (icons.length > 0 && looking > 0 ? 1 : 0);
+  const count = icons.length + squares;
   return e('div', {
-    className: 'flex items-center gap-1 justify-end',
-    style: { width: typeof width === 'number' ? `${width}px` : width, flexShrink: 0, minHeight: '24px', overflow: 'hidden' },
+    className: 'relative',
+    style: { width: typeof width === 'number' ? `${width}px` : width, flexShrink: 0, minHeight: dark ? '20px' : '24px', overflow: 'hidden' },
   },
-  state === 'playable'
-    ? [
-      ...shown.map(icon),
-      looking > 0 && e('span', {
-        key: 'looking', 'data-looking-placeholder': '', role: 'status', 'aria-label': 'Finding more sources…',
-        className: 'w-5 h-5 rounded shimmer-light animate-shimmer',
-        style: { flexShrink: 1000, minWidth: 0 },
-      }),
-    ]
-    : state === 'resolving'
-      ? e('div', { className: 'flex items-center gap-1', role: 'status', 'aria-label': 'Finding sources…' },
-          e('div', { className: 'w-5 h-5 rounded shimmer-light animate-shimmer' }),
-          e('div', { className: 'w-5 h-5 rounded shimmer-light animate-shimmer', style: { animationDelay: '0.1s' } }))
-      : null);
+  icons.map(({ resolverId, source, dim, resolver }, index) => e(SourceSlot, { key: resolverId, name: resolverId, index, count, width, fadeIn: drawn.current, above: true },
+    e(SourceIconButton, { resolver, confidence: source && source.confidence, dim, quiet: dark, onClick: () => onPlay(resolverId) }))),
+  // Counted from the right, so a square that stays keeps its element.
+  Array.from({ length: squares }, (_, i) => e(SourceSlot, { key: `looking-${squares - i}`, name: `looking-${squares - i}`, index: icons.length + i, count, width },
+    e('span', Object.assign({
+      className: `block w-5 h-5 rounded animate-shimmer ${dark ? 'shimmer-dark' : 'shimmer-light'}`,
+      style: i > 0 ? { animationDelay: '0.1s' } : undefined,
+      'data-looking-placeholder': icons.length > 0 ? '' : undefined,
+    }, i === 0 ? { role: 'status', 'aria-label': icons.length > 0 ? 'Finding more sources…' : 'Finding sources…' } : { 'aria-hidden': 'true' })))));
 }
 
 // A track row's placeholder: the same box and columns as TrackRow (number,
@@ -199,8 +232,9 @@ function TrackRow({
         }, cell.content)
       : e('span', { key: cell.key || i, className: `truncate${cell.align === 'right' ? ' tabular-nums' : ''}`, style: cellStyle(cell) }, cell.content))),
     e(TrackSources, {
+      key: track.id, // a row reused for another track draws its icons in place
       state, shown, allResolvers, onPlay: (id) => onPlay && onPlay(id), width: sourcesWidth,
-      looking: resolving === false ? 0 : ((sources && sources.looking && sources.looking[track.id]) || 0),
+      looking: resolving === false ? 0 : ((sources && sources.looking && sources.looking[track.id] && sources.looking[track.id].count) || 0),
     }),
     // The duration is the last column, right-aligned, with the source icons
     // right up against it (right-aligned in theirs): durations line up down
@@ -483,55 +517,22 @@ const VirtualizedQueueList = React.memo(({
       })(),
       // Resolver icons, right up against the duration after them (as in the
       // page lists)
-      React.createElement('div', {
-        className: 'flex items-center gap-1 justify-end',
-        style: { width: SOURCE_COLUMN, flexShrink: 0, minHeight: '20px' }
-      },
-        isError ?
+      isError ?
+        React.createElement('div', {
+          className: 'flex items-center justify-end',
+          style: { width: SOURCE_COLUMN, flexShrink: 0, minHeight: '20px' }
+        },
           React.createElement(Button, { variant: 'icon', size: 'sm', tone: 'dark', onClick: (e) => {
               e.stopPropagation();
               if (track.sourceUrl) {
                 removeFromQueue(track.id);
                 handleUrlDrop(track.sourceUrl, 'queue');
               }
-            }, 'aria-label': 'Try again', 'data-tooltip': 'Try again' }, React.createElement(Icons.RefreshCw, { size: 14 }))
-        : isLoading ?
-          // The drawer is dark in both themes: its placeholders use the dark
-          // shimmer, as the playbar's do (the page shimmer read almost white).
-          React.createElement('div', { className: 'flex items-center gap-1' },
-            React.createElement('div', {
-              className: 'rounded shimmer-dark animate-shimmer',
-              style: { width: '20px', height: '20px' }
-            }),
-            React.createElement('div', {
-              className: 'rounded shimmer-dark animate-shimmer',
-              style: { width: '20px', height: '20px', animationDelay: '0.1s' }
-            })
-          )
-        : shownSources.length > 0 ?
-          // The shared source button, quiet on the dark drawer.
-          shownSources.map(({ resolverId, source, dim }) => {
-              const resolver = allResolvers.find(r => r.id === resolverId);
-              if (!resolver) return null;
-              return React.createElement(SourceIconButton, {
-                key: resolverId, resolver, confidence: source?.confidence || 0, dim, quiet: true,
-                onClick: () => handlePlay({ ...track, preferredResolver: resolverId })
-              });
-            })
-        : sourceState === 'unplayable' ? null
-        :
-          React.createElement('div', { className: 'flex items-center gap-1' },
-            React.createElement('div', {
-              className: 'rounded shimmer-dark animate-shimmer',
-              style: { width: '20px', height: '20px' },
-              title: 'Resolving track…'
-            }),
-            React.createElement('div', {
-              className: 'rounded shimmer-dark animate-shimmer',
-              style: { width: '20px', height: '20px', animationDelay: '0.1s' }
-            })
-          )
-      ),
+            }, 'aria-label': 'Try again', 'data-tooltip': 'Try again' }, React.createElement(Icons.RefreshCw, { size: 14 })))
+        : React.createElement(TrackSources, {
+            dark: true, state: isLoading ? 'resolving' : sourceState, shown: shownSources, allResolvers,
+            onPlay: (resolverId) => handlePlay({ ...track, preferredResolver: resolverId })
+          }),
       // Duration: the last column before Remove
       React.createElement('span', {
         className: 'text-right tabular-nums',

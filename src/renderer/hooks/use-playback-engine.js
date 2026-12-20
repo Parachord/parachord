@@ -40,6 +40,7 @@ const { pickTrackMatch } = require('../../../sync-providers/track-match');
 const { resolveAndPick, confirmPick } = require('../../../sync-providers/resolve-answer');
 const { sourceBlockId } = require('../lib/bad-match-report');
 const { isPlayableSource } = require('../lib/playable-source');
+const { knownSources } = require('../lib/known-sources');
 const { sourceSwitchMarker, switchFailedMessage, replayTrackForSwitch, heldTrackForSwitch } = require('../lib/source-switch');
 const { fallbackAfter, trackToHoldAfterFailure, staleSourceAttemptKey, recoveredStreamSource, staleStreamSourceMessage, OFFLINE_PLAY_MESSAGE, isDeviceOffline, unsupportedAudioMessage, dropSubsonicSecrets, playbackDurationSeconds, compareCandidateSources, playableSourceIds, previousAction, RADIO_SEED_PROBE_COUNT, noPlayableSimilarTracksMessage, hasPlayableSource, advanceAction, leaveSessionTrigger, repeatLap, pushPlayHistory, historyForReplacedTrack, isSameTrack, pendingStartAt, trackPositionKey } = require('../lib/playback-helpers');
 const { reconcileEnginePlayState, musicKitStatePlaying, musicKitWebHoldsTrack, playStartPending, restartPositionForResume, PLAY_START_PATIENCE_MS, nativeAppleMusicPlaying, spotifyPlayingTrack, EXTERNAL_RESUME_POLL_MS } = require('../lib/play-state');
@@ -1445,6 +1446,19 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
       // We have a track with multiple sources - select the best one
       let availableResolvers = playableSourceIds(trackOrSource.sources);
 
+      // The icon of a match the track came with, clicked before its lookup is
+      // done: play that match. Only the service that was picked, and not
+      // after one has failed; a plain play still asks every service below, so
+      // the user's source order decides (#1808).
+      const pickedKnown = availableResolvers.length === 0 && trackOrSource.preferredResolver
+        && excludedFallbackIds().size === 0
+        && knownSources(trackOrSource)[trackOrSource.preferredResolver];
+      if (pickedKnown) {
+        trackOrSource = { ...trackOrSource, sources: { [trackOrSource.preferredResolver]: pickedKnown } };
+        sourceToPlay = trackOrSource;
+        availableResolvers = playableSourceIds(trackOrSource.sources);
+      }
+
       if (availableResolvers.length === 0) {
         // No sources available - show track immediately, then resolve
         console.log('🔄 No sources found, showing track and resolving...');
@@ -1563,6 +1577,16 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
           if (mbidResult.release_mbid) trackOrSource.releaseMbid = mbidResult.release_mbid;
           if (mbidResult.confidence >= 0.9) {
             console.log(`🎯 MBID Mapper: "${trackOrSource.title}" → ${mbidResult.recording_mbid} (confidence: ${mbidResult.confidence})`);
+          }
+        }
+
+        // The matches the track came with stay when a service's search misses
+        // them, as in resolveTrack: its icon was on the row, and the source
+        // order still decides. Never one that has just failed (#1808).
+        const failedIds = excludedFallbackIds();
+        for (const [resolverId, source] of Object.entries(knownSources(trackOrSource))) {
+          if (!freshSources[resolverId] && currentActiveResolvers.includes(resolverId) && !failedIds.has(resolverId)) {
+            freshSources[resolverId] = source;
           }
         }
 

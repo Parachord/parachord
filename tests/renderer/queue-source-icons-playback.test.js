@@ -25,10 +25,10 @@ const { renderToStaticMarkup } = require('react-dom/server');
 const { VirtualizedQueueList } = require('../../src/renderer/components/track-lists');
 
 const allResolvers = [
-  { id: 'spotify', name: 'Spotify', color: '#1db954' },
-  { id: 'amazonmusic', name: 'Amazon Music', color: '#25d1da' },
-  { id: 'applemusic', name: 'Apple Music', color: '#fa243c' },
-  { id: 'youtube', name: 'YouTube', color: '#ff0000' },
+  { id: 'spotify', name: 'Spotify', color: '#1db954', play() {} },
+  { id: 'amazonmusic', name: 'Amazon Music', color: '#25d1da', play() {} },
+  { id: 'applemusic', name: 'Apple Music', color: '#fa243c', play() {} },
+  { id: 'youtube', name: 'YouTube', color: '#ff0000', play() {} },
 ];
 const resolverOrder = ['spotify', 'amazonmusic', 'applemusic', 'youtube'];
 const noop = () => {};
@@ -73,7 +73,7 @@ describe('queue drawer source icons', () => {
     const track = { id: 't2', title: 'Song', artist: 'Artist', duration: 180, sources: { amazonmusic: source() } };
     const html = renderQueue([track], ['spotify', 'youtube']);
     expect(html).not.toContain('Play from');
-    expect(html).not.toContain('Resolving track');
+    expect(html).not.toContain('Finding sources');
     // Nothing playable: the row is dimmed.
     expect(html).toMatch(/data-index="0"[^>]*class="[^"]*opacity-50/);
   });
@@ -81,7 +81,7 @@ describe('queue drawer source icons', () => {
   test('a track with no sources yet still shows the resolving shimmer', () => {
     const track = { id: 't3', title: 'Song', artist: 'Artist', duration: 180, sources: {} };
     const html = renderQueue([track], ['spotify', 'youtube']);
-    expect(html).toContain('Resolving track');
+    expect(html).toContain('Finding sources');
     expect(html).not.toMatch(/data-index="0"[^>]*class="[^"]*opacity-50/);
   });
 
@@ -105,7 +105,7 @@ describe('queue drawer source icons', () => {
     const track = { id: 't6', title: 'Song', artist: 'Artist', duration: 180, sources: { spotify: { noMatch: true } } };
     const html = renderQueue([track], ['spotify', 'youtube']);
     expect(html).not.toContain('Play from');
-    expect(html).not.toContain('Resolving track');
+    expect(html).not.toContain('Finding sources');
     expect(html).toMatch(/data-index="0"[^>]*class="[^"]*opacity-50/);
   });
 
@@ -114,7 +114,7 @@ describe('queue drawer source icons', () => {
     const html = renderQueue([track], ['spotify', 'youtube'], { t7: { spotify: source(), amazonmusic: source() } });
     expect(html).toContain('Play from Spotify');
     expect(html).not.toContain('Play from Amazon Music');
-    expect(html).not.toContain('Resolving track');
+    expect(html).not.toContain('Finding sources');
   });
 
   test('app.js passes playbackResolvers and trackSources to the queue list', () => {

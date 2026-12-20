@@ -8,6 +8,10 @@
 // Confidence + Selection Floor"):
 //   1. merge track.sources with trackSources[track.id] (the live resolutions
 //      win per resolver);
+//      While its lookup is asking services, what it has found so far
+//      (`looking[track.id].found`) joins them; while nothing has come back at
+//      all, the matches the track came with do (lib/known-sources.js). Both
+//      are only drawn: a play reads trackSources, never these (#1808);
 //   2. drop entries that aren't sources: missing values, `{ noMatch: true }`
 //      sentinels, and the UI's `__noMatchAll: true` marker;
 //   3. keep only the resolvers that can play on this account
@@ -28,6 +32,7 @@
 // Pure, no React, loads under plain Node.
 
 const { isPlayableSource } = require('./playable-source');
+const { knownSources } = require('./known-sources');
 
 // The absolute confidence below which a source's icon renders dimmed. The
 // historical implementation returned the per-track best (relative-dim model: a
@@ -61,10 +66,23 @@ function hasResolutionResult(track, trackSources) {
   return Object.keys((track && track.sources) || {}).length > 0 || Object.keys(live).length > 0;
 }
 
+// What the row draws from: the real sources, plus what its lookup has found so
+// far, or, before anything is back, the ids it came with. The lookup has the
+// last word: once it has written an entry (even an emptied one, a bad match
+// taken off the row), an id it turned down doesn't come back.
+function drawnSources(track, trackSources, looking) {
+  const sources = mergedSources(track, trackSources);
+  const id = track && track.id;
+  const found = id != null && looking && looking[id] && looking[id].found;
+  if (found) return { ...sources, ...Object.fromEntries(Object.entries(found).filter(([, v]) => isSource(v))) };
+  const asked = id != null && trackSources && trackSources[id];
+  return asked || hasResolutionResult(track, trackSources) ? sources : knownSources(track);
+}
+
 // Steps 1 to 5. Returns [{ resolverId, source, dim }], leftmost first.
 // `playbackResolvers` not given (not an array) means no plan filter.
-function visibleSources(track, { trackSources, playbackResolvers, resolverOrder } = {}) {
-  const sources = mergedSources(track, trackSources);
+function visibleSources(track, { trackSources, looking, playbackResolvers, resolverOrder } = {}) {
+  const sources = drawnSources(track, trackSources, looking);
   const order = Array.isArray(resolverOrder) ? resolverOrder : [];
   const rank = (id) => {
     const i = order.indexOf(id);
@@ -82,7 +100,8 @@ function visibleSources(track, { trackSources, playbackResolvers, resolverOrder 
 }
 
 // A row's source state, one rule for every list:
-//   'resolving'  — nothing has come back yet: the shimmer;
+//   'resolving'  — nothing has come back yet, and the track came with no
+//                  match of its own: the shimmer;
 //   'unplayable' — resolution came back and nothing is shown (no match
 //                  anywhere, or only services the plan can't play): the row is
 //                  dimmed, with no icons and no shimmer;

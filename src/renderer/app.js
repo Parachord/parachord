@@ -579,6 +579,7 @@ const {
 const { carriedReleaseArt, withArchiveCover, createReleaseGroupPicks } = require('./lib/release-open');
 const { firstNonEmptyList, entriesFromMusicBrainzRelease, entriesFromCatalogRelease, pickReleaseGroup } = require('./lib/album-track-list');
 const { resolversToAskAgain, nextUnanswered } = require('./lib/unanswered-resolvers');
+const { knownSources } = require('./lib/known-sources');
 // A plug-in's cached miss holds only for the version that gave it (#1535).
 const { isMiss, newMiss, isStaleMiss } = require('./lib/cached-miss');
 const { pickRelease, orderReleaseSearchHits } = require('./lib/release-pick');
@@ -3818,7 +3819,13 @@ const Parachord = () => {
     }, 100);
   }
   const queueTrackSources = (key, value, opts) => trackSourcesWriterRef.current.queue(key, value, opts);
-  // Tracks whose lookup is still asking services: { trackId: how many }. A
+  // Tracks whose lookup is still asking services:
+  // { trackId: { count, found } }, `count` how many services it asks and
+  // `found` its sources so far, only for the row to draw
+  // (lib/visible-sources.js). `found` stays out of trackSources on purpose: a
+  // play picks from what's there, so a half-finished lookup would play
+  // whichever service answered first instead of the user's first choice
+  // (#1808). A
   // row that already shows a match draws a grey placeholder per service still
   // being asked beside its icons (TrackRow, components/track-lists.js), so a
   // Spotify playlist's rows say they're still looking. Set and cleared around
@@ -3827,28 +3834,32 @@ const Parachord = () => {
   const [lookingSources, setLookingSources] = useState({});
   const lookingPendingRef = useRef(new Map());
   const lookingFlushRef = useRef(null);
-  const markLooking = (trackId, count) => {
+  const markLooking = (trackId, count, found = null) => {
     if (!trackId) return;
-    lookingPendingRef.current.set(trackId, count);
+    lookingPendingRef.current.set(trackId, count > 0 ? { count, found: found && { ...found } } : null);
     if (lookingFlushRef.current) return;
     lookingFlushRef.current = setTimeout(() => {
       lookingFlushRef.current = null;
       const batch = lookingPendingRef.current;
       lookingPendingRef.current = new Map();
+      // A finished lookup's sources land in the same render its mark goes, so
+      // its icons don't blink out and back.
+      flushTrackSources();
       setLookingSources((prev) => {
         let next = prev;
-        for (const [id, n] of batch) {
-          if ((prev[id] || 0) === (n || 0)) continue;
+        for (const [id, entry] of batch) {
+          if (!entry && !prev[id]) continue;
           if (next === prev) next = { ...prev };
-          if (n > 0) next[id] = n; else delete next[id];
+          if (entry) next[id] = entry; else delete next[id];
         }
         return next;
       });
     }, 100);
   };
-  const whileLooking = async (trackId, count, work) => {
+  const noteFound = markLooking; // one more answer in, others still to come
+  const whileLooking = async (trackId, count, work, found) => {
     if (!count) return work;
-    markLooking(trackId, count);
+    markLooking(trackId, count, found);
     try { return await work; } finally { markLooking(trackId, 0); }
   };
   const flushTrackSources = () => trackSourcesWriterRef.current.flush();
@@ -21971,35 +21982,11 @@ ${trackListXml}
           })
         )
       : {};
-    // For tracks synced from Spotify that have top-level spotifyUri/spotifyId but
-    // no sources.spotify yet (pre-existing synced tracks before sources were populated
-    // during sync), inject a Spotify source entry so the track is recognized as resolved.
-    if (track.spotifyUri && track.spotifyId && currentActiveResolvers.includes('spotify') && !persistedSources.spotify) {
-      persistedSources.spotify = {
-        id: `spotify-${track.spotifyId}`,
-        title: track.title,
-        artist: artistName,
-        album: track.album || '',
-        duration: track.duration || 0,
-        spotifyUri: track.spotifyUri,
-        spotifyId: track.spotifyId,
-        albumArt: track.albumArt,
-        confidence: 1.0
-      };
-    }
-    // Same fallback for Apple Music synced tracks with top-level appleMusicId
-    if (track.appleMusicId && currentActiveResolvers.includes('applemusic') && !persistedSources.applemusic) {
-      persistedSources.applemusic = {
-        id: `applemusic-${track.appleMusicId}`,
-        title: track.title,
-        artist: artistName,
-        album: track.album || '',
-        duration: track.duration || 0,
-        appleMusicId: track.appleMusicId,
-        appleMusicUrl: track.appleMusicUrl || null,
-        albumArt: track.albumArt,
-        confidence: 1.0
-      };
+    // The matches the track came with (spotifyUri + spotifyId, appleMusicId:
+    // lib/known-sources.js) count as saved sources, so only the other
+    // services are asked.
+    for (const [resolverId, source] of Object.entries(knownSources(track, artistName))) {
+      if (currentActiveResolvers.includes(resolverId) && !persistedSources[resolverId]) persistedSources[resolverId] = source;
     }
 
     const hasValidPersistedSources = Object.keys(persistedSources).length > 0;
@@ -22312,6 +22299,7 @@ ${trackListXml}
               sources[resolver.id] = newMiss(resolver, now);
             } else {
               sources[resolver.id] = { ...result, confidence };
+              noteFound(trackKey, missingResolverInstances.length, sources);
               console.log(`  ✅ ${resolver.name}: Found match (confidence: ${(confidence * 100).toFixed(0)}%)`);
             }
           } else {
@@ -22326,7 +22314,7 @@ ${trackListXml}
         }
       });
 
-      await whileLooking(trackKey, missingResolverInstances.length, Promise.all(resolverPromises));
+      await whileLooking(trackKey, missingResolverInstances.length, Promise.all(resolverPromises), sources);
 
       if (signal?.aborted) return;
 
@@ -22419,6 +22407,7 @@ ${trackListXml}
               sources[resolver.id] = newMiss(resolver);
             } else {
               sources[resolver.id] = { ...result, confidence };
+              noteFound(trackKey, missingResolverInstances.length, sources);
               console.log(`  ✅ ${resolver.name}: Found match (confidence: ${(confidence * 100).toFixed(0)}%)`);
               if (resolver.capabilities?.local) {
                 console.log(`  📁 Local source structure:`, JSON.stringify(sources[resolver.id], null, 2));
@@ -22436,7 +22425,7 @@ ${trackListXml}
         }
       });
 
-      await whileLooking(trackKey, missingResolverInstances.length, Promise.all(resolverPromises));
+      await whileLooking(trackKey, missingResolverInstances.length, Promise.all(resolverPromises), sources);
 
       // Final abort check before state update - throw AbortError so scheduler knows resolution didn't complete
       if (signal?.aborted) {
