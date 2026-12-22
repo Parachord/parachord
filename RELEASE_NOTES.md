@@ -7,6 +7,7 @@
 ## Home
 
 - **Jump back in shows a playlist you actually played.** When you have no playlist half-finished, its playlist tile now shows the last one you played. Before, it showed whichever of your playlists had changed most recently, so a playlist that updates itself, like a radio station's, appeared there even if you'd never played it.
+- **Jump back in picks up albums you started on another device.** If you played part of an album on your phone, or in another app that sends your listens to ListenBrainz or Last.fm, Home now offers it with a resume point, so Play carries on from the next song. Playlists still show only what you played on this computer.
 - **Playlists you haven't saved get cover art in Jump back in.** A Weekly Jams, or a service's playlist that came without a cover, now shows a mosaic of its songs' covers instead of a blank tile.
 
 ## Shuffleupagus
