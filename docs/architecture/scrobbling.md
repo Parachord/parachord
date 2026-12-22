@@ -99,7 +99,7 @@ A restored track that starts over from 0:00 is a new listen and scrobbles as usu
 
 ### The threshold also means "played"
 
-`ScrobbleManager.addListenedListener(fn)` (returns the unsubscribe) tells a listener when the playing track reaches the scrobble threshold, once per play, whether or not any scrobbler is on; a resumed listen that already counted (above) is not heard again, and a listener that throws doesn't stop the scrobble. The record of playlists, albums and mixes you started and didn't finish (`hooks/use-recent-contexts.js`, #1768) counts a track as played this way, so "played" means the same thing there as in your scrobbles.
+`ScrobbleManager.addListenedListener(fn)` (returns the unsubscribe) tells a listener when the playing track reaches the scrobble threshold, once per play, whether or not any scrobbler is on; a resumed listen that already counted (above) is not heard again, and a listener that throws doesn't stop the scrobble. The record of playlists, albums and mixes you started and didn't finish (`hooks/use-recent-contexts.js`, #1768) counts a track as played this way, so "played" means the same thing there as in your scrobbles. That is also why the record can take albums from your listens (#1811, [state-persistence.md](state-persistence.md)): a listen elsewhere and a counted play here mean the same.
 
 ### ListenBrainz client identity
 

@@ -116,8 +116,15 @@ describe('app.js wiring', () => {
   });
 
   test('a release-group id costs one MusicBrainz request; a name costs a search plus one', () => {
-    expect(loader).toMatch(/: await fetchReleaseGroupDetails\(rgId\);/);
+    expect(loader).toMatch(/: await fetchReleaseGroupDetails\(rgId, mbFetch\);/);
     expect(loader.match(/musicbrainz\.org\/ws\/2\//g)).toHaveLength(1); // only the search
+  });
+
+  test('a background lookup (#1811) uses MusicBrainz\'s background lane and never the catalogs', () => {
+    expect(loader).toMatch(/const mbFetch = background \? \(url, init\) => fetch\(url, \{ \.\.\.\(init \|\| \{\}\), mbBackground: true \}\) : undefined;/);
+    expect(loader).toMatch(/\.\.\.\(background \? \{ mbBackground: true \} : \{\}\)/);
+    expect(loader).toMatch(/await fetchReleaseDetails\(rgId, mbFetch\)/);
+    expect(loader).toMatch(/const catalogSide = \(\) => \(background \? Promise\.resolve\(null\) : fromCatalogs\(\)\)/);
   });
 
   test('track ids come from the names the caller asked for, whichever side answered', () => {

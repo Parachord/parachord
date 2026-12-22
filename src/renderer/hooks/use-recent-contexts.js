@@ -9,17 +9,24 @@
 // when the scrobble manager says it reached the threshold, whether or not a
 // scrobbler is on (addListenedListener).
 //
+// `incoming`: entries worked out somewhere else (albums in progress from your
+// recent listens, lib/listened-albums.js, built in app.js; #1811). Each new
+// list is merged into the record (mergeRecentContexts) and saved with it, so
+// the last answer stays when a later request fails.
+//
 // React.-qualified hooks only (an extracted module; see renderer-patterns.md).
 // Loads under plain Node: `window` is read only inside effects.
 
 'use strict';
 
-const { contextKey, noteTrackStart, noteTrackPlayed, pruneRecentContexts, trackKey: songKeyOf } = require('../lib/recent-contexts');
+const {
+  contextKey, noteTrackStart, noteTrackPlayed, pruneRecentContexts, mergeRecentContexts, trackKey: songKeyOf,
+} = require('../lib/recent-contexts');
 
 const STORE_KEY = 'recent_play_contexts';
 const SAVE_DELAY_MS = 2000;
 
-function useRecentContexts({ currentTrack, isPlaying, currentQueueRef }) {
+function useRecentContexts({ currentTrack, isPlaying, currentQueueRef, incoming = null }) {
   const [recent, setRecent] = React.useState([]);
   const loadedRef = React.useRef(false);
   const pendingRef = React.useRef([]);
@@ -94,6 +101,13 @@ function useRecentContexts({ currentTrack, isPlaying, currentQueueRef }) {
       apply((list) => noteTrackPlayed(list, { context, track }, now));
     });
   }, [apply]);
+
+  // Entries from elsewhere: merged once per new list.
+  React.useEffect(() => {
+    if (!Array.isArray(incoming) || incoming.length === 0) return;
+    const now = Date.now();
+    apply((list) => mergeRecentContexts(list, incoming, now));
+  }, [incoming, apply]);
 
   return recent;
 }
