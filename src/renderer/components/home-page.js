@@ -50,6 +50,7 @@ const HOME_PAGE_HANDLERS = [
   'loadConcerts',
   'loadCriticsPicks',
   'loadHomeHistoryMixes',
+  'loadHomeListenedAlbums',
   'loadHomeRecommendations',
   'loadNewReleases',
   'loadPlaylist',
@@ -151,6 +152,7 @@ const HomePage = React.memo(function HomePage(props) {
     loadConcerts,
     loadCriticsPicks,
     loadHomeHistoryMixes,
+    loadHomeListenedAlbums,
     loadHomeRecommendations,
     loadNewReleases,
     loadPlaylist,
@@ -233,6 +235,9 @@ const HomePage = React.memo(function HomePage(props) {
     const run = () => {
       loadHomeRecommendations();
       loadHomeHistoryMixes();
+      // Albums you started on another device, from your recent listens
+      // (#1811): same 10-minute throttle, for Jump back in.
+      loadHomeListenedAlbums();
       // Not before the collection loads: the scan would find no artists.
       // app.js's background effect starts it once the collection is in.
       if (!collectionLoading && !newReleasesLoaded && !newReleasesLoading) loadNewReleases();

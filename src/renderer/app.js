@@ -1300,6 +1300,8 @@ const LoveImport = require('./lib/love-import');
 const { pushCollection, syncedKinds } = require('./lib/collection-push');
 const { usePluginLibraries } = require('./hooks/use-plugin-libraries');
 const { useRecentContexts } = require('./hooks/use-recent-contexts');
+const { albumRunsFromListens, runsToLookUp, albumEntryFromListens } = require('./lib/listened-albums');
+const { contextKey: recentContextKey } = require('./lib/recent-contexts');
 const { pushLocalPlaylistsDefault, selectionExcludes, uncheckedIds } = require('./lib/sync-setup-defaults');
 const { createBlockedByRules, pushFailureBreaker, canClearLocallyModified } = require('../../sync-engine/playlist-push-candidate');
 // What a copy of a link-imported playlist names as its source (#1710).
@@ -27755,6 +27757,76 @@ Return ONLY the JSON array, no other text.`;
     })) return;
     loadHistoryMixes();
   };
+
+  // Jump back in's albums from your listens (#1811): an album you started on
+  // another device, or in another player that scrobbles, worked out from your
+  // recent listens on every history source you're signed in to
+  // (lib/listened-albums.js). Only a run this device's record doesn't already
+  // know gets its track list fetched, in MusicBrainz's background lane; the
+  // entries go to useRecentContexts, which merges them into the record. Home
+  // runs it on each visit, at most once per 10 minutes after a load that
+  // answered (the recommendations throttle).
+  const [listenedAlbumEntries, setListenedAlbumEntries] = useState(null);
+  const listenedAlbumsLoadAtRef = useRef(0);
+  const listenedAlbumsLoadingRef = useRef(false);
+  const listenedAlbumsSourcesRef = useRef(null);
+  const recentContextsRef = useRef([]);
+  // The sources and accounts a load asked: a change (the plug-ins finished
+  // loading, you signed in) loads again without waiting out the throttle.
+  const listenedAlbumSourcesKey = (sources) => sources
+    .map(p => `${p.id}:${(metaServiceConfigsRef.current?.[p.id] || {}).username || ''}`).join('|');
+  const loadHomeListenedAlbums = async () => {
+    const sources = historySourcesFor();
+    if (sources.length === 0) return;
+    const sourcesKey = listenedAlbumSourcesKey(sources);
+    if (listenedAlbumsLoadingRef.current) return;
+    if (sourcesKey === listenedAlbumsSourcesRef.current && !shouldLoadHomeRecommendations({
+      loading: false,
+      loadStarted: true,
+      lastFullLoadAt: listenedAlbumsLoadAtRef.current,
+      now: Date.now(),
+    })) return;
+    listenedAlbumsLoadingRef.current = true;
+    try {
+      const { answers, failed } = await askEach(sources, (p) => askRecentListens(p.id, { limit: 50 }));
+      if (failed) return;
+      const listens = mergeRecentListens(answers);
+      // The song playing now: Last.fm marks it among the listens;
+      // ListenBrainz answers it apart (getNowPlaying).
+      let nowPlaying = listens.find(l => l.nowPlaying) || null;
+      for (const p of nowPlaying ? [] : sources) {
+        try {
+          const playing = await resolverLoaderRef.current.getNowPlaying(p.id, {}, await configForSimilar(p.id));
+          if (playing) { nowPlaying = { ...playing, playedAt: null, nowPlaying: true }; break; }
+        } catch (e) { /* the listens alone still work */ }
+      }
+      const now = Date.now();
+      // The album playing here now is this device's own record.
+      const playingHere = recentContextKey(currentTrackRef.current?._playbackContext, currentTrackRef.current);
+      const runs = runsToLookUp(albumRunsFromListens(listens, { nowPlaying, now }), recentContextsRef.current)
+        .filter(run => run.key !== playingHere);
+      const entries = [];
+      for (const run of runs) {
+        const list = await loadAlbumTrackList({ artist: run.artist, title: run.album, background: true }).catch(() => null);
+        if (!list || list.tracks.length === 0) continue;
+        // Jump back in's Play loads the same list (fetchAlbumTracksByName).
+        const cacheKey = `${run.artist}-${run.album}`.toLowerCase();
+        if (!topAlbumTracksCache.current[cacheKey]) topAlbumTracksCache.current[cacheKey] = list.tracks;
+        const entry = albumEntryFromListens(run, list.tracks, now);
+        if (entry) entries.push(entry);
+      }
+      listenedAlbumsLoadAtRef.current = Date.now();
+      listenedAlbumsSourcesRef.current = sourcesKey;
+      if (entries.length > 0) {
+        console.log(`⏯️ Albums in progress from your listens: ${entries.length}`);
+        setListenedAlbumEntries(entries);
+      }
+    } catch (error) {
+      console.warn('⏯️ Albums in progress from your listens failed:', error?.message || error);
+    } finally {
+      listenedAlbumsLoadingRef.current = false;
+    }
+  };
   // The provider set or an account changed after a load ran (the plugins
   // finished loading, a resolver was turned on or off or uninstalled, the
   // ListenBrainz user changed): load again, on the two pages that show or use
@@ -27764,6 +27836,13 @@ Return ONLY the JSON array, no other text.`;
     if (activeView !== 'home' && activeView !== 'recommendations') return;
     if (historyMixProviderKey(historyMixProviders()) === historyMixProviderKeyRef.current) return;
     loadHistoryMixes();
+  }, [activeView, cacheLoaded, loadedResolvers, activeResolvers, metaServices, metaServiceConfigs]);
+  // The same for Jump back in's albums from your listens: Home's first load
+  // can run before the history plug-ins have loaded (no source yet), and a
+  // sign-in changes the sources. Unchanged sources stay throttled.
+  useEffect(() => {
+    if (!cacheLoaded || activeView !== 'home') return;
+    loadHomeListenedAlbums();
   }, [activeView, cacheLoaded, loadedResolvers, activeResolvers, metaServices, metaServiceConfigs]);
 
   // "Load more" for a titled section whose provider can paginate
@@ -28309,7 +28388,10 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
   //   skipMusicBrainz: a service's album id MusicBrainz will never know
   // Returns { tracks, source: 'musicbrainz' | <resolverId>, artist, title },
   // or null. artist/title are MusicBrainz's names when it matched by search.
-  const loadAlbumTrackList = async ({ artist, title, albumArt = null, releaseGroupId = null, catalog = null, preferResolverId = null, skipMusicBrainz = false }) => {
+  // `background`: a lookup nobody clicked for (Jump back in's albums from your
+  // listens, #1811): MusicBrainz's background lane only, never the catalogs.
+  const loadAlbumTrackList = async ({ artist, title, albumArt = null, releaseGroupId = null, catalog = null, preferResolverId = null, skipMusicBrainz = false, background = false }) => {
+    const mbFetch = background ? (url, init) => fetch(url, { ...(init || {}), mbBackground: true }) : undefined;
     const toTracks = (entries) => entries.map(e => ({
       ...playableAlbumTrack({
         position: e.position,
@@ -28366,7 +28448,7 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
           const query = encodeURIComponent(`${artist} ${title}`);
           const searchResp = await fetch(
             `https://musicbrainz.org/ws/2/release-group?query=${query}&limit=5&fmt=json`,
-            { headers: { 'User-Agent': 'Parachord/1.0.0 (https://github.com/harmonix)' } }
+            { headers: { 'User-Agent': 'Parachord/1.0.0 (https://github.com/harmonix)' }, ...(background ? { mbBackground: true } : {}) }
           );
           if (!searchResp.ok) return null;
           const match = pickReleaseGroup((await searchResp.json())['release-groups'], artist, title);
@@ -28381,8 +28463,8 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
       // A group already opened answers from the cache; otherwise one request
       // (the browse carries the track list).
       const details = hasCurrentAlias(releaseDetailsCache.current[rgId])
-        ? await fetchReleaseDetails(rgId)
-        : await fetchReleaseGroupDetails(rgId);
+        ? await fetchReleaseDetails(rgId, mbFetch)
+        : await fetchReleaseGroupDetails(rgId, mbFetch);
       if (!details.ok) return null;
       return { tracks: toTracks(entriesFromMusicBrainzRelease(await details.json())), source: 'musicbrainz', ...(matched || {}) };
     };
@@ -28399,7 +28481,7 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
     };
 
     const mbSide = () => fromMusicBrainz().catch(e => { console.warn(`📀 Album tracks: MusicBrainz failed for "${title}":`, e?.message || e); return null; });
-    const catalogSide = () => fromCatalogs().catch(e => { console.warn(`📀 Album tracks: catalogs failed for "${title}":`, e?.message || e); return null; });
+    const catalogSide = () => (background ? Promise.resolve(null) : fromCatalogs()).catch(e => { console.warn(`📀 Album tracks: catalogs failed for "${title}":`, e?.message || e); return null; });
     // MusicBrainz's answer already cached: it lands at once, so the catalogs
     // are only asked if it turns out empty.
     const mbCached = !skipMusicBrainz && isMusicBrainzId(releaseGroupId) && !!cachedReleaseDetails(releaseGroupId);
@@ -35438,7 +35520,8 @@ useEffect(() => {
   // The playlists, albums and mixes you started and didn't finish (#1768,
   // hooks/use-recent-contexts.js): Jump back in offers them first, and its
   // Play picks up where you left off.
-  const recentContexts = useRecentContexts({ currentTrack, isPlaying, currentQueueRef });
+  const recentContexts = useRecentContexts({ currentTrack, isPlaying, currentQueueRef, incoming: listenedAlbumEntries });
+  recentContextsRef.current = recentContexts;
   // The history mixes ("Made from your listening", and Jump back in's mix
   // tile): every provider's, round-robin in provider order, each naming its
   // service (resolverId, resolverName). Empty, the row hides.
@@ -35986,7 +36069,7 @@ useEffect(() => {
     addServicePlaylistToPlaylist, addToQueue, playPlaylistReference, askShuffleupagus, connectPlugin, copyParachordLink, dismissHomeBanner, dismissHomeSetupItem,
     fetchAlbumTracksByName, getAlbumArt, handleAddWatchFolder, handleCollectionAlbumClick, handleStartCollectionStation,
     loadCharts, loadConcerts, loadCriticsPicks, loadNewReleases, loadPlaylist,
-    loadHomeHistoryMixes, loadHomeRecommendations, navigateTo, openArtistOnTour, openChartsAlbum, openCriticsPicksAlbum, openHomeBannerCta, openPluginPanel, openServicePlaylist,
+    loadHomeHistoryMixes, loadHomeListenedAlbums, loadHomeRecommendations, navigateTo, openArtistOnTour, openChartsAlbum, openCriticsPicksAlbum, openHomeBannerCta, openPluginPanel, openServicePlaylist,
     openTopAlbum, openWhatsNew, playServicePlaylist, playTrackCollection, prefetchTopAlbumTracks,
     queueServicePlaylist, requestPlaylistMosaic, showHomeContextMenu, skipGettingStarted, startGettingStarted,
   });

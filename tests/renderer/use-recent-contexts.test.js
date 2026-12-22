@@ -100,3 +100,29 @@ test('the saved list is pruned as it loads, and a track outside a context change
   expect(latest).toEqual([]);
   view.unmount();
 });
+
+test('entries from elsewhere (albums from your listens, #1811) merge in after the load, once, and are saved', async () => {
+  const at = Date.now();
+  const incoming = [{
+    key: 'album:hovvdy|hotbox', context: CTX, lastPlayedAt: at - 60000, total: 10,
+    played: [k(1), k(2)], resumeKey: k(3), nextKey: k(4),
+  }];
+  const props = { currentTrack: null, isPlaying: false, currentQueueRef: { current: [] }, incoming };
+  const view = mount(props);
+  // Before the saved list loads it waits, then merges on top of it.
+  expect(latest).toEqual([]);
+  await act(async () => { resolveLoad([]); await Promise.resolve(); });
+  expect(latest).toHaveLength(1);
+  expect(latest[0]).toMatchObject({ played: [k(1), k(2)], resumeKey: k(3) });
+  // The same list again (a re-render) merges nothing new.
+  view.update({ ...props });
+  expect(latest).toHaveLength(1);
+  await act(async () => { jest.advanceTimersByTime(2500); });
+  expect(saved.get(RECENT_CONTEXTS_KEY)).toEqual(latest);
+
+  // Playing the album here then carries on from what the listens said.
+  view.update({ ...props, currentTrack: tr(3), isPlaying: true, currentQueueRef: { current: [tr(4)] } });
+  expect(latest[0]).toMatchObject({ resumeKey: k(3), total: 10 });
+  expect(latest[0].played).toEqual([k(1), k(2)]);
+  view.unmount();
+});

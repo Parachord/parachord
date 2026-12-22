@@ -173,6 +173,29 @@ function noteTrackPlayed(list, { context, track } = {}, now = Date.now()) {
   return pruneRecentContexts([entry, ...rest], now);
 }
 
+// Entries from somewhere else (albums worked out from your listens,
+// lib/listened-albums.js; #1811) merged into the record, one per key. For a
+// key both have, the newer one (by lastPlayedAt; the record's own on a tie)
+// gives the context, resume point and time, and the played songs are both
+// sides' together, with the larger total. When the older side is finished,
+// the newer is a fresh time through and stands alone, as a finished one
+// played again starts afresh here (noteTrackStart).
+function mergeRecentContexts(list, incoming, now = Date.now()) {
+  const merged = new Map((Array.isArray(list) ? list : []).filter(isEntry).map((e) => [e.key, e]));
+  for (const inc of Array.isArray(incoming) ? incoming : []) {
+    if (!isEntry(inc)) continue;
+    const old = merged.get(inc.key);
+    if (!old) { merged.set(inc.key, inc); continue; }
+    const [newer, older] = inc.lastPlayedAt > old.lastPlayedAt ? [inc, old] : [old, inc];
+    merged.set(inc.key, finished(older) ? newer : {
+      ...newer,
+      total: Math.max(newer.total || 0, older.total || 0),
+      played: [...new Set([...newer.played, ...older.played])],
+    });
+  }
+  return pruneRecentContexts([...merged.values()], now);
+}
+
 // What Jump back in can offer: unfinished entries with at least one track
 // played (one you only skipped through isn't "started"), newest first.
 function unfinishedContexts(list, now = Date.now()) {
@@ -203,5 +226,5 @@ function resumeTracks(tracks, entry, { shuffle = false } = {}) {
 
 module.exports = {
   contextKey, isWebLink, trackKey, noteTrackStart, noteTrackPlayed, unfinishedContexts, pruneRecentContexts,
-  resumeTracks, findRecentContext, MAX_ENTRIES, MAX_AGE_MS,
+  resumeTracks, findRecentContext, mergeRecentContexts, MAX_ENTRIES, MAX_AGE_MS,
 };
