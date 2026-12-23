@@ -144,6 +144,7 @@ function makeFakes() {
     ensureValidSpotifyToken: async () => 'SPOTIFY_TOKEN',
     getGeneratedMusicKitToken: async () => 'GENERATED_TOKEN',
     writeCollectionAtomic: async () => {},
+    updateCollectionFile: async (p, update) => update(null),
     awaitGeneratedMusicKitToken: async () => 'GENERATED_TOKEN',
     readGeneratedMusicKitToken: () => 'GENERATED_TOKEN',
     relinkOrphansFor: async () => ({}),
@@ -184,7 +185,7 @@ describe('registration smoke — all IPC modules together', () => {
     ipcMain, SyncEngine: fakes.SyncEngine, store: fakes.store, app: fakes.app,
     ensureValidSpotifyToken: fakes.ensureValidSpotifyToken,
     getGeneratedMusicKitToken: fakes.getGeneratedMusicKitToken,
-    writeCollectionAtomic: fakes.writeCollectionAtomic, getSyncLinks: fakes.syncLinks.getSyncLinks,
+    updateCollectionFile: fakes.updateCollectionFile, getSyncLinks: fakes.syncLinks.getSyncLinks,
     legacyPlaylistSyncEnabled: fakes.legacyPlaylistSyncEnabled, getChannelOverride: fakes.getChannelOverride,
   });
   registerSyncPlaylistsIpc({

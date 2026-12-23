@@ -23,7 +23,8 @@ const SyncStatusDialog = React.memo(function SyncStatusDialog(props) {
     navigateTo,
     noteSyncAuth,
     resolverSyncSettings,
-    setCollectionData,
+    applySyncChanges,
+    collectionSaveCount,
     setPlaylists,
     setSettingsTab,
     setSyncStatusModal,
@@ -141,7 +142,6 @@ React.createElement('div', {
               setSettingsTab('plugins');
             } }, 'Manage settings'),
           React.createElement(Button, { variant: 'primary', onClick: async () => {
-              let latestCollection = null;
               for (const [providerId, settings] of Object.entries(resolverSyncSettings)) {
                 if (settings.enabled) {
                   try {
@@ -150,35 +150,16 @@ React.createElement('div', {
                     if (authStatus.authenticated) {
                       // Explicit "Sync Now" button — bypass per-cycle stagger
                       // so the user gets a full sweep (parachord#800).
+                      const since = collectionSaveCount();
                       const result = await window.electron.sync.start(providerId, { settings, fullSync: true });
-                      if (result.success && result.collection) {
-                        latestCollection = result.collection;
-                      }
+                      // Each provider's changes go on the Collection as it is
+                      // then, so nothing saved meanwhile is lost (#1816).
+                      if (result.success) applySyncChanges(result.changes, { since });
                     }
                   } catch (error) {
                     console.error(`[Sync] Quick sync failed for ${providerId}:`, error);
                   }
                 }
-              }
-              // Update UI with synced collection (guard against incomplete API responses)
-              if (latestCollection) {
-                const incoming = {
-                  tracks: latestCollection.tracks || [],
-                  albums: latestCollection.albums || [],
-                  artists: latestCollection.artists || []
-                };
-                setCollectionData(prev => {
-                  const netLoss = (prev.tracks?.length || 0) - incoming.tracks.length;
-                  const lossRatio = prev.tracks?.length > 0 ? netLoss / prev.tracks.length : 0;
-                  if (netLoss > 50 && lossRatio > 0.1) {
-                    console.warn(`[Sync] Skipping UI update: sync result has ${incoming.tracks.length} tracks vs current ${prev.tracks?.length || 0} (net loss ${netLoss}, ${Math.round(lossRatio * 100)}%). Likely incomplete API response.`);
-                    return prev;
-                  }
-                  return incoming;
-                });
-              } else {
-                const newCollection = await window.electron.collection.load();
-                setCollectionData(newCollection);
               }
               const loadedPlaylists = await window.electron.playlists.load();
               // Preserve in-memory hosted playlists not yet persisted to disk

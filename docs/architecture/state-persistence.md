@@ -13,7 +13,7 @@
 - `collection.json` lives in `userData/`, outside the store. Every write goes through `main-process/collection-file.js` (#1814): the renderer's `collection:save` (`saveCollectionWithBackups`: rotate the three backups `.bak`, `.bak.1`, `.bak.2` (#758), then write, as one step), the sync's writes and the startup id migration (`writeCollectionAtomic`).
 - They run one at a time, in the order asked for, through one queue (`withCollectionLock`); a failed write doesn't stop the next. Each write is tmp + rename (#795), so the visible file is always a whole old or new copy.
 - Before the queue, two saves close together raced on the shared `.tmp` (a rename found it gone, or the older collection landed last), and a burst of saves pushed every backup out. Saving an item and then its service ids or a service's confirmation made such bursts routine.
-- What it doesn't cover: the sync reads the collection, works for minutes, then writes its result, so a save made in between can still be overwritten by it. That's an older, separate problem.
+- The sync's write is an update, not an overwrite (`updateCollectionFile`, #1816): the sync reads the file, works for minutes, then applies what it changed to the file as it is then, read and written as one queued step. See "A sync's result is a set of changes" in [sync.md](sync.md).
 
 ### Key Persisted Values
 - `saved_volume`, `active_resolvers`, `resolver_order`

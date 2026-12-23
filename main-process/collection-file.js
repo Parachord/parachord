@@ -70,4 +70,24 @@ function saveCollectionWithBackups(collectionPath, collection, log = console) {
   });
 }
 
-module.exports = { withCollectionLock, writeCollectionAtomic, saveCollectionWithBackups };
+// Read collection.json, change it and write it back, as one step in the
+// queue, so no save lands between the read and the write. `update` gets the
+// collection as it is on disk, or null when there's none or it can't be read,
+// and returns what to write. Used by the sync to apply its changes to the
+// collection as it is when it finishes, not as it was when it started
+// (#1816, sync-engine/collection-changes.js). Resolves with what was written.
+function updateCollectionFile(collectionPath, update) {
+  return withCollectionLock(async () => {
+    let current = null;
+    try {
+      current = JSON.parse(await fsPromises.readFile(collectionPath, 'utf8'));
+    } catch {
+      current = null;
+    }
+    const next = update(current);
+    await writeCollectionFile(collectionPath, next);
+    return next;
+  });
+}
+
+module.exports = { withCollectionLock, writeCollectionAtomic, saveCollectionWithBackups, updateCollectionFile };

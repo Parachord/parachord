@@ -5,6 +5,7 @@
  * activeSyncs cancellation wiring end-to-end.
  */
 
+const { updateCollectionFile } = require('../../main-process/collection-file');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -13,7 +14,7 @@ const { registerSyncStartIpc } = require('../../main-process/ipc/sync-start');
 
 const SPOTIFY_SCOPES = ['user-library-read', 'user-follow-read', 'playlist-read-private'];
 
-function makeHarness({ provider = {}, storeData = {}, spotifyToken = 'SP-TOK', generatedToken = 'AM-DEV', SyncEngineSyncGate = null, syncLinks = () => ({}), shortCircuit = () => true, stagger = ({ selectedRemote }) => selectedRemote, allProviders = null, channelOverrides = {} } = {}) {
+function makeHarness({ provider = {}, storeData = {}, spotifyToken = 'SP-TOK', generatedToken = 'AM-DEV', SyncEngineSyncGate = null, syncLinks = () => ({}), shortCircuit = () => true, stagger = ({ selectedRemote }) => selectedRemote, allProviders = null, channelOverrides = {}, collection = { tracks: [], albums: [], artists: [] }, syncData = null } = {}) {
   const store = {
     data: { ...storeData },
     // A copy, like electron-store (conf parses the file on every get).
@@ -52,12 +53,14 @@ function makeHarness({ provider = {}, storeData = {}, spotifyToken = 'SP-TOK', g
     syncDataType: async (...args) => {
       calls.syncDataType.push(args);
       if (SyncEngineSyncGate) await SyncEngineSyncGate;
+      if (syncData) return syncData(args[2], args[3]);
       return { data: [], stats: { added: 0, removed: 0, updated: 0 } };
     },
   };
 
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sync-start-userdata-'));
-  fs.writeFileSync(path.join(userDataDir, 'collection.json'), JSON.stringify({ tracks: [], albums: [], artists: [] }));
+  const collectionPath = path.join(userDataDir, 'collection.json');
+  fs.writeFileSync(collectionPath, JSON.stringify(collection));
   const app = { getPath: () => userDataDir };
 
   registerSyncStartIpc({
@@ -67,13 +70,18 @@ function makeHarness({ provider = {}, storeData = {}, spotifyToken = 'SP-TOK', g
     app,
     ensureValidSpotifyToken: async () => spotifyToken,
     getGeneratedMusicKitToken: async () => generatedToken,
-    writeCollectionAtomic: async (p, collection) => { calls.collectionWrites.push({ p, collection }); },
+    // The real queued read-and-write (#1816), recording what it wrote.
+    updateCollectionFile: async (p, update) => {
+      const next = await updateCollectionFile(p, update);
+      calls.collectionWrites.push({ p, collection: next });
+      return next;
+    },
     getSyncLinks: syncLinks,
     setSyncLink: (...args) => calls.links.push(args),
     legacyPlaylistSyncEnabled: () => true,
     getChannelOverride: (id) => channelOverrides[id],
   });
-  return { handlers, store, event, sent, calls, providerObj };
+  return { handlers, store, event, sent, calls, providerObj, collectionPath };
 }
 
 describe('registration + sync:get-providers', () => {
@@ -811,5 +819,58 @@ describe('sync:start marks the copies it already has with their source (#1707 st
     const { result, writes } = await run(2, { failOn: mbid(1) });
     expect(result.success).toBe(true);
     expect(writes.map(([id]) => id)).toEqual([mbid(2)]);
+  });
+});
+
+describe('sync:start keeps what was saved while it ran (#1816)', () => {
+  const { saveCollectionWithBackups } = require('../../main-process/collection-file');
+  const LB_STORE = { 'scrobbler-config-listenbrainz': { userToken: 'LB-TOK' } };
+  const bump = (row) => ({ ...row, syncSources: { ...row.syncSources, listenbrainz: { addedAt: 1, syncedAt: 2 } } });
+  const A = { id: 'a', title: 'Song A', artist: 'Artist', syncSources: { listenbrainz: { addedAt: 1, syncedAt: 1 } } };
+  const D = { id: 'd', title: 'Song D', artist: 'Artist', syncSources: { listenbrainz: { addedAt: 1, syncedAt: 1 } } };
+  const B = { id: 'b', title: 'Song B', artist: 'Artist', syncSources: { listenbrainz: { addedAt: 2, syncedAt: 2 } } };
+
+  async function run(saveDuringSync) {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const h = makeHarness({
+      storeData: LB_STORE,
+      SyncEngineSyncGate: gate,
+      collection: { tracks: [A, D], albums: [], artists: [] },
+      // The service still has A and D (their syncedAt moves) and adds B.
+      syncData: (type, local) => (type === 'tracks'
+        ? { data: [...local.map(bump), B], stats: { added: 1, removed: 0, updated: 0 } }
+        : { data: local, stats: { added: 0, removed: 0, updated: 0 } }),
+    });
+    const started = h.handlers.get('sync:start')(h.event, 'listenbrainz', {});
+    await new Promise((r) => setTimeout(r, 20)); // the sync has read the file and is fetching
+    await saveCollectionWithBackups(h.collectionPath, saveDuringSync);
+    release();
+    const result = await started;
+    return { result, disk: JSON.parse(fs.readFileSync(h.collectionPath, 'utf8')) };
+  }
+
+  test('a song hearted, an album saved and a song removed during the sync stay as they were saved', async () => {
+    const C = { id: 'c', title: 'Song C', artist: 'Artist', syncSources: { manual: { addedAt: 3 } } };
+    const X = { id: 'x', title: 'Album X', artist: 'Artist', syncSources: { manual: { addedAt: 3 } } };
+    const { result, disk } = await run({ tracks: [A, C], albums: [X], artists: [] });
+    expect(result).toMatchObject({ success: true });
+    expect(disk.tracks.map(t => t.id)).toEqual(['a', 'c', 'b']); // d stays removed, c stays, b added
+    expect(disk.tracks[0]).toEqual(bump(A));
+    expect(disk.albums).toEqual([X]);
+  });
+
+  test('the renderer gets the changes, not a whole collection', async () => {
+    const { result } = await run({ tracks: [A, D], albums: [], artists: [] });
+    expect(result.collection).toBeUndefined();
+    expect(result.changes.tracks.added).toEqual([B]);
+    expect(result.changes.tracks.updated.map(u => u.after.id)).toEqual(['a', 'd']);
+    expect(result.changes.albums).toEqual({ added: [], removed: [], updated: [] });
+  });
+
+  test('a row changed during the sync keeps that change and gets the sync\'s too', async () => {
+    const patched = { ...A, spotifyId: 'sp-a', syncSources: { ...A.syncSources, spotify: { addedAt: 1, syncedAt: 5 } } };
+    const { disk } = await run({ tracks: [patched, D], albums: [], artists: [] });
+    expect(disk.tracks[0]).toEqual({ ...patched, syncSources: { ...patched.syncSources, listenbrainz: { addedAt: 1, syncedAt: 2 } } });
   });
 });

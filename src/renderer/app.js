@@ -1297,6 +1297,7 @@ const { normalizeForId, generateTrackId, generateAlbumId, generateArtistId, isPl
 // tombstone/cursor logic per docs/plans/2026-11-06-import-loved-tracks.md;
 // the run (runLoveImport) lives in hooks/use-loves.js.
 const LoveImport = require('./lib/love-import');
+const { collectionChanges, applyCollectionChanges } = require('../../sync-engine/collection-changes');
 const { pushCollection, syncedKinds, CALLS: COLLECTION_CALLS, manualSyncSources, nativeIdFields, immediateTargets, markPushed } = require('./lib/collection-push');
 const { usePluginLibraries } = require('./hooks/use-plugin-libraries');
 const { useRecentContexts } = require('./hooks/use-recent-contexts');
@@ -4331,7 +4332,9 @@ const Parachord = () => {
               // regardless of how the sync resolves.
               backgroundSyncInFlightRef.current.add(providerId);
               let result;
+              let syncSince;
               try {
+                syncSince = collectionSaveCount();
                 result = await window.electron.sync.start(providerId, { settings });
               } finally {
                 backgroundSyncInFlightRef.current.delete(providerId);
@@ -4341,28 +4344,9 @@ const Parachord = () => {
                 break;
               }
               if (result.success) {
-                if (result.collection) {
-                  // Compare incoming collection against current state before updating UI.
-                  // If the sync result has significantly fewer tracks, the API likely
-                  // returned incomplete results (pagination timeout, rate limit).
-                  // Skip the UI update to avoid a visible flicker; the data on disk
-                  // was already saved by the sync engine with its mass-removal safeguard.
-                  const incoming = {
-                    tracks: result.collection.tracks || [],
-                    albums: result.collection.albums || [],
-                    artists: result.collection.artists || []
-                  };
-                  setCollectionData(prev => {
-                    const netLoss = (prev.tracks?.length || 0) - incoming.tracks.length;
-                    const lossRatio = prev.tracks?.length > 0 ? netLoss / prev.tracks.length : 0;
-
-                    if (netLoss > 50 && lossRatio > 0.1) {
-                      console.warn(`[Sync] Skipping UI update: sync result has ${incoming.tracks.length} tracks vs current ${prev.tracks?.length || 0} (net loss ${netLoss}, ${Math.round(lossRatio * 100)}%). Likely incomplete API response.`);
-                      return prev;
-                    }
-                    return incoming;
-                  });
-                }
+                // What the sync changed, applied to the Collection as it is
+                // now (#1816).
+                applySyncChanges(result.changes, { since: syncSince });
                 // Reload playlists to pick up what the sync pulled (and any
                 // conflict it flagged)
                 if (settings.syncPlaylists) {
@@ -4704,12 +4688,12 @@ const Parachord = () => {
 
               // Push locally-added collection items to this provider
               try {
+                // The marks go on the Collection as it is when the push
+                // answers, not on the copy loaded here (#1816).
                 const collection = await window.electron.collection.load();
-                const collectionChanged = await pushCollectionToProvider(collection, providerId, settings);
-
-                if (collectionChanged) {
-                  await window.electron.collection.save(collection);
-                  setCollectionData(collection);
+                const loaded = structuredClone(collection);
+                if (await pushCollectionToProvider(collection, providerId, settings)) {
+                  applySyncChanges(collectionChanges(loaded, collection), { guard: false });
                 }
               } catch (err) {
                 console.warn(`[Sync] Background collection push failed for ${providerId}:`, err.message);
@@ -5534,6 +5518,34 @@ const Parachord = () => {
   const showToastRef = useRef(null);
   const showConfirmDialogRef = useRef(null);
   const saveCollectionRef = useRef(null);
+  // A library sync's changes (#1816, sync-engine/collection-changes.js),
+  // applied to the Collection as it is on screen. Main has already applied the
+  // same changes to collection.json, so this saves only when the app saved
+  // something itself since `since` (collectionSaveCount() taken when the sync
+  // started): such a save wrote the screen's copy without the sync's changes.
+  // Saving every time would rotate the three backups (#758) on every
+  // background sync, since nearly every sync moves some row's syncedAt.
+  // Anything saved while the sync ran stays: the sync never replaces the
+  // Collection. With `guard`, a result that would drop more than 50 songs and
+  // 10% of them isn't shown (likely an incomplete answer from the service).
+  // Stable, so the background sync's closure and the sync dialog can hold it.
+  const collectionSaveCountRef = useRef(0);
+  const collectionSaveCount = useCallback(() => collectionSaveCountRef.current, []);
+  const applySyncChanges = useCallback((changes, { guard = true, since } = {}) => {
+    if (!changes) return;
+    setCollectionData(prev => {
+      const { collection: next, changed } = applyCollectionChanges(prev, changes);
+      if (!changed) return prev;
+      const netLoss = (prev.tracks?.length || 0) - (next.tracks?.length || 0);
+      const lossRatio = prev.tracks?.length > 0 ? netLoss / prev.tracks.length : 0;
+      if (guard && netLoss > 50 && lossRatio > 0.1) {
+        console.warn(`[Sync] Skipping UI update: sync result has ${next.tracks.length} tracks vs current ${prev.tracks?.length || 0} (net loss ${netLoss}, ${Math.round(lossRatio * 100)}%). Likely incomplete API response.`);
+        return prev;
+      }
+      if (since == null || collectionSaveCountRef.current !== since) saveCollectionRef.current?.(next);
+      return next;
+    });
+  }, []);
   const confirmAsyncRef = useRef(null);
   const enrichTrackWithMbidRef = useRef(null);
   const fetchArtworkViaMbidRef = useRef(null);
@@ -9942,6 +9954,7 @@ const Parachord = () => {
     // Wizard "Sync Now" is explicit user intent — bypass the per-cycle
     // playlist staggering (parachord#800) so every selected playlist is
     // visited in this one run rather than spread over 4-5 background cycles.
+    const syncSince = collectionSaveCount();
     const result = await window.electron.sync.start(providerId, {
       settings: {
         ...settings,
@@ -9951,19 +9964,9 @@ const Parachord = () => {
     });
 
     if (result.success) {
-      // Use the collection directly from the sync result (already saved to disk)
-      // This ensures UI updates immediately with the exact data that was synced
-      if (result.collection) {
-        console.log(`[Sync] Updating UI with synced collection: ${result.collection.tracks?.length || 0} tracks, ${result.collection.albums?.length || 0} albums, ${result.collection.artists?.length || 0} artists`);
-        // Create a new object reference to ensure React detects the change
-        setCollectionData({
-          tracks: result.collection.tracks || [],
-          albums: result.collection.albums || [],
-          artists: result.collection.artists || []
-        });
-      }
-      // When collection is null, sync succeeded but nothing meaningful changed
-      // (only syncedAt timestamps updated). Current UI state is already correct.
+      // What the sync changed, applied to the Collection as it is now
+      // (#1816). A sync the user started shows its result whatever it drops.
+      applySyncChanges(result.changes, { guard: false, since: syncSince });
 
       // Reload playlists if they were synced
       if (settings.syncPlaylists && selectedPlaylists.length > 0) {
@@ -10245,12 +10248,12 @@ const Parachord = () => {
 
         // Push locally-added collection items to this provider
         try {
+          // The marks go on the Collection as it is when the push answers,
+          // not on the copy loaded here (#1816).
           const collection = await window.electron.collection.load();
-          const collectionChanged = await pushCollectionToProvider(collection, providerId, settings);
-
-          if (collectionChanged) {
-            await window.electron.collection.save(collection);
-            setCollectionData(collection);
+          const loaded = structuredClone(collection);
+          if (await pushCollectionToProvider(collection, providerId, settings)) {
+            applySyncChanges(collectionChanges(loaded, collection), { guard: false });
           }
         } catch (err) {
           console.warn(`[Sync] Collection push failed after manual sync:`, err.message);
@@ -13817,6 +13820,7 @@ ${trackListXml}
       return false;
     }
 
+    collectionSaveCountRef.current++;
     try {
       const result = await window.electron.collection.save(newData);
       if (!result?.success) {
@@ -34166,23 +34170,9 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
               console.log('[Sync] Apple Music re-authenticated with sync enabled, triggering immediate sync');
               // Re-auth catch-up — user just reconnected, treat as full sync
               // so they don't have to wait 4-5 background cycles (parachord#800).
+              const syncSince = collectionSaveCount();
               window.electron.sync.start('applemusic', { settings: syncSettings.applemusic, fullSync: true }).then(result => {
-                if (result?.success && result.collection) {
-                  const incoming = {
-                    tracks: result.collection.tracks || [],
-                    albums: result.collection.albums || [],
-                    artists: result.collection.artists || []
-                  };
-                  setCollectionData(prev => {
-                    const netLoss = (prev.tracks?.length || 0) - incoming.tracks.length;
-                    const lossRatio = prev.tracks?.length > 0 ? netLoss / prev.tracks.length : 0;
-                    if (netLoss > 50 && lossRatio > 0.1) {
-                      console.warn(`[Sync] Skipping UI update after re-auth: likely incomplete API response`);
-                      return prev;
-                    }
-                    return incoming;
-                  });
-                }
+                if (result?.success) applySyncChanges(result.changes, { since: syncSince });
               }).catch(err => console.error('[Sync] Post-auth Apple Music sync failed:', err));
             }
           }).catch(() => {});
@@ -34629,23 +34619,9 @@ useEffect(() => {
             console.log('[Sync] Spotify re-authenticated with sync enabled, triggering immediate sync');
             // Re-auth catch-up — user just reconnected, treat as full sync
             // (parachord#800).
+            const syncSince = collectionSaveCount();
             window.electron.sync.start('spotify', { settings: syncSettings.spotify, fullSync: true }).then(result => {
-              if (result?.success && result.collection) {
-                const incoming = {
-                  tracks: result.collection.tracks || [],
-                  albums: result.collection.albums || [],
-                  artists: result.collection.artists || []
-                };
-                setCollectionData(prev => {
-                  const netLoss = (prev.tracks?.length || 0) - incoming.tracks.length;
-                  const lossRatio = prev.tracks?.length > 0 ? netLoss / prev.tracks.length : 0;
-                  if (netLoss > 50 && lossRatio > 0.1) {
-                    console.warn(`[Sync] Skipping UI update after re-auth: likely incomplete API response`);
-                    return prev;
-                  }
-                  return incoming;
-                });
-              }
+              if (result?.success) applySyncChanges(result.changes, { since: syncSince });
             }).catch(err => console.error('[Sync] Post-auth sync failed:', err));
           }
         }).catch(() => {});
@@ -37062,7 +37038,8 @@ useEffect(() => {
     // SyncStatusDialog (components/sync-status-dialog.js), a memo'd dialog.
     syncStatusModal.open && React.createElement(SyncStatusDialog, {
       resolverSyncSettings,
-      setCollectionData,
+      applySyncChanges,
+      collectionSaveCount,
       setPlaylists,
       setSettingsTab,
       setSyncStatusModal,

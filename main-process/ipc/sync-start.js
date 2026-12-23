@@ -16,7 +16,8 @@
 // getGeneratedMusicKitToken() (the token cluster stays in main.js). Everything
 // else moved verbatim.
 //
-// Tombstones is imported directly (pure sync-engine module); writeCollectionAtomic
+// Tombstones is imported directly (pure sync-engine module); the
+// collection.json writer (updateCollectionFile, main-process/collection-file.js)
 // is injected (shared with other main.js callers). Tests drive the handlers
 // with fakes (tests/main-process/sync-start-ipc.test.js).
 
@@ -29,6 +30,7 @@ const { remoteUpdateAction, hasRealLocalEdits, applyPulledTracks, keepEditsMadeD
 const { stableCreatedAt } = require('../../sync-engine/created-at');
 const { planPlaylistCycle } = require('../../sync-engine/playlist-cycle');
 const { findCopyOwner, copiesToMark } = require('../../sync-engine/playlist-copies');
+const { collectionChanges, applyCollectionChanges, countChanges } = require('../../sync-engine/collection-changes');
 
 // The most copies sync:start marks with their source in one sync (#1707).
 const MARK_COPIES_PER_SYNC = 10;
@@ -40,7 +42,7 @@ function registerSyncStartIpc({
   app,
   ensureValidSpotifyToken,
   getGeneratedMusicKitToken,
-  writeCollectionAtomic,
+  updateCollectionFile,
   getSyncLinks,
   setSyncLink = () => {},
   legacyPlaylistSyncEnabled,
@@ -245,10 +247,22 @@ ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
     // Build a "save-partial-and-return" helper that runs collection.json
     // write + lastSyncAt bump + result construction. Called from every
     // cancellation point so partial progress is durable.
+    // What the sync changed, applied to collection.json as it is now, not
+    // written over it (#1816): anything saved while the sync ran stays.
+    // `readCollection` is what the sync read; the renderer gets the same
+    // changes and applies them to what's on screen.
+    const saveSyncResult = async (collectionState) => {
+      const changes = collectionChanges(readCollection, collectionState);
+      await updateCollectionFile(collectionPath, current =>
+        (current ? applyCollectionChanges(current, changes).collection : collectionState));
+      return countChanges(changes) > 0 ? changes : null;
+    };
+
     const finalizeCancelled = async (collectionState, resultsState) => {
+      let changes = null;
       try {
         sendProgress({ phase: 'cancelled', message: 'Sync cancelled' });
-        await writeCollectionAtomic(collectionPath, collectionState);
+        changes = await saveSyncResult(collectionState);
       } catch (err) {
         console.warn(`[Sync] Cancellation save failed for ${providerId}:`, err.message);
       }
@@ -261,21 +275,21 @@ ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
         lastSyncAt: Date.now()
       };
       store.set('resolver_sync_settings', partialSyncSettings);
-      const hasChanges = Object.values(resultsState).some(r =>
-        r && ((r.added || 0) > 0 || (r.removed || 0) > 0 || (r.updated || 0) > 0 || (r.merged || 0) > 0)
-      );
       console.log(`[Sync] ${providerId} cancelled — partial progress saved`);
       return {
         success: true,
         cancelled: true,
         results: resultsState,
-        collection: hasChanges ? collectionState : null
+        changes
       };
     };
     let collection;
+    let readCollection = { tracks: [], albums: [], artists: [] };
     try {
       const content = await fsPromises.readFile(collectionPath, 'utf8');
       collection = JSON.parse(content);
+      // A second copy: the engine's merge may change the rows it's given.
+      readCollection = JSON.parse(content);
       console.log(`[Sync] Loaded collection: ${collection.tracks?.length || 0} tracks, ${collection.albums?.length || 0} albums, ${collection.artists?.length || 0} artists`);
     } catch {
       collection = { tracks: [], albums: [], artists: [] };
@@ -973,7 +987,7 @@ ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
     // Save collection
     sendProgress({ phase: 'saving', message: 'Saving collection...' });
     console.log(`[Sync] Saving collection: ${collection.tracks?.length || 0} tracks, ${collection.albums?.length || 0} albums, ${collection.artists?.length || 0} artists`);
-    await writeCollectionAtomic(collectionPath, collection);
+    const changes = await saveSyncResult(collection);
 
     // Update sync settings with last sync time
     const syncSettings = store.get('resolver_sync_settings') || {};
@@ -985,15 +999,11 @@ ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
 
     sendProgress({ phase: 'complete', message: 'Sync complete!' });
 
-    // Only send the full collection back to the renderer if there were
-    // meaningful changes (adds, removes, updates). For no-op syncs where
-    // everything is unchanged, skip the expensive IPC serialisation of
-    // the entire collection — the data is already saved to disk above.
-    const hasChanges = Object.values(results).some(r =>
-      r && ((r.added || 0) > 0 || (r.removed || 0) > 0 || (r.updated || 0) > 0 || (r.merged || 0) > 0)
-    );
-
-    return { success: true, results, collection: hasChanges ? collection : null };
+    // The renderer gets what changed, not the whole collection (#1816): it
+    // applies the changes to what's on screen, which can hold saves made
+    // since the sync read the file. null when nothing changed, not even a
+    // row's syncedAt.
+    return { success: true, results, changes };
   } catch (error) {
     console.error(`❌ Sync error for ${providerId}:`, error);
     sendProgress({ phase: 'error', message: error.message });
