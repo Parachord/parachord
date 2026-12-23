@@ -296,15 +296,18 @@ ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
       console.log('[Sync] No existing collection, starting fresh');
     }
 
-    // Tombstone filter (parachord#864) — drops remote tracks the user
-    // previously removed from Collection, so the diff doesn't see them
-    // as toAdd and silently undo the removal. Each filter hit also
-    // re-arms the tombstone's TTL inside the helper. Only wired for
-    // tracks today (album-level tombstones tracked separately).
-    const filterTrackTombstones = (remoteItems) => {
-      const { filtered, dropped } = Tombstones.filterRemoteByTombstones(store, remoteItems, providerId);
+    // Tombstone filter (parachord#864; albums and artists #1815) — drops
+    // remote items the user previously removed from Collection, so the diff
+    // doesn't see them as toAdd and silently undo the removal. Each filter
+    // hit also re-arms the tombstone's TTL inside the helper. Matches the
+    // provider's own id too (nativeIdKey): removals are tombstoned by it, and
+    // Apple Music's externalId is a library id, not that catalog id.
+    const tombstoneFilter = (kind) => (remoteItems) => {
+      const { filtered, dropped } = Tombstones.forKind(kind).filterRemoteByTombstones(
+        store, remoteItems, providerId, Date.now(), { nativeIdKey: provider.nativeIdKey }
+      );
       if (dropped > 0) {
-        console.log(`[Sync] Tombstone filter dropped ${dropped} re-import attempt(s) for ${providerId}`);
+        console.log(`[Sync] Tombstone filter dropped ${dropped} re-import attempt(s) of ${kind} for ${providerId}`);
       }
       return filtered;
     };
@@ -321,7 +324,7 @@ ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
         (p) => sendProgress({ phase: 'fetching', type: 'tracks', ...p }),
         refreshToken,
         isCancelled,  // parachord#820: poll between paginated pages
-        { filterRemote: filterTrackTombstones }  // parachord#864
+        { filterRemote: tombstoneFilter('tracks') }  // parachord#864
       );
       console.log(`[Sync] Track sync complete. Output: ${trackResult.data.length} tracks. Stats:`, trackResult.stats);
       collection.tracks = trackResult.data;
@@ -343,7 +346,8 @@ ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
         collection.albums || [],
         (p) => sendProgress({ phase: 'fetching', type: 'albums', ...p }),
         refreshToken,
-        isCancelled
+        isCancelled,
+        { filterRemote: tombstoneFilter('albums') }  // #1815
       );
       console.log(`[Sync] Album sync complete. Output: ${albumResult.data.length} albums. Stats:`, albumResult.stats);
       collection.albums = albumResult.data;
@@ -365,7 +369,8 @@ ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
         collection.artists || [],
         (p) => sendProgress({ phase: 'fetching', type: 'artists', ...p }),
         refreshToken,
-        isCancelled
+        isCancelled,
+        { filterRemote: tombstoneFilter('artists') }  // #1815
       );
       console.log(`[Sync] Artist sync complete. Output: ${artistResult.data.length} artists. Stats:`, artistResult.stats);
       collection.artists = artistResult.data;

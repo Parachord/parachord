@@ -140,7 +140,33 @@ function markPushed(item, providerId, at) {
   return { ...item, syncSources: { ...item.syncSources, [providerId]: { addedAt: item.addedAt, syncedAt: at } } };
 }
 
+// Every provider id on the rows, for tombstones (#1815):
+// [{ providerId, externalId }], each pair once. Both the row's own id and the
+// one on its source there, when they differ, and for every provider with a
+// nativeIdKey whatever its sync settings: a removal made while a sync is
+// paused or a kind switched off must still hold when it's turned back on.
+function serviceIdEntries(rows, providers) {
+  const entries = [];
+  const seen = new Set();
+  for (const row of rows || []) {
+    if (!row) continue;
+    for (const provider of providers || []) {
+      const key = provider && provider.nativeIdKey;
+      if (!key) continue;
+      for (const id of [row[key], row.sources && row.sources[provider.id] && row.sources[provider.id][key]]) {
+        if (typeof id !== 'string' || id.length === 0) continue;
+        const k = `${provider.id}\u0000${id}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        entries.push({ providerId: provider.id, externalId: id });
+      }
+    }
+  }
+  return entries;
+}
+
 module.exports = {
   nativeIdOf, syncedKinds, collectionPushPlan, pushCollection,
   CALLS, manualSyncSources, nativeIdFields, immediateTargets, markPushed,
+  serviceIdEntries,
 };

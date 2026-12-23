@@ -6500,7 +6500,8 @@ function bootstrapNwayPlaylistState() {
 }
 bootstrapNwayPlaylistState();
 
-// Prune expired track tombstones at app start (parachord#864). One-shot
+// Prune expired tombstones at app start (tracks parachord#864, albums and
+// artists #1815). One-shot
 // per launch; entries older than TOMBSTONE_TTL_MS (365 days) are
 // dropped. Tombstones get re-armed every time the sync filter sees the
 // remote still has the track, so this only catches "user removed,
@@ -6512,7 +6513,7 @@ bootstrapNwayPlaylistState();
 // 'Tombstones' before initialization" and nothing was ever pruned.
 const Tombstones = require('./sync-engine/tombstones');
 try {
-  const pruned = Tombstones.pruneExpired(store);
+  const pruned = Tombstones.pruneAllExpired(store);
   if (pruned > 0) console.log(`[Tombstones] Pruned ${pruned} expired entries at startup`);
 } catch (err) {
   console.warn('[Tombstones] Prune failed (non-fatal):', err.message);

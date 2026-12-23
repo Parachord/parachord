@@ -437,7 +437,8 @@ describe('app.js wiring', () => {
   test('removing an album removes every saved copy savedAlbumIdsFor names, each the old way', () => {
     const body = fnBody('removeAlbumFromCollection');
     expect(body).toMatch(/const matchIds = new Set\(savedAlbumIdsFor\(album, prev\.albums\)\);/);
-    expect(body).toMatch(/removeFromSyncProviders\('albums', prev\.albums\.filter\(a => matchIds\.has\(a\.id\)\), album\.title\)/);
+    expect(body).toMatch(/const removedRows = prev\.albums\.filter\(a => matchIds\.has\(a\.id\)\);/);
+    expect(body).toMatch(/removeFromSyncProviders\('albums', removedRows, album\.title\)/);
     expect(body).toMatch(/const newAlbums = prev\.albums\.filter\(a => !matchIds\.has\(a\.id\)\);/);
   });
 
