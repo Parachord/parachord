@@ -29,6 +29,7 @@
 
 - **Albums and artists you save reach Spotify and Apple Music more reliably.** Saving an album or following an artist often never reached your synced services, because Parachord didn't keep that service's ID for it. Removing a song now also removes it from Spotify when Parachord had added it there. Saves and removals also follow your choice, for each service, of whether to sync songs, albums and artists.
 - **What you change while your library syncs is kept.** Saving, hearting or removing something while your library was syncing with Spotify or Apple Music could be undone when the sync finished: a song you hearted disappeared, or one you removed came back. Changes made during a sync now stay.
+- **Albums and artists you remove stay removed.** Removing an album or an artist from your Collection could be undone by the next sync when Spotify or Apple Music still had it: Apple Music can't remove albums, and a removal made while sync was paused or offline never reached Spotify. Songs you removed from Apple Music could come back the same way. They now stay removed until you save them again.
 - **A song you saved shows as saved from its other release too.** Save a song from the album and the heart now stays on when the single plays, and the other way round. Parachord checks that it's the same recording first, so a live take or a shorter edit still counts as its own song. If you have both copies saved, clicking the heart removes both.
 
 ## Playlists
