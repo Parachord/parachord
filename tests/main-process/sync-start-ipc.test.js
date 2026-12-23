@@ -874,3 +874,32 @@ describe('sync:start keeps what was saved while it ran (#1816)', () => {
     expect(disk.tracks[0]).toEqual({ ...patched, syncSources: { ...patched.syncSources, listenbrainz: { addedAt: 1, syncedAt: 2 } } });
   });
 });
+
+describe('sync:start drops removed albums and artists (#1815)', () => {
+  const LB_STORE = { 'scrobbler-config-listenbrainz': { userToken: 'LB-TOK' } };
+
+  test('each kind filters through its own tombstones, matching the provider\'s own id', async () => {
+    const now = Date.now();
+    const h = makeHarness({
+      provider: { nativeIdKey: 'appleMusicId' },
+      storeData: {
+        ...LB_STORE,
+        removed_track_tombstones: { listenbrainz: { 'song-cat': { removedAt: now } } },
+        removed_album_tombstones: { listenbrainz: { 'album-cat': { removedAt: now } } },
+        removed_artist_tombstones: { listenbrainz: { 'artist-1': { removedAt: now } } },
+      },
+    });
+    await h.handlers.get('sync:start')(h.event, 'listenbrainz', {});
+    const filterFor = (type) => h.calls.syncDataType.find(args => args[2] === type)[7].filterRemote;
+
+    // A library id as externalId, the catalog id under nativeIdKey (Apple Music).
+    expect(filterFor('albums')([
+      { externalId: 'l.lib', appleMusicId: 'album-cat', title: 'Album A' },
+      { externalId: 'l.lib2', appleMusicId: 'album-other', title: 'Album B' },
+    ]).map(a => a.title)).toEqual(['Album B']);
+    expect(filterFor('artists')([{ externalId: 'artist-1' }, { externalId: 'artist-2' }]).map(a => a.externalId)).toEqual(['artist-2']);
+    expect(filterFor('tracks')([{ externalId: 'i.lib', appleMusicId: 'song-cat' }])).toEqual([]);
+    // An album id in the songs' tombstones drops no album: the kinds are apart.
+    expect(filterFor('albums')([{ externalId: 'song-cat' }])).toHaveLength(1);
+  });
+});

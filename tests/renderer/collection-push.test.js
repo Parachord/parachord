@@ -12,7 +12,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { nativeIdOf, collectionPushPlan, pushCollection, syncedKinds } = require('../../src/renderer/lib/collection-push');
+const { nativeIdOf, collectionPushPlan, pushCollection, syncedKinds, serviceIdEntries } = require('../../src/renderer/lib/collection-push');
 
 const ROOT = path.join(__dirname, '../..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
@@ -305,5 +305,40 @@ describe('a save of something already saved (#1814)', () => {
   test('a patch that changes nothing writes nothing', () => {
     expect(body('patchCollectionRow')).toMatch(/if \(patched === rows\[index\]\) return prev;/);
     expect(body('saveToSyncProviders')).toMatch(/return missing\.length === 0 \? row : \{ \.\.\.ids, \.\.\.row \};/);
+  });
+});
+
+describe('serviceIdEntries (#1815)', () => {
+  const providers = [
+    { id: 'spotify', nativeIdKey: 'spotifyId' },
+    { id: 'applemusic', nativeIdKey: 'appleMusicId' },
+    { id: 'listenbrainz', nativeIdKey: null },
+  ];
+
+  test('every provider id on the rows, own and on the source, each pair once', () => {
+    expect(serviceIdEntries([
+      { spotifyId: 'sp-1', sources: { spotify: { spotifyId: 'sp-1' }, applemusic: { appleMusicId: 'am-2' } }, appleMusicId: 'am-1' },
+      { spotifyId: 'sp-1' },
+    ], providers)).toEqual([
+      { providerId: 'spotify', externalId: 'sp-1' },
+      { providerId: 'applemusic', externalId: 'am-1' },
+      { providerId: 'applemusic', externalId: 'am-2' },
+    ]);
+  });
+
+  test('nothing for a row with no ids, a provider with no nativeIdKey, or no providers yet', () => {
+    expect(serviceIdEntries([{ title: 'Album A' }], providers)).toEqual([]);
+    expect(serviceIdEntries([{ spotifyId: 'sp-1' }], null)).toEqual([]);
+    expect(serviceIdEntries([null, { spotifyId: '' }], providers)).toEqual([]);
+  });
+
+  test('the renderer writes album and artist tombstones before asking the services, and clears them on a save', () => {
+    const app = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'renderer', 'app.js'), 'utf8');
+    expect(app).toMatch(/writeRowTombstones\('albums', removedRows\);\s*removeFromSyncProviders\('albums', removedRows, album\.title\);/);
+    expect(app).toMatch(/writeRowTombstones\('artists', \[existingArtist\]\);\s*removeFromSyncProviders\('artists', \[existingArtist\], artist\.name\);/);
+    expect(app).toMatch(/writeRowTombstones\('albums', \[album\], \{ clear: true \}\);[\s\S]{0,200}saveToSyncProviders\('albums', album, albumId, album\.title\);/);
+    expect(app).toMatch(/writeRowTombstones\('artists', \[artist\], \{ clear: true \}\);[\s\S]{0,200}saveToSyncProviders\('artists', artist, artistId, artist\.name\);/);
+    const helper = app.slice(app.indexOf('const writeRowTombstones = useCallback('));
+    expect(helper.slice(0, helper.indexOf('}, []);'))).toMatch(/serviceIdEntries\(rows, await syncProviderList\(\)\)[\s\S]*api\.clearBatch\(entries, kind\) : api\.addBatch\(entries, kind\)/);
   });
 });

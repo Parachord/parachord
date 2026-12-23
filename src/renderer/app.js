@@ -1298,7 +1298,7 @@ const { normalizeForId, generateTrackId, generateAlbumId, generateArtistId, isPl
 // the run (runLoveImport) lives in hooks/use-loves.js.
 const LoveImport = require('./lib/love-import');
 const { collectionChanges, applyCollectionChanges } = require('../../sync-engine/collection-changes');
-const { pushCollection, syncedKinds, CALLS: COLLECTION_CALLS, manualSyncSources, nativeIdFields, immediateTargets, markPushed } = require('./lib/collection-push');
+const { pushCollection, syncedKinds, CALLS: COLLECTION_CALLS, manualSyncSources, nativeIdFields, immediateTargets, markPushed, serviceIdEntries } = require('./lib/collection-push');
 const { usePluginLibraries } = require('./hooks/use-plugin-libraries');
 const { useRecentContexts } = require('./hooks/use-recent-contexts');
 const { albumRunsFromListens, runsToLookUp, albumEntryFromListens } = require('./lib/listened-albums');
@@ -14118,6 +14118,26 @@ ${trackListXml}
     }
   }, []);
 
+  // Album and artist tombstones (#1815; songs write theirs through
+  // deriveTombstoneEntries): removing one writes a tombstone for every
+  // service id on the removed rows, whatever the sync settings, so the next
+  // sync doesn't bring back what the service didn't remove (Apple Music
+  // can't unsave an album; a paused, offline or signed-out service is never
+  // asked). Saving it here again clears them (`clear`). Called before the
+  // service is asked, as a song's removal is.
+  const writeRowTombstones = useCallback(async (kind, rows, { clear = false } = {}) => {
+    const api = window.electron?.tombstones;
+    if (!api || !rows?.length) return;
+    const entries = serviceIdEntries(rows, await syncProviderList());
+    if (entries.length === 0) return;
+    (clear ? api.clearBatch(entries, kind) : api.addBatch(entries, kind))
+      .then(r => {
+        const n = clear ? r?.cleared : r?.written;
+        if (n > 0) console.log(`[Tombstones] ${clear ? 'Cleared' : 'Wrote'} ${n} ${kind} entries`);
+      })
+      .catch(err => console.warn(`[Tombstones] ${kind} ${clear ? 'clearBatch' : 'addBatch'} failed:`, err?.message || err));
+  }, []);
+
   const addTrackToCollection = useCallback((track) => {
     const trackId = generateTrackId(track.artist, track.title, track.album);
 
@@ -14293,10 +14313,12 @@ ${trackListXml}
       return newData;
     });
 
+    // Saved again here: a removal's tombstones no longer hold (#1815).
+    writeRowTombstones('albums', [album], { clear: true });
     // Push to connected sync providers (fire-and-forget, #1813); keeps the
     // album's service ids on the row.
     saveToSyncProviders('albums', album, albumId, album.title);
-  }, [saveCollection, showToast, showSidebarBadge, saveToSyncProviders]);
+  }, [saveCollection, showToast, showSidebarBadge, saveToSyncProviders, writeRowTombstones]);
 
   // Update album track count in collection (used when release data is loaded)
   const updateCollectionAlbumTrackCount = useCallback((artistName, albumTitle, trackCount) => {
@@ -14430,10 +14452,12 @@ ${trackListXml}
       return newData;
     });
 
+    // Followed again here: a removal's tombstones no longer hold (#1815).
+    writeRowTombstones('artists', [artist], { clear: true });
     // Push to connected sync providers (fire-and-forget, #1813). A provider
     // that can't follow artists (Apple Music) doesn't sync the kind.
     saveToSyncProviders('artists', artist, artistId, artist.name);
-  }, [saveCollection, showToast, showSidebarBadge, saveToSyncProviders]);
+  }, [saveCollection, showToast, showSidebarBadge, saveToSyncProviders, writeRowTombstones]);
 
   // Remove album from collection
   const removeAlbumFromCollection = useCallback((album) => {
@@ -14459,10 +14483,13 @@ ${trackListXml}
         return prev;
       }
 
-      // Remove from connected sync providers (#1813): only while a service's
-      // sync is on and its albums switched on, by its id on the row or on
-      // the row's source there.
-      removeFromSyncProviders('albums', prev.albums.filter(a => matchIds.has(a.id)), album.title);
+      // Tombstones first, so the next sync can't bring them back (#1815);
+      // then remove from connected sync providers (#1813): only while a
+      // service's sync is on and its albums switched on, by its id on the
+      // row or on the row's source there.
+      const removedRows = prev.albums.filter(a => matchIds.has(a.id));
+      writeRowTombstones('albums', removedRows);
+      removeFromSyncProviders('albums', removedRows, album.title);
 
       const newAlbums = prev.albums.filter(a => !matchIds.has(a.id));
       const newData = { ...prev, albums: newAlbums };
@@ -14470,7 +14497,7 @@ ${trackListXml}
       showToast(`Removed ${album.title} from Collection`);
       return newData;
     });
-  }, [saveCollection, showToast, removeFromSyncProviders]);
+  }, [saveCollection, showToast, removeFromSyncProviders, writeRowTombstones]);
 
   // Remove artist from collection
   const removeArtistFromCollection = useCallback((artist) => {
@@ -14485,9 +14512,10 @@ ${trackListXml}
 
       const existingArtist = prev.artists[existingIndex];
 
-      // Remove from connected sync providers (#1813): only while a service's
-      // sync is on and its artists switched on, by its id on the row or on
-      // the row's source there.
+      // Tombstones first (#1815), then remove from connected sync providers
+      // (#1813): only while a service's sync is on and its artists switched
+      // on, by its id on the row or on the row's source there.
+      writeRowTombstones('artists', [existingArtist]);
       removeFromSyncProviders('artists', [existingArtist], artist.name);
 
       const newArtists = prev.artists.filter(a => a.id !== artistId);
@@ -14496,7 +14524,7 @@ ${trackListXml}
       showToast(`Removed ${artist.name} from Collection`);
       return newData;
     });
-  }, [saveCollection, showToast, removeFromSyncProviders]);
+  }, [saveCollection, showToast, removeFromSyncProviders, writeRowTombstones]);
 
   // Listen for track/playlist context menu actions
   useEffect(() => {

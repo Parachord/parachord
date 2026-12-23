@@ -908,34 +908,42 @@ ipcMain.handle('sync:save-albums', async (event, providerId, albumIds) => {
   }
 });
 
-// ── Track tombstones (parachord#864) ─────────────────────────────
+// ── Tombstones (tracks parachord#864; albums and artists #1815) ──
 //
-// Renderer-side `removeTrackFromCollection` writes tombstones for
-// every (providerId, externalId) on the removed track. Renderer-side
-// `addTrackToCollection` clears them when the user re-adds a track.
-// `sync:start` filters remote items against the tombstone list before
-// diffing. App start runs `pruneExpired` once.
+// Renderer-side removals write tombstones for every (providerId,
+// externalId) on the removed rows; re-adding clears them. `sync:start`
+// filters remote items against the list for their kind before diffing.
+// App start prunes every kind once. `kind` is 'tracks' (the default, so
+// #864's callers are unchanged), 'albums' or 'artists'; anything else is
+// refused rather than written under another kind's key.
 
-ipcMain.handle('sync:tombstones:add-batch', async (event, entries) => {
+const tombstonesFor = (kind = 'tracks') => {
+  const t = Tombstones.forKind(kind);
+  if (!t) throw new Error(`Unknown tombstone kind: ${kind}`);
+  return t;
+};
+
+ipcMain.handle('sync:tombstones:add-batch', async (event, entries, kind) => {
   try {
-    const written = Tombstones.addTombstones(store, entries);
+    const written = tombstonesFor(kind).addTombstones(store, entries);
     return { success: true, written };
   } catch (err) {
     return { success: false, error: err.message };
   }
 });
 
-ipcMain.handle('sync:tombstones:clear-batch', async (event, entries) => {
+ipcMain.handle('sync:tombstones:clear-batch', async (event, entries, kind) => {
   try {
-    const cleared = Tombstones.clearTombstones(store, entries);
+    const cleared = tombstonesFor(kind).clearTombstones(store, entries);
     return { success: true, cleared };
   } catch (err) {
     return { success: false, error: err.message };
   }
 });
 
-ipcMain.handle('sync:tombstones:list', async () => {
-  return store.get(Tombstones.TOMBSTONE_KEY) || {};
+ipcMain.handle('sync:tombstones:list', async (event, kind) => {
+  const t = Tombstones.forKind(kind || 'tracks');
+  return t ? (store.get(t.key) || {}) : {};
 });
 
 // Remove tracks from sync provider library

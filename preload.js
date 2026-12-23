@@ -513,9 +513,10 @@ contextBridge.exposeInMainWorld('electron', {
   // a track whose remote-remove failed silently (or for AM, was never
   // attempted). Keyed by (providerId, externalId).
   tombstones: {
-    addBatch: (entries) => ipcRenderer.invoke('sync:tombstones:add-batch', entries),
-    clearBatch: (entries) => ipcRenderer.invoke('sync:tombstones:clear-batch', entries),
-    list: () => ipcRenderer.invoke('sync:tombstones:list')
+    // kind: 'tracks' (default), 'albums' or 'artists' (#1815)
+    addBatch: (entries, kind) => ipcRenderer.invoke('sync:tombstones:add-batch', entries, kind),
+    clearBatch: (entries, kind) => ipcRenderer.invoke('sync:tombstones:clear-batch', entries, kind),
+    list: (kind) => ipcRenderer.invoke('sync:tombstones:list', kind)
   },
 
   // Bandcamp's hidden embed, driven from main (main-process/ipc/bandcamp-embed.js)

@@ -16,7 +16,7 @@ const main = fs.readFileSync(path.join(__dirname, '..', '..', 'main.js'), 'utf8'
 describe('startup tombstone prune', () => {
   test('Tombstones is required before the top-level prune call', () => {
     const requireAt = main.indexOf("const Tombstones = require('./sync-engine/tombstones')");
-    const pruneAt = main.indexOf('Tombstones.pruneExpired(store)');
+    const pruneAt = main.indexOf('Tombstones.pruneAllExpired(store)');
     expect(requireAt).toBeGreaterThan(-1);
     expect(pruneAt).toBeGreaterThan(-1);
     expect(requireAt).toBeLessThan(pruneAt);

@@ -253,6 +253,21 @@ describe('sync-playlists IPC surface', () => {
     expect(await handlers.get('sync:tombstones:list')()).toEqual({});
   });
 
+  test('the tombstone IPC keeps each kind under its own key and refuses an unknown one (#1815)', async () => {
+    const { handlers, store } = makeHarness();
+    const entry = [{ providerId: 'spotify', externalId: 'x-1' }];
+    await expect(handlers.get('sync:tombstones:add-batch')(null, entry, 'albums')).resolves.toMatchObject({ success: true, written: 1 });
+    await expect(handlers.get('sync:tombstones:add-batch')(null, entry, 'artists')).resolves.toMatchObject({ success: true, written: 1 });
+    expect(await handlers.get('sync:tombstones:list')()).toEqual({});
+    expect(Object.keys((await handlers.get('sync:tombstones:list')(null, 'albums')).spotify)).toEqual(['x-1']);
+    await expect(handlers.get('sync:tombstones:clear-batch')(null, entry, 'albums')).resolves.toMatchObject({ success: true, cleared: 1 });
+    expect(await handlers.get('sync:tombstones:list')(null, 'albums')).toEqual({});
+    expect(Object.keys((await handlers.get('sync:tombstones:list')(null, 'artists')).spotify)).toEqual(['x-1']);
+    await expect(handlers.get('sync:tombstones:add-batch')(null, entry, 'playlists')).resolves.toMatchObject({ success: false });
+    expect(await handlers.get('sync:tombstones:list')(null, 'playlists')).toEqual({});
+    expect(store.data.removed_track_tombstones).toBeUndefined();
+  });
+
   test('sync:unfollow-artists gates on capability and delegates with the resolved token', async () => {
     const ok = makeHarness({ storeData: LB_STORE });
     await expect(ok.handlers.get('sync:unfollow-artists')(null, 'listenbrainz', ['a1'])).resolves.toEqual({ success: true, unfollowed: [] });
