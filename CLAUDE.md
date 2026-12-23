@@ -241,7 +241,7 @@ node scripts/release-notes-section.js vX.Y.Z | gh release edit vX.Y.Z --notes-fi
 
 It prints the version's `RELEASE_NOTES.md` section without its `# Parachord vX.Y.Z` heading (the release's title is the tag).
 
-PRs and `main` build Mac on Apple Silicon; the Intel build runs only on tags and manual runs (`build.yml`). PRs skipped Mac from 2026-11-04 to 2026-11-11 while hosted Mac runners were short (#1252, #1251). A job that never gets a runner during a Mac shortage is retried up to 3 times by `rerun-unacquired.yml`, on PRs, `main` and tags.
+`main`, tags and manual runs build Mac on Apple Silicon; the Intel build runs only on tags and manual runs (`build.yml`). **A PR builds Mac only when it changes what the Mac build packages or signs** (`scripts/mac-build-needed.js`'s `MAC_BUILD_PATHS`: `build.yml`, `package.json` and its lock, `build/`, `native/`, `resources/`, the icons, the signing and native-build scripts), because hosted arm64 Mac runners keep running short (#1252, #1251, and 2026-12, when a PR's Mac job went five tries without a runner). Any other PR still reports the required Mac check, run on Linux with every step skipped, and `main` builds Mac right after the merge. A new file the Mac build reads goes in `MAC_BUILD_PATHS`. A job that never gets a runner during a Mac shortage is retried up to 3 times by `rerun-unacquired.yml`, on PRs, `main` and tags.
 
 Two release-only failure modes to know about:
 

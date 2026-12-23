@@ -19,18 +19,45 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+  # Does this run need the Mac build (scripts/mac-build-needed.js)? A pull
+  # request does only when it changes what the Mac build packages or signs;
+  # main, tags and manual runs always do. Never fails: it answers "needed" on
+  # any error, so a broken check can't leave the required builds waiting.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      mac: ${{ steps.check.outputs.mac }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Decide whether to build Mac
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node scripts/mac-build-needed.js
+
   build:
+    needs: changes
     env:
       HAS_MUSICKIT_KEY: ${{ secrets.MUSICKIT_PRIVATE_KEY != '' }}
 
     strategy:
       fail-fast: false
       matrix:
-        # Apple Silicon builds everywhere, pull requests included. PRs skipped Mac
-        # from 2026-11-04 while hosted macOS runners were short (#1252), and it came
-        # back once main's Mac job got a runner on the first try for over a dozen
-        # builds in a row (#1251). If they run short again, rerun-unacquired.yml
-        # retries a job that never got a runner, PRs included.
+        # Apple Silicon builds on main, tags, manual runs, and pull requests that
+        # change what the Mac build packages or signs (the `changes` job). Hosted
+        # arm64 Mac runners keep running short, and a PR's Mac job could go an
+        # hour across retries without a runner (#1252, #1251, 2026-12). Other PRs
+        # keep the entry, since it's a required check, with `skip`: it runs on
+        # Linux with every step skipped, and main builds Mac after the merge.
+        # rerun-unacquired.yml retries a Mac job that never got a runner.
         # Intel builds only for releases and manual runs. It cross-compiles on the
         # same arm64 runner as Apple Silicon. A release needs both: the release job
         # merges their manifests for the auto-updater. The job names must match the
@@ -38,22 +65,30 @@ jobs:
         include: >-
           ${{ fromJSON(format('[{0}{1}{2}]',
             (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') && '{"os":"macos-latest","platform":"mac","arch":"x64","arch_label":"Intel"},' || '',
-            '{"os":"macos-latest","platform":"mac","arch":"arm64","arch_label":"Apple-Silicon"},',
+            needs.changes.outputs.mac == 'true' && '{"os":"macos-latest","platform":"mac","arch":"arm64","arch_label":"Apple-Silicon"},' || '{"os":"macos-latest","platform":"mac","arch":"arm64","arch_label":"Apple-Silicon","skip":true},',
             '{"os":"ubuntu-latest","platform":"linux","arch":"x64","arch_label":""},{"os":"windows-latest","platform":"win","arch":"x64","arch_label":""}')) }}
 
-    runs-on: ${{ matrix.os }}
+    # A skipped Mac entry keeps its name (the required check) but needs no Mac.
+    runs-on: ${{ matrix.skip && 'ubuntu-latest' || matrix.os }}
 
     steps:
+      - name: Mac build not needed
+        if: matrix.skip
+        run: echo "This pull request changes nothing the Mac build packages or signs (scripts/mac-build-needed.js), so the Mac build is skipped. main builds Mac after the merge."
+
       - name: Checkout
+        if: ${{ !matrix.skip }}
         uses: actions/checkout@v6
 
       - name: Setup Node.js
+        if: ${{ !matrix.skip }}
         uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: 'npm'
 
       - name: Get package version
+        if: ${{ !matrix.skip }}
         id: pkg
         shell: bash
         run: echo "version=$(node -p "require('./package.json').version")" >> $GITHUB_OUTPUT
@@ -62,7 +97,7 @@ jobs:
       # so it's available during prebuild (native helper signing) as well as
       # electron-builder's own signing step.
       - name: Import Code Signing Certificate
-        if: matrix.platform == 'mac' && env.CSC_LINK != ''
+        if: ${{ !matrix.skip && (matrix.platform == 'mac' && env.CSC_LINK != '') }}
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
@@ -106,7 +141,7 @@ jobs:
 
       # Restore MusicKit private key from secret (enables auto token generation)
       - name: Restore MusicKit key
-        if: env.HAS_MUSICKIT_KEY == 'true'
+        if: ${{ !matrix.skip && (env.HAS_MUSICKIT_KEY == 'true') }}
         env:
           MUSICKIT_PRIVATE_KEY: ${{ secrets.MUSICKIT_PRIVATE_KEY }}
         shell: bash
@@ -119,6 +154,7 @@ jobs:
       # repo, which is public (main-process/lastfm-credentials.js). A release
       # tag without them fails here instead of shipping without a key.
       - name: Write Last.fm keys
+        if: ${{ !matrix.skip }}
         env:
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
@@ -129,6 +165,7 @@ jobs:
         run: node scripts/write-lastfm-keys.js
 
       - name: Cache node_modules
+        if: ${{ !matrix.skip }}
         id: cache-node-modules
         uses: actions/cache@v5
         with:
@@ -136,12 +173,13 @@ jobs:
           key: node-modules-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
       - name: Install dependencies
-        if: steps.cache-node-modules.outputs.cache-hit != 'true'
+        if: ${{ !matrix.skip && (steps.cache-node-modules.outputs.cache-hit != 'true') }}
         run: npm ci
 
       # Cache electron-builder binary downloads (NSIS, winCodeSign, electron zip)
       # to avoid transient GitHub download failures during the build step.
       - name: Cache electron-builder binaries
+        if: ${{ !matrix.skip }}
         uses: actions/cache@v5
         with:
           path: |
@@ -154,7 +192,7 @@ jobs:
 
       # Wrap codesign with retry logic for transient Apple timestamp server failures
       - name: Setup codesign retry wrapper
-        if: matrix.platform == 'mac'
+        if: ${{ !matrix.skip && (matrix.platform == 'mac') }}
         run: |
           mkdir -p "$HOME/.local/bin"
           cp scripts/codesign-retry.sh "$HOME/.local/bin/codesign"
@@ -169,13 +207,13 @@ jobs:
       # in fresh on every run. Fork PRs have no secrets: the hook warns and
       # leaves the development signature.
       - name: Setup Python for castlabs EVS
-        if: matrix.platform != 'linux'
+        if: ${{ !matrix.skip && (matrix.platform != 'linux') }}
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
       - name: Log in to castlabs EVS
-        if: matrix.platform != 'linux'
+        if: ${{ !matrix.skip && (matrix.platform != 'linux') }}
         shell: bash
         env:
           EVS_ACCOUNT_NAME: ${{ secrets.EVS_ACCOUNT_NAME }}
@@ -195,7 +233,7 @@ jobs:
       # message (401 auth failure, 403 Team ID mismatch, etc.).
       # continue-on-error so this is purely informational — never fails the build.
       - name: Diagnose notarization credentials
-        if: matrix.platform == 'mac' && startsWith(github.ref, 'refs/tags/v')
+        if: ${{ !matrix.skip && (matrix.platform == 'mac' && startsWith(github.ref, 'refs/tags/v')) }}
         continue-on-error: true
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -216,6 +254,7 @@ jobs:
           echo "=== End diagnostic ==="
 
       - name: Build for ${{ matrix.platform }}
+        if: ${{ !matrix.skip }}
         shell: bash
         run: |
           # Fork PRs run with secrets stripped (GitHub Actions security
@@ -278,7 +317,7 @@ jobs:
       # macOS: Notarize and staple the DMG so Gatekeeper on macOS Sequoia
       # accepts the downloaded disk image (not just the .app inside it).
       - name: Notarize DMG
-        if: matrix.platform == 'mac' && startsWith(github.ref, 'refs/tags/v')
+        if: ${{ !matrix.skip && (matrix.platform == 'mac' && startsWith(github.ref, 'refs/tags/v')) }}
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
@@ -291,7 +330,7 @@ jobs:
       # electron-updater identifies arm64 builds by checking for "arm64" in the
       # filename/URL, so renaming those breaks auto-update on Apple Silicon.
       - name: Rename Mac DMG with friendly arch label
-        if: matrix.platform == 'mac'
+        if: ${{ !matrix.skip && (matrix.platform == 'mac') }}
         shell: bash
         run: |
           cd dist
@@ -312,7 +351,7 @@ jobs:
       # Upload YAML manifests separately per platform/arch so they don't
       # overwrite each other when downloaded with merge-multiple.
       - name: Upload YAML manifest
-        if: hashFiles('dist/*.yml') != ''
+        if: ${{ !matrix.skip && (hashFiles('dist/*.yml') != '') }}
         uses: actions/upload-artifact@v7
         with:
           name: manifest-${{ matrix.platform }}-${{ matrix.arch }}
@@ -320,6 +359,7 @@ jobs:
           retention-days: 30
 
       - name: Upload artifacts
+        if: ${{ !matrix.skip }}
         uses: actions/upload-artifact@v7
         with:
           name: parachord-${{ matrix.platform }}-${{ matrix.arch }}-v${{ steps.pkg.outputs.version }}
