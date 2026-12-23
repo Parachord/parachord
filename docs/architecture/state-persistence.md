@@ -9,6 +9,12 @@
 - Includes caches (album art, artist data, track sources), settings, preferences, queues
 - `cacheLoaded` flag (L7923) gates initialization effects until restore completes
 
+### collection.json writes
+- `collection.json` lives in `userData/`, outside the store. Every write goes through `main-process/collection-file.js` (#1814): the renderer's `collection:save` (`saveCollectionWithBackups`: rotate the three backups `.bak`, `.bak.1`, `.bak.2` (#758), then write, as one step), the sync's writes and the startup id migration (`writeCollectionAtomic`).
+- They run one at a time, in the order asked for, through one queue (`withCollectionLock`); a failed write doesn't stop the next. Each write is tmp + rename (#795), so the visible file is always a whole old or new copy.
+- Before the queue, two saves close together raced on the shared `.tmp` (a rename found it gone, or the older collection landed last), and a burst of saves pushed every backup out. Saving an item and then its service ids or a service's confirmation made such bursts routine.
+- What it doesn't cover: the sync reads the collection, works for minutes, then writes its result, so a save made in between can still be overwritten by it. That's an older, separate problem.
+
 ### Key Persisted Values
 - `saved_volume`, `active_resolvers`, `resolver_order`
 - `cache_recommendations`: the Recommendations page's per-provider answers (`{ providers: { [id]: { sections, fetchedAt, account, ... } }, similarUsers: { [id]: { users, fetchedAt, account, shape } }, releaseDates: { [artist|title]: { date, at } }, savedAt }`; `releaseDates` are the album cards' MusicBrainz first release dates for the upcoming badge, a week each, newest 1500; `similarUsers` is the Friends row's answers, kept 7 days, and a cache saved before the row existed simply lacks the key), read with the critical keys so a launch onto the page shows them at once; see "Cache" in [../features/RECOMMENDATIONS.md](../features/RECOMMENDATIONS.md)

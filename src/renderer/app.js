@@ -4259,12 +4259,17 @@ const Parachord = () => {
   // The sync providers as main describes them (sync:get-providers: id,
   // capabilities, nativeIdKey), read once. The renderer asks a provider what
   // it can do instead of naming it (#1518).
+  // syncProvidersListRef holds the list once it has arrived, so a save can
+  // put the service ids on a new row in its first write (#1814).
   const syncProvidersRef = useRef(null);
+  const syncProvidersListRef = useRef(null);
   const syncProviderList = async () => {
     if (!syncProvidersRef.current) {
       syncProvidersRef.current = (window.electron?.sync?.getProviders
         ? window.electron.sync.getProviders()
-        : Promise.resolve([])).catch(() => { syncProvidersRef.current = null; return []; });
+        : Promise.resolve([]))
+        .then(list => { syncProvidersListRef.current = list || []; return list; })
+        .catch(() => { syncProvidersRef.current = null; return []; });
     }
     return (await syncProvidersRef.current) || [];
   };
@@ -4273,15 +4278,8 @@ const Parachord = () => {
   // then create nothing on it (fail closed: a missing description must never
   // drop ListenBrainz's opt-ins and flood it). Edits to linked playlists go on.
   const syncTargetProvider = (list, providerId) => list.find(p => p.id === providerId) || null;
-  const syncProviderInfo = async (providerId) => {
-    if (!syncProvidersRef.current) {
-      syncProvidersRef.current = (window.electron?.sync?.getProviders
-        ? window.electron.sync.getProviders()
-        : Promise.resolve([])).catch(() => { syncProvidersRef.current = null; return []; });
-    }
-    const list = await syncProvidersRef.current;
-    return (list || []).find(p => p.id === providerId) || null;
-  };
+  const syncProviderInfo = async (providerId) =>
+    (await syncProviderList()).find(p => p.id === providerId) || null;
   // Push the Collection's own additions to a provider (lib/collection-push.js):
   // the kinds it syncs and its sync settings switch on, by the id it matches
   // on. True when anything was marked as pushed (the caller saves the
@@ -14067,8 +14065,10 @@ ${trackListXml}
       const rows = prev[kind] || [];
       const index = rows.findIndex(r => r.id === rowId);
       if (index === -1) return prev;
+      const patched = patch(rows[index]);
+      if (patched === rows[index]) return prev;
       const next = [...rows];
-      next[index] = patch(rows[index]);
+      next[index] = patched;
       const newData = { ...prev, [kind]: next };
       saveCollection(newData);
       return newData;
@@ -14080,8 +14080,13 @@ ${trackListXml}
     // The providers' ids the item came with stay on the saved row, so the
     // background push can send it later (with that kind switched on, or the
     // service signed in) and a removal can find it (#1813).
+    // A row written before the provider list arrived gets them now; one
+    // written after already has them, and this writes nothing.
     const ids = nativeIdFields(item, providers);
-    if (Object.keys(ids).length > 0) patchCollectionRow(kind, rowId, row => ({ ...ids, ...row }));
+    patchCollectionRow(kind, rowId, row => {
+      const missing = Object.keys(ids).filter(key => row[key] == null);
+      return missing.length === 0 ? row : { ...ids, ...row };
+    });
     if (!window.electron?.sync) return;
     const call = COLLECTION_CALLS[kind].save;
     for (const { provider, id } of immediateTargets(item, kind, providers, resolverSyncSettingsRef.current)) {
@@ -14112,11 +14117,12 @@ ${trackListXml}
   const addTrackToCollection = useCallback((track) => {
     const trackId = generateTrackId(track.artist, track.title, track.album);
 
-    // Saved already, from another release (#1240): stop here. Going on would
-    // like this version on the synced services too, and the next sync would
-    // bring it back as a second row.
+    // Saved already, this copy or another release's (#1240): stop here. Going
+    // on would like this version on the synced services too, and the next
+    // sync would bring it back as a second row; an exact duplicate would
+    // only send it again (#1814).
     const saved = collectionDataRef.current?.tracks || [];
-    if (!findSavedTrack(saved, track) && findSavedSong(saved, track)) {
+    if (findSavedSong(saved, track)) {
       showToast(`${track.title} is already in your collection`);
       return;
     }
@@ -14130,6 +14136,7 @@ ${trackListXml}
       }
 
       const newTrack = {
+        ...nativeIdFields(track, syncProvidersListRef.current),
         id: trackId,
         title: track.title,
         artist: track.artist,
@@ -14244,6 +14251,15 @@ ${trackListXml}
     // A local album the user removed earlier comes back with it (#1532).
     setHiddenLocalAlbumKeys(prev => unhideLocalAlbum(prev, albumIdentity(album.artist, album.title)));
 
+    // Saved already, as this album or another copy of it ("X" when "X - EP"
+    // is saved): stop before anything is sent, or the services would save
+    // this copy too and the next sync would bring it back as a second album
+    // (#1814).
+    if (findSavedAlbumCopy(album, collectionDataRef.current?.albums || [])) {
+      showToast(`${album.title} is already in your collection`);
+      return;
+    }
+
     const addedAt = Date.now();
     setCollectionData(prev => {
       // Check for duplicate: the same id, or another saved copy of the same
@@ -14255,6 +14271,7 @@ ${trackListXml}
       }
 
       const newAlbum = {
+        ...nativeIdFields(album, syncProvidersListRef.current),
         id: albumId,
         title: album.title,
         artist: album.artist,
@@ -14379,6 +14396,12 @@ ${trackListXml}
     if (!hasArtistPage(artist)) return;
     const artistId = generateArtistId(artist.name);
 
+    // Followed already: stop before anything is sent (#1814).
+    if ((collectionDataRef.current?.artists || []).some(a => a.id === artistId)) {
+      showToast(`${artist.name} is already in your collection`);
+      return;
+    }
+
     const addedAt = Date.now();
     setCollectionData(prev => {
       // Check for duplicate
@@ -14388,6 +14411,7 @@ ${trackListXml}
       }
 
       const newArtist = {
+        ...nativeIdFields(artist, syncProvidersListRef.current),
         id: artistId,
         name: artist.name,
         image: artist.image || null,

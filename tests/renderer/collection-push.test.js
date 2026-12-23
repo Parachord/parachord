@@ -277,3 +277,33 @@ describe('a save or a removal here (#1813)', () => {
     });
   });
 });
+
+// #1814 review: something already saved stops before anything is sent, and a
+// new row carries its service ids in its first write.
+describe('a save of something already saved (#1814)', () => {
+  const app = read('src/renderer/app.js');
+  const body = (name) => {
+    const start = app.indexOf(`const ${name} = useCallback(`);
+    return app.slice(start, app.indexOf('\n  }, [', start));
+  };
+  const before = (b, a, c) => { expect(b.indexOf(a)).toBeGreaterThan(-1); expect(b.indexOf(a)).toBeLessThan(b.indexOf(c)); };
+
+  test('each add checks the saved Collection before writing or sending', () => {
+    before(body('addTrackToCollection'), 'if (findSavedSong(saved, track)) {', 'setCollectionData(');
+    before(body('addAlbumToCollection'), 'if (findSavedAlbumCopy(album, collectionDataRef.current?.albums || [])) {', 'setCollectionData(');
+    before(body('addArtistToCollection'), "if ((collectionDataRef.current?.artists || []).some(a => a.id === artistId)) {", 'setCollectionData(');
+    expect(body('addTrackToCollection')).not.toMatch(/!findSavedTrack\(saved, track\)/);
+  });
+
+  test('a new row carries the service ids it came with in its first write', () => {
+    expect(body('addTrackToCollection')).toMatch(/\.\.\.nativeIdFields\(track, syncProvidersListRef\.current\),/);
+    expect(body('addAlbumToCollection')).toMatch(/\.\.\.nativeIdFields\(album, syncProvidersListRef\.current\),/);
+    expect(body('addArtistToCollection')).toMatch(/\.\.\.nativeIdFields\(artist, syncProvidersListRef\.current\),/);
+    expect(app).toMatch(/\.then\(list => \{ syncProvidersListRef\.current = list \|\| \[\]; return list; \}\)/);
+  });
+
+  test('a patch that changes nothing writes nothing', () => {
+    expect(body('patchCollectionRow')).toMatch(/if \(patched === rows\[index\]\) return prev;/);
+    expect(body('saveToSyncProviders')).toMatch(/return missing\.length === 0 \? row : \{ \.\.\.ids, \.\.\.row \};/);
+  });
+});

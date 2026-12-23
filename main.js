@@ -6774,25 +6774,15 @@ registerLocalFilesIpc({
 // save sees empty data — track scrobbling, background resolution, etc.
 // all operate on the empty state until the next sync rewrites it.
 //
-// Standard tmp+rename pattern: write to a sibling `.tmp`, then rename
-// it over the canonical path. rename(2) is atomic on POSIX when source
-// and destination are on the same filesystem (always true here — both
-// live in userData/). On Windows, Node's fs.rename uses MoveFileEx with
-// MOVEFILE_REPLACE_EXISTING which provides equivalent "either old or
-// new, never partial" semantics for the visible file. A leftover `.tmp`
-// from a crashed mid-write is harmless — the next save overwrites it
-// before the rename, so partial `.tmp` files self-heal.
-//
-// All three collection.json writes in main.js route through here:
-//   - collection:save IPC handler (with .bak rotation upstream)
+// main-process/collection-file.js writes it (tmp + rename) and runs every
+// write one at a time (#1814). All collection.json writes in main.js go
+// through it:
+//   - collection:save IPC handler (saveCollectionWithBackups: .bak rotation
+//     and the write as one queued step)
 //   - finalizeCancelled inside sync:start
 //   - the end-of-sync save inside sync:start
-async function writeCollectionAtomic(collectionPath, collection) {
-  const fsPromises = require('fs').promises;
-  const tmpPath = `${collectionPath}.tmp`;
-  await fsPromises.writeFile(tmpPath, JSON.stringify(collection), 'utf8');
-  await fsPromises.rename(tmpPath, collectionPath);
-}
+//   - the id migration below
+const { writeCollectionAtomic, saveCollectionWithBackups } = require('./main-process/collection-file');
 
 // The collection id migration (#1401). Collection ids used to drop every
 // non-Latin character, so all-Cyrillic or all-CJK names collapsed (a second
@@ -6861,31 +6851,11 @@ ipcMain.handle('collection:load', async () => {
 
 ipcMain.handle('collection:save', async (event, collection) => {
   console.log('=== Save Collection ===');
-  const fsPromises = require('fs').promises;
-
   try {
     const collectionPath = path.join(app.getPath('userData'), 'collection.json');
-
-    // Backup-before-write so a wipe / corrupt save doesn't take the user's
-    // data with no recovery path. Issue #758. Three-deep rotation:
-    //   collection.json.bak    (last good)
-    //   collection.json.bak.1  (one save ago)
-    //   collection.json.bak.2  (two saves ago)
-    // Cheap insurance — the file is small JSON.
-    try {
-      const stat = await fsPromises.stat(collectionPath).catch(() => null);
-      if (stat && stat.size > 0) {
-        // rotate .bak.1 → .bak.2, .bak → .bak.1, current → .bak
-        await fsPromises.rename(`${collectionPath}.bak.1`, `${collectionPath}.bak.2`).catch(() => {});
-        await fsPromises.rename(`${collectionPath}.bak`, `${collectionPath}.bak.1`).catch(() => {});
-        await fsPromises.copyFile(collectionPath, `${collectionPath}.bak`);
-      }
-    } catch (backupErr) {
-      // Don't fail the save just because the backup rotation hit a snag.
-      console.warn('  ⚠️ Backup rotation failed (non-fatal):', backupErr.message);
-    }
-
-    await writeCollectionAtomic(collectionPath, collection);
+    // Backup-before-write (#758, three deep) and the write, queued behind any
+    // write still running (main-process/collection-file.js).
+    await saveCollectionWithBackups(collectionPath, collection);
     console.log(`✅ Saved collection: ${collection.tracks?.length || 0} tracks, ${collection.albums?.length || 0} albums, ${collection.artists?.length || 0} artists`);
     return { success: true };
   } catch (error) {
