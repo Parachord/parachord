@@ -6779,10 +6779,11 @@ registerLocalFilesIpc({
 // through it:
 //   - collection:save IPC handler (saveCollectionWithBackups: .bak rotation
 //     and the write as one queued step)
-//   - finalizeCancelled inside sync:start
-//   - the end-of-sync save inside sync:start
+//   - finalizeCancelled and the end-of-sync save inside sync:start
+//     (updateCollectionFile: the sync's changes applied to the file as it is
+//     then, #1816)
 //   - the id migration below
-const { writeCollectionAtomic, saveCollectionWithBackups } = require('./main-process/collection-file');
+const { writeCollectionAtomic, saveCollectionWithBackups, updateCollectionFile } = require('./main-process/collection-file');
 
 // The collection id migration (#1401). Collection ids used to drop every
 // non-Latin character, so all-Cyrillic or all-CJK names collapsed (a second
@@ -6949,7 +6950,7 @@ registerSyncStartIpc({
     }
     return generatedMusicKitToken;
   },
-  writeCollectionAtomic,
+  updateCollectionFile,
   getSyncLinks,
   setSyncLink,
   legacyPlaylistSyncEnabled,

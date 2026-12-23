@@ -131,7 +131,7 @@ describe('the providers say which id they match on', () => {
 describe('app.js pushes through it, in both places, naming no provider', () => {
   const app = read('src/renderer/app.js');
   test('both the background sync and the manual sync', () => {
-    const calls = app.match(/collectionChanged = await pushCollectionToProvider\(collection, providerId(, settings)?\);/g) || [];
+    const calls = app.match(/if \(await pushCollectionToProvider\(collection, providerId, settings\)\) \{\s*applySyncChanges\(collectionChanges\(loaded, collection\), \{ guard: false \}\);/g) || [];
     expect(calls.length).toBe(2);
     expect(app).not.toContain('// Push tracks that have manual source but not this provider');
     expect(app).not.toContain("if (providerId === 'spotify') return t.spotifyId");
@@ -168,7 +168,7 @@ describe('a kind switched off in the sync settings is not pushed', () => {
 
   test('app.js passes each provider\'s settings, in both places', () => {
     const app = read('src/renderer/app.js');
-    expect((app.match(/const collectionChanged = await pushCollectionToProvider\(collection, providerId, settings\);/g) || []).length).toBe(2);
+    expect((app.match(/if \(await pushCollectionToProvider\(collection, providerId, settings\)\)/g) || []).length).toBe(2);
     expect(app).toContain('const pushCollectionToProvider = async (collection, providerId, settings) => {');
     expect(app).toContain('}, { kinds: syncedKinds(settings) });');
   });
