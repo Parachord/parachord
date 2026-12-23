@@ -97,12 +97,19 @@ describe('pause semantics', () => {
     expect(app).toMatch(/if \(syncSettings\?\.spotify\?\.enabled\) \{\s*console\.log\('\[Sync\] Spotify re-authenticated with sync enabled/);
     expect(app).toMatch(/if \(syncSettings\?\.applemusic\?\.enabled\) \{\s*console\.log\('\[Sync\] Apple Music re-authenticated with sync enabled/);
   });
-  test('love and unlove only reach Spotify while its sync is on', () => {
-    // A song can be saved as two copies (#1240), so tracks go as a list.
-    expect(app).toContain('if (syncSettings?.spotify?.enabled && spotifyIds.length > 0) {');
-    for (const id of ['existingAlbum', 'existingArtist']) {
-      expect(app).toContain(`if (syncSettings?.spotify?.enabled && ${id}.spotifyId) {`);
-      expect(app).not.toContain(`(${id}.syncSources?.spotify || syncSettings?.spotify?.enabled)`);
+  test('love and unlove only reach a service while its sync is on', () => {
+    // Every save and removal in the Collection goes through immediateTargets
+    // (#1813), which skips a provider whose sync isn't enabled
+    // (tests/renderer/collection-push.test.js). A song can be saved as two
+    // copies (#1240), so a removal sends every row's id as one list.
+    expect(app).toMatch(/immediateTargets\(item, kind, providers, resolverSyncSettingsRef\.current\)/);
+    expect(app).toMatch(/immediateTargets\(row, kind, \[provider\], resolverSyncSettingsRef\.current\)/);
+    expect(app).toMatch(/removeFromSyncProviders\('tracks', rows, track\.title\)/);
+    const { immediateTargets } = require('../../src/renderer/lib/collection-push');
+    const spotify = { id: 'spotify', nativeIdKey: 'spotifyId', capabilities: { tracks: true, albums: true, artists: true } };
+    for (const kind of ['tracks', 'albums', 'artists']) {
+      expect(immediateTargets({ spotifyId: 'x' }, kind, [spotify], { spotify: { enabled: false } })).toEqual([]);
+      expect(immediateTargets({ spotifyId: 'x' }, kind, [spotify], { spotify: { enabled: true } })).toHaveLength(1);
     }
   });
   test('the N-way drive skips a paused provider', () => {

@@ -88,4 +88,59 @@ async function pushCollection(collection, provider, deps, { kinds } = {}) {
   return changed;
 }
 
-module.exports = { nativeIdOf, syncedKinds, collectionPushPlan, pushCollection };
+// The calls for each kind: a save here and a removal here go to a provider
+// through these, never a per-service branch (#1813).
+const CALLS = {
+  tracks: { save: 'saveTracks', remove: 'removeTracks' },
+  albums: { save: 'saveAlbums', remove: 'removeAlbums' },
+  artists: { save: 'followArtists', remove: 'unfollowArtists' },
+};
+
+// A row saved in Parachord: the mark pushCollection reads. The add functions
+// in app.js left it off, so nothing saved since launch was pushed until a
+// restart's migration added it (#1813).
+function manualSyncSources(addedAt) {
+  return { manual: { addedAt } };
+}
+
+// The providers' ids an item came with, to keep on the saved row
+// ({ spotifyId: '…' }): its own, or on its source there. Saving an album or
+// an artist kept none, so the background push had nothing to send (#1813).
+function nativeIdFields(item, providers) {
+  const fields = {};
+  for (const provider of providers || []) {
+    const key = provider && provider.nativeIdKey;
+    if (!key || fields[key]) continue;
+    const id = nativeIdOf(item, provider);
+    if (id) fields[key] = id;
+  }
+  return fields;
+}
+
+// Where a save or a removal of one item goes now: each provider whose sync is
+// on (`settings[provider.id].enabled`; a paused one is never called), that
+// syncs this kind and has it switched on (syncedKinds), and whose id the item
+// has. [{ provider, id }]. Used to check only Spotify's and Apple Music's
+// switches by name and to ignore the per-kind ones.
+function immediateTargets(item, kind, providers, settingsById) {
+  const targets = [];
+  for (const provider of providers || []) {
+    if (!provider || !provider.nativeIdKey || !(provider.capabilities && provider.capabilities[kind])) continue;
+    const settings = settingsById && settingsById[provider.id];
+    if (!settings || !settings.enabled || !syncedKinds(settings)[kind]) continue;
+    const id = nativeIdOf(item, provider);
+    if (id) targets.push({ provider, id });
+  }
+  return targets;
+}
+
+// The row after a successful push to a provider: marked, so the background
+// push doesn't send it again.
+function markPushed(item, providerId, at) {
+  return { ...item, syncSources: { ...item.syncSources, [providerId]: { addedAt: item.addedAt, syncedAt: at } } };
+}
+
+module.exports = {
+  nativeIdOf, syncedKinds, collectionPushPlan, pushCollection,
+  CALLS, manualSyncSources, nativeIdFields, immediateTargets, markPushed,
+};

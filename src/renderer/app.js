@@ -1297,7 +1297,7 @@ const { normalizeForId, generateTrackId, generateAlbumId, generateArtistId, isPl
 // tombstone/cursor logic per docs/plans/2026-11-06-import-loved-tracks.md;
 // the run (runLoveImport) lives in hooks/use-loves.js.
 const LoveImport = require('./lib/love-import');
-const { pushCollection, syncedKinds } = require('./lib/collection-push');
+const { pushCollection, syncedKinds, CALLS: COLLECTION_CALLS, manualSyncSources, nativeIdFields, immediateTargets, markPushed } = require('./lib/collection-push');
 const { usePluginLibraries } = require('./hooks/use-plugin-libraries');
 const { useRecentContexts } = require('./hooks/use-recent-contexts');
 const { albumRunsFromListens, runsToLookUp, albumEntryFromListens } = require('./lib/listened-albums');
@@ -14055,6 +14055,60 @@ ${trackListXml}
     return entries;
   }, []);
 
+  // A save or a removal in the Collection, sent to the sync providers now
+  // (#1813): every provider whose sync is on, that syncs this kind with it
+  // switched on, and whose id the item has (lib/collection-push.js
+  // immediateTargets), never a branch on a service's name. They used to check
+  // only Spotify's and Apple Music's on-switches by name, ignore the per-kind
+  // switches, read a removal's id only off the row itself, and never mark a
+  // successful save, so the next background push sent it again.
+  const patchCollectionRow = useCallback((kind, rowId, patch) => {
+    setCollectionData(prev => {
+      const rows = prev[kind] || [];
+      const index = rows.findIndex(r => r.id === rowId);
+      if (index === -1) return prev;
+      const next = [...rows];
+      next[index] = patch(rows[index]);
+      const newData = { ...prev, [kind]: next };
+      saveCollection(newData);
+      return newData;
+    });
+  }, [saveCollection]);
+
+  const saveToSyncProviders = useCallback(async (kind, item, rowId, label) => {
+    const providers = await syncProviderList();
+    // The providers' ids the item came with stay on the saved row, so the
+    // background push can send it later (with that kind switched on, or the
+    // service signed in) and a removal can find it (#1813).
+    const ids = nativeIdFields(item, providers);
+    if (Object.keys(ids).length > 0) patchCollectionRow(kind, rowId, row => ({ ...ids, ...row }));
+    if (!window.electron?.sync) return;
+    const call = COLLECTION_CALLS[kind].save;
+    for (const { provider, id } of immediateTargets(item, kind, providers, resolverSyncSettingsRef.current)) {
+      window.electron.sync[call](provider.id, [id])
+        .then(r => {
+          if (!r?.success) return;
+          console.log(`[Sync] Saved "${label}" to ${provider.id} (${kind})`);
+          patchCollectionRow(kind, rowId, row => markPushed(row, provider.id, Date.now()));
+        })
+        .catch(err => console.warn(`[Sync] Failed to save "${label}" to ${provider.id}:`, err?.message || err));
+    }
+  }, [patchCollectionRow]);
+
+  const removeFromSyncProviders = useCallback(async (kind, rows, label) => {
+    if (!window.electron?.sync || rows.length === 0) return;
+    const providers = await syncProviderList();
+    const call = COLLECTION_CALLS[kind].remove;
+    for (const provider of providers) {
+      const ids = [...new Set(rows.flatMap(row =>
+        immediateTargets(row, kind, [provider], resolverSyncSettingsRef.current).map(t => t.id)))];
+      if (ids.length === 0) continue;
+      window.electron.sync[call](provider.id, ids)
+        .then(r => r?.success && console.log(`[Sync] Removed "${label}" from ${provider.id} (${kind})`))
+        .catch(err => console.warn(`[Sync] Failed to remove "${label}" from ${provider.id}:`, err?.message || err));
+    }
+  }, []);
+
   const addTrackToCollection = useCallback((track) => {
     const trackId = generateTrackId(track.artist, track.title, track.album);
 
@@ -14067,6 +14121,7 @@ ${trackListXml}
       return;
     }
 
+    const addedAt = Date.now();
     setCollectionData(prev => {
       // Check for duplicate
       if (findSavedSong(prev.tracks, track)) {
@@ -14082,8 +14137,9 @@ ${trackListXml}
         duration: track.duration,
         albumArt: track.albumArt,
         sources: track.sources || {},
-        addedAt: Date.now()
+        addedAt
       };
+      newTrack.syncSources = manualSyncSources(addedAt);
 
       const newData = { ...prev, tracks: [...prev.tracks, newTrack] };
       // Save async (don't block state update)
@@ -14103,31 +14159,15 @@ ${trackListXml}
         .catch(err => console.warn('[Tombstones] clearBatch failed:', err?.message || err));
     }
 
-    // Push to connected sync providers (fire-and-forget)
-    const syncSettings = resolverSyncSettingsRef.current;
-    if (syncSettings && window.electron?.sync) {
-      // Spotify
-      if (syncSettings.spotify?.enabled && (track.spotifyId || track.sources?.spotify?.spotifyId)) {
-        const spotifyId = track.spotifyId || track.sources?.spotify?.spotifyId;
-        window.electron.sync.saveTracks('spotify', [spotifyId])
-          .then(r => r.success && console.log(`[Sync] Saved "${track.title}" to Spotify Liked Songs`))
-          .catch(err => console.warn('[Sync] Failed to save track to Spotify:', err.message));
-      }
-      // Apple Music
-      if (syncSettings.applemusic?.enabled && (track.appleMusicId || track.sources?.applemusic?.appleMusicId)) {
-        const appleMusicId = track.appleMusicId || track.sources?.applemusic?.appleMusicId;
-        window.electron.sync.saveTracks('applemusic', [appleMusicId])
-          .then(r => r.success && console.log(`[Sync] Saved "${track.title}" to Apple Music Library`))
-          .catch(err => console.warn('[Sync] Failed to save track to Apple Music:', err.message));
-      }
-    }
+    // Push to connected sync providers (fire-and-forget, #1813)
+    saveToSyncProviders('tracks', track, trackId, track.title);
 
     // Push love to LB/LFM (opt-in per service). Fire-and-forget — local
     // collection state is authoritative, remote love is best-effort.
     pushLoveToScrobblers({ ...track, id: trackId }, { justAdded: true }).catch(err => {
       console.warn('[love-push] error:', err?.message || err);
     });
-  }, [saveCollection, showToast, showSidebarBadge, deriveTombstoneEntries]);
+  }, [saveCollection, showToast, showSidebarBadge, deriveTombstoneEntries, saveToSyncProviders]);
 
   // Remove a track from the collection: every saved copy of the song (the
   // album and single versions, #1240), or with `oneRow` only the row itself
@@ -14179,25 +14219,13 @@ ${trackListXml}
         window.electron.store.set('love_pushed_keys', without).catch(() => {});
       }
 
-      // Remove from connected sync providers
-      const syncSettings = resolverSyncSettingsRef.current;
-      if (window.electron?.sync) {
-        // Spotify: remove if synced from or pushed to Spotify
-        // Only while Spotify sync is on: a paused service is never called
-        // (the tombstone keeps the next sync from bringing it back).
-        const spotifyIds = [...new Set(rows.map(r => r.spotifyId).filter(Boolean))];
-        if (syncSettings?.spotify?.enabled && spotifyIds.length > 0) {
-          window.electron.sync.removeTracks('spotify', spotifyIds)
-            .then(result => {
-              if (result.success) console.log(`[Sync] Removed "${track.title}" from Spotify Liked Songs`);
-            })
-            .catch(err => console.warn('[Sync] Failed to remove track from Spotify:', err.message));
-        }
-        // Apple Music: API doesn't support removal. The tombstone
-        // written above is the only durable record — every sync will
-        // see the track still on AM remote, but the tombstone filter
-        // (parachord#864) blocks the re-import.
-      }
+      // Remove from connected sync providers (#1813): only while a service's
+      // sync is on and its tracks switched on (a paused service is never
+      // called; the tombstone keeps the next sync from bringing it back), by
+      // its id on the row or on the row's source there. Apple Music has no
+      // removal: main answers that it can't, and the tombstone filter
+      // (parachord#864) blocks the re-import.
+      removeFromSyncProviders('tracks', rows, track.title);
 
       const newTracks = prev.tracks.filter(t => !ids.has(t.id));
       const newData = { ...prev, tracks: newTracks };
@@ -14208,7 +14236,7 @@ ${trackListXml}
         : `Removed ${track.title} from Collection`);
       return newData;
     });
-  }, [saveCollection, showToast, deriveTombstoneEntries]);
+  }, [saveCollection, showToast, deriveTombstoneEntries, removeFromSyncProviders]);
 
   // Add album to collection
   const addAlbumToCollection = useCallback((album) => {
@@ -14216,6 +14244,7 @@ ${trackListXml}
     // A local album the user removed earlier comes back with it (#1532).
     setHiddenLocalAlbumKeys(prev => unhideLocalAlbum(prev, albumIdentity(album.artist, album.title)));
 
+    const addedAt = Date.now();
     setCollectionData(prev => {
       // Check for duplicate: the same id, or another saved copy of the same
       // album ("X" when "X - EP" is saved, and the reverse), which the
@@ -14232,7 +14261,8 @@ ${trackListXml}
         year: album.year || null,
         art: album.art || album.albumArt || null,
         trackCount: album.trackCount || null,
-        addedAt: Date.now()
+        addedAt,
+        syncSources: manualSyncSources(addedAt)
       };
 
       const newData = { ...prev, albums: [...prev.albums, newAlbum] };
@@ -14242,23 +14272,10 @@ ${trackListXml}
       return newData;
     });
 
-    // Push to connected sync providers (fire-and-forget)
-    const syncSettings = resolverSyncSettingsRef.current;
-    if (syncSettings && window.electron?.sync) {
-      if (syncSettings.spotify?.enabled && (album.spotifyId || album.sources?.spotify?.spotifyId)) {
-        const spotifyId = album.spotifyId || album.sources?.spotify?.spotifyId;
-        window.electron.sync.saveAlbums('spotify', [spotifyId])
-          .then(r => r.success && console.log(`[Sync] Saved "${album.title}" to Spotify Saved Albums`))
-          .catch(err => console.warn('[Sync] Failed to save album to Spotify:', err.message));
-      }
-      if (syncSettings.applemusic?.enabled && (album.appleMusicId || album.sources?.applemusic?.appleMusicId)) {
-        const appleMusicId = album.appleMusicId || album.sources?.applemusic?.appleMusicId;
-        window.electron.sync.saveAlbums('applemusic', [appleMusicId])
-          .then(r => r.success && console.log(`[Sync] Saved "${album.title}" to Apple Music Library`))
-          .catch(err => console.warn('[Sync] Failed to save album to Apple Music:', err.message));
-      }
-    }
-  }, [saveCollection, showToast, showSidebarBadge]);
+    // Push to connected sync providers (fire-and-forget, #1813); keeps the
+    // album's service ids on the row.
+    saveToSyncProviders('albums', album, albumId, album.title);
+  }, [saveCollection, showToast, showSidebarBadge, saveToSyncProviders]);
 
   // Update album track count in collection (used when release data is loaded)
   const updateCollectionAlbumTrackCount = useCallback((artistName, albumTitle, trackCount) => {
@@ -14362,6 +14379,7 @@ ${trackListXml}
     if (!hasArtistPage(artist)) return;
     const artistId = generateArtistId(artist.name);
 
+    const addedAt = Date.now();
     setCollectionData(prev => {
       // Check for duplicate
       if (prev.artists.some(a => a.id === artistId)) {
@@ -14373,7 +14391,8 @@ ${trackListXml}
         id: artistId,
         name: artist.name,
         image: artist.image || null,
-        addedAt: Date.now()
+        addedAt,
+        syncSources: manualSyncSources(addedAt)
       };
 
       const newData = { ...prev, artists: [...prev.artists, newArtist] };
@@ -14383,18 +14402,10 @@ ${trackListXml}
       return newData;
     });
 
-    // Push to connected sync providers (fire-and-forget)
-    // Note: Apple Music doesn't support following artists via API
-    const syncSettings = resolverSyncSettingsRef.current;
-    if (syncSettings && window.electron?.sync) {
-      if (syncSettings.spotify?.enabled && (artist.spotifyId || artist.sources?.spotify?.spotifyId)) {
-        const spotifyId = artist.spotifyId || artist.sources?.spotify?.spotifyId;
-        window.electron.sync.followArtists('spotify', [spotifyId])
-          .then(r => r.success && console.log(`[Sync] Followed "${artist.name}" on Spotify`))
-          .catch(err => console.warn('[Sync] Failed to follow artist on Spotify:', err.message));
-      }
-    }
-  }, [saveCollection, showToast, showSidebarBadge]);
+    // Push to connected sync providers (fire-and-forget, #1813). A provider
+    // that can't follow artists (Apple Music) doesn't sync the kind.
+    saveToSyncProviders('artists', artist, artistId, artist.name);
+  }, [saveCollection, showToast, showSidebarBadge, saveToSyncProviders]);
 
   // Remove album from collection
   const removeAlbumFromCollection = useCallback((album) => {
@@ -14420,21 +14431,10 @@ ${trackListXml}
         return prev;
       }
 
-      for (const existingAlbum of prev.albums.filter(a => matchIds.has(a.id))) {
-        // Remove from connected sync providers
-        const syncSettings = resolverSyncSettingsRef.current;
-        if (window.electron?.sync) {
-          // Only while Spotify sync is on: a paused service is never called
-          // (the tombstone keeps the next sync from bringing it back).
-          if (syncSettings?.spotify?.enabled && existingAlbum.spotifyId) {
-            window.electron.sync.removeAlbums('spotify', [existingAlbum.spotifyId])
-              .then(result => {
-                if (result.success) console.log(`[Sync] Removed "${existingAlbum.title}" from Spotify Saved Albums`);
-              })
-              .catch(err => console.warn('[Sync] Failed to remove album from Spotify:', err.message));
-          }
-        }
-      }
+      // Remove from connected sync providers (#1813): only while a service's
+      // sync is on and its albums switched on, by its id on the row or on
+      // the row's source there.
+      removeFromSyncProviders('albums', prev.albums.filter(a => matchIds.has(a.id)), album.title);
 
       const newAlbums = prev.albums.filter(a => !matchIds.has(a.id));
       const newData = { ...prev, albums: newAlbums };
@@ -14442,7 +14442,7 @@ ${trackListXml}
       showToast(`Removed ${album.title} from Collection`);
       return newData;
     });
-  }, [saveCollection, showToast]);
+  }, [saveCollection, showToast, removeFromSyncProviders]);
 
   // Remove artist from collection
   const removeArtistFromCollection = useCallback((artist) => {
@@ -14457,19 +14457,10 @@ ${trackListXml}
 
       const existingArtist = prev.artists[existingIndex];
 
-      // Remove from connected sync providers
-      const syncSettings = resolverSyncSettingsRef.current;
-      if (window.electron?.sync) {
-        // Only while Spotify sync is on: a paused service is never called
-        // (the tombstone keeps the next sync from bringing it back).
-        if (syncSettings?.spotify?.enabled && existingArtist.spotifyId) {
-          window.electron.sync.unfollowArtists('spotify', [existingArtist.spotifyId])
-            .then(result => {
-              if (result.success) console.log(`[Sync] Unfollowed "${artist.name}" on Spotify`);
-            })
-            .catch(err => console.warn('[Sync] Failed to unfollow artist on Spotify:', err.message));
-        }
-      }
+      // Remove from connected sync providers (#1813): only while a service's
+      // sync is on and its artists switched on, by its id on the row or on
+      // the row's source there.
+      removeFromSyncProviders('artists', [existingArtist], artist.name);
 
       const newArtists = prev.artists.filter(a => a.id !== artistId);
       const newData = { ...prev, artists: newArtists };
@@ -14477,7 +14468,7 @@ ${trackListXml}
       showToast(`Removed ${artist.name} from Collection`);
       return newData;
     });
-  }, [saveCollection, showToast]);
+  }, [saveCollection, showToast, removeFromSyncProviders]);
 
   // Listen for track/playlist context menu actions
   useEffect(() => {
