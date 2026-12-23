@@ -11,9 +11,18 @@ describe('applying a sync result', () => {
     expect(src).not.toMatch(/latestCollection/);
   });
 
-  test('every sync start applies its changes through applySyncChanges', () => {
-    expect((src.match(/applySyncChanges\(result\.changes\)/g) || []).length).toBe(4);
-    expect(src).toMatch(/applySyncChanges\(result\.changes, \{ guard: false \}\)/);
+  test('every sync start applies its changes through applySyncChanges, with the save count from its start', () => {
+    expect((src.match(/applySyncChanges\(result\.changes, \{ since: syncSince \}\)/g) || []).length).toBe(3);
+    expect(src).toMatch(/applySyncChanges\(result\.changes, \{ guard: false, since: syncSince \}\)/);
+    expect(src).toMatch(/const since = collectionSaveCount\(\);\s*const result = await window\.electron\.sync\.start\(providerId, \{ settings, fullSync: true \}\);/);
+    expect(src).toMatch(/applySyncChanges\(result\.changes, \{ since \}\)/);
+    expect((src.match(/syncSince = collectionSaveCount\(\);/g) || []).length).toBe(4);
+  });
+
+  test('the app saves after applying only when it saved since the sync started; a push always saves', () => {
+    expect(src).toMatch(/if \(since == null \|\| collectionSaveCountRef\.current !== since\) saveCollectionRef\.current\?\.\(next\);/);
+    const save = src.slice(src.indexOf('const saveCollection = useCallback('));
+    expect(save.slice(0, save.indexOf('window.electron.collection.save('))).toMatch(/collectionSaveCountRef\.current\+\+;/);
   });
 
   test('the push after a sync marks the Collection as it is, not the copy it loaded', () => {
@@ -26,6 +35,6 @@ describe('applying a sync result', () => {
     const body = src.slice(start, src.indexOf('}, []);', start));
     expect(body).toMatch(/setCollectionData\(prev => \{/);
     expect(body).toMatch(/applyCollectionChanges\(prev, changes\)/);
-    expect(body).toMatch(/saveCollectionRef\.current\?\.\(next\);/);
+    expect(body).toMatch(/saveCollectionRef\.current\?\.\(next\)/);
   });
 });

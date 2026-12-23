@@ -4332,7 +4332,9 @@ const Parachord = () => {
               // regardless of how the sync resolves.
               backgroundSyncInFlightRef.current.add(providerId);
               let result;
+              let syncSince;
               try {
+                syncSince = collectionSaveCount();
                 result = await window.electron.sync.start(providerId, { settings });
               } finally {
                 backgroundSyncInFlightRef.current.delete(providerId);
@@ -4344,7 +4346,7 @@ const Parachord = () => {
               if (result.success) {
                 // What the sync changed, applied to the Collection as it is
                 // now (#1816).
-                applySyncChanges(result.changes);
+                applySyncChanges(result.changes, { since: syncSince });
                 // Reload playlists to pick up what the sync pulled (and any
                 // conflict it flagged)
                 if (settings.syncPlaylists) {
@@ -5517,14 +5519,19 @@ const Parachord = () => {
   const showConfirmDialogRef = useRef(null);
   const saveCollectionRef = useRef(null);
   // A library sync's changes (#1816, sync-engine/collection-changes.js),
-  // applied to the Collection as it is on screen, then saved. Main applies the
-  // same changes to collection.json; the save here covers a save made between
-  // that write and this one. Anything saved while the sync ran stays: the
-  // sync never replaces the Collection. With `guard`, a result that would
-  // drop more than 50 songs and 10% of them isn't shown (likely an incomplete
-  // answer from the service). Stable, so the background sync's closure and
-  // the sync dialog can hold it.
-  const applySyncChanges = useCallback((changes, { guard = true } = {}) => {
+  // applied to the Collection as it is on screen. Main has already applied the
+  // same changes to collection.json, so this saves only when the app saved
+  // something itself since `since` (collectionSaveCount() taken when the sync
+  // started): such a save wrote the screen's copy without the sync's changes.
+  // Saving every time would rotate the three backups (#758) on every
+  // background sync, since nearly every sync moves some row's syncedAt.
+  // Anything saved while the sync ran stays: the sync never replaces the
+  // Collection. With `guard`, a result that would drop more than 50 songs and
+  // 10% of them isn't shown (likely an incomplete answer from the service).
+  // Stable, so the background sync's closure and the sync dialog can hold it.
+  const collectionSaveCountRef = useRef(0);
+  const collectionSaveCount = useCallback(() => collectionSaveCountRef.current, []);
+  const applySyncChanges = useCallback((changes, { guard = true, since } = {}) => {
     if (!changes) return;
     setCollectionData(prev => {
       const { collection: next, changed } = applyCollectionChanges(prev, changes);
@@ -5535,7 +5542,7 @@ const Parachord = () => {
         console.warn(`[Sync] Skipping UI update: sync result has ${next.tracks.length} tracks vs current ${prev.tracks?.length || 0} (net loss ${netLoss}, ${Math.round(lossRatio * 100)}%). Likely incomplete API response.`);
         return prev;
       }
-      saveCollectionRef.current?.(next);
+      if (since == null || collectionSaveCountRef.current !== since) saveCollectionRef.current?.(next);
       return next;
     });
   }, []);
@@ -9947,6 +9954,7 @@ const Parachord = () => {
     // Wizard "Sync Now" is explicit user intent — bypass the per-cycle
     // playlist staggering (parachord#800) so every selected playlist is
     // visited in this one run rather than spread over 4-5 background cycles.
+    const syncSince = collectionSaveCount();
     const result = await window.electron.sync.start(providerId, {
       settings: {
         ...settings,
@@ -9958,7 +9966,7 @@ const Parachord = () => {
     if (result.success) {
       // What the sync changed, applied to the Collection as it is now
       // (#1816). A sync the user started shows its result whatever it drops.
-      applySyncChanges(result.changes, { guard: false });
+      applySyncChanges(result.changes, { guard: false, since: syncSince });
 
       // Reload playlists if they were synced
       if (settings.syncPlaylists && selectedPlaylists.length > 0) {
@@ -13812,6 +13820,7 @@ ${trackListXml}
       return false;
     }
 
+    collectionSaveCountRef.current++;
     try {
       const result = await window.electron.collection.save(newData);
       if (!result?.success) {
@@ -34161,8 +34170,9 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
               console.log('[Sync] Apple Music re-authenticated with sync enabled, triggering immediate sync');
               // Re-auth catch-up — user just reconnected, treat as full sync
               // so they don't have to wait 4-5 background cycles (parachord#800).
+              const syncSince = collectionSaveCount();
               window.electron.sync.start('applemusic', { settings: syncSettings.applemusic, fullSync: true }).then(result => {
-                if (result?.success) applySyncChanges(result.changes);
+                if (result?.success) applySyncChanges(result.changes, { since: syncSince });
               }).catch(err => console.error('[Sync] Post-auth Apple Music sync failed:', err));
             }
           }).catch(() => {});
@@ -34609,8 +34619,9 @@ useEffect(() => {
             console.log('[Sync] Spotify re-authenticated with sync enabled, triggering immediate sync');
             // Re-auth catch-up — user just reconnected, treat as full sync
             // (parachord#800).
+            const syncSince = collectionSaveCount();
             window.electron.sync.start('spotify', { settings: syncSettings.spotify, fullSync: true }).then(result => {
-              if (result?.success) applySyncChanges(result.changes);
+              if (result?.success) applySyncChanges(result.changes, { since: syncSince });
             }).catch(err => console.error('[Sync] Post-auth sync failed:', err));
           }
         }).catch(() => {});
@@ -37028,6 +37039,7 @@ useEffect(() => {
     syncStatusModal.open && React.createElement(SyncStatusDialog, {
       resolverSyncSettings,
       applySyncChanges,
+      collectionSaveCount,
       setPlaylists,
       setSettingsTab,
       setSyncStatusModal,

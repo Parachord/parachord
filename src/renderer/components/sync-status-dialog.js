@@ -24,6 +24,7 @@ const SyncStatusDialog = React.memo(function SyncStatusDialog(props) {
     noteSyncAuth,
     resolverSyncSettings,
     applySyncChanges,
+    collectionSaveCount,
     setPlaylists,
     setSettingsTab,
     setSyncStatusModal,
@@ -149,10 +150,11 @@ React.createElement('div', {
                     if (authStatus.authenticated) {
                       // Explicit "Sync Now" button — bypass per-cycle stagger
                       // so the user gets a full sweep (parachord#800).
+                      const since = collectionSaveCount();
                       const result = await window.electron.sync.start(providerId, { settings, fullSync: true });
                       // Each provider's changes go on the Collection as it is
                       // then, so nothing saved meanwhile is lost (#1816).
-                      if (result.success) applySyncChanges(result.changes);
+                      if (result.success) applySyncChanges(result.changes, { since });
                     }
                   } catch (error) {
                     console.error(`[Sync] Quick sync failed for ${providerId}:`, error);
