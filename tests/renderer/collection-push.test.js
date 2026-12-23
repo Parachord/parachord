@@ -173,3 +173,137 @@ describe('a kind switched off in the sync settings is not pushed', () => {
     expect(app).toContain('}, { kinds: syncedKinds(settings) });');
   });
 });
+
+// #1813: saving or removing one item here. The add functions left the
+// "saved here" mark off (nothing was pushed until a restart), saved albums
+// and artists without their service ids, checked only Spotify's and Apple
+// Music's on-switches by name, ignored the per-kind switches, and read a
+// removal's id only off the row itself.
+describe('a save or a removal here (#1813)', () => {
+  const { manualSyncSources, nativeIdFields, immediateTargets, markPushed, CALLS } = require('../../src/renderer/lib/collection-push');
+  const on = { enabled: true };
+
+  test('a new row carries the mark the background push reads', () => {
+    expect(manualSyncSources(5)).toEqual({ manual: { addedAt: 5 } });
+    const plan = collectionPushPlan({ albums: [{ id: 'a', addedAt: 5, spotifyId: 'x', syncSources: manualSyncSources(5) }] }, SPOTIFY);
+    expect(plan.albums.ids).toEqual(['x']);
+  });
+
+  test('the service ids an item came with, its own or on its source', () => {
+    expect(nativeIdFields({ spotifyId: 's', sources: { applemusic: { appleMusicId: 'a' } } }, [SPOTIFY, APPLE, LB]))
+      .toEqual({ spotifyId: 's', appleMusicId: 'a' });
+    expect(nativeIdFields({ name: 'Wavves' }, [SPOTIFY, APPLE])).toEqual({});
+    expect(nativeIdFields({ spotifyId: 's' }, undefined)).toEqual({});
+  });
+
+  test('goes to every provider that is on, syncs the kind with it switched on, and has the id', () => {
+    const item = { spotifyId: 's', sources: { applemusic: { appleMusicId: 'a' } } };
+    const both = immediateTargets(item, 'tracks', [SPOTIFY, APPLE, LB], { spotify: on, applemusic: on, listenbrainz: on });
+    expect(both.map(t => [t.provider.id, t.id])).toEqual([['spotify', 's'], ['applemusic', 'a']]);
+  });
+
+  test('a paused or unset service is never called', () => {
+    expect(immediateTargets({ spotifyId: 's' }, 'tracks', [SPOTIFY], { spotify: { enabled: false } })).toEqual([]);
+    expect(immediateTargets({ spotifyId: 's' }, 'tracks', [SPOTIFY], {})).toEqual([]);
+    expect(immediateTargets({ spotifyId: 's' }, 'tracks', [SPOTIFY], null)).toEqual([]);
+  });
+
+  test('a kind switched off in its sync settings is not sent', () => {
+    expect(immediateTargets({ spotifyId: 's' }, 'albums', [SPOTIFY], { spotify: { enabled: true, syncAlbums: false } })).toEqual([]);
+    expect(immediateTargets({ spotifyId: 's' }, 'tracks', [SPOTIFY], { spotify: { enabled: true, syncAlbums: false } })).toHaveLength(1);
+  });
+
+  test('a provider that does not sync the kind (Apple Music artists) or has no id to send gets nothing', () => {
+    expect(immediateTargets({ appleMusicId: 'a' }, 'artists', [APPLE], { applemusic: on })).toEqual([]);
+    expect(immediateTargets({ name: 'Wavves' }, 'artists', [SPOTIFY], { spotify: on })).toEqual([]);
+  });
+
+  test('a removal finds the id on the row\'s source too, not only on the row', () => {
+    const row = { id: 't', sources: { spotify: { spotifyId: 's' } } };
+    expect(immediateTargets(row, 'tracks', [SPOTIFY], { spotify: on })).toEqual([{ provider: SPOTIFY, id: 's' }]);
+  });
+
+  test('a successful save marks the row, so the background push skips it', () => {
+    const row = { id: 'a', addedAt: 5, spotifyId: 'x', syncSources: manualSyncSources(5) };
+    const marked = markPushed(row, 'spotify', 9);
+    expect(marked.syncSources).toEqual({ manual: { addedAt: 5 }, spotify: { addedAt: 5, syncedAt: 9 } });
+    expect(row.syncSources.spotify).toBeUndefined();
+    expect(collectionPushPlan({ albums: [marked] }, SPOTIFY).albums.ids).toEqual([]);
+  });
+
+  test('each kind has its save and its removal call', () => {
+    expect(CALLS).toEqual({
+      tracks: { save: 'saveTracks', remove: 'removeTracks' },
+      albums: { save: 'saveAlbums', remove: 'removeAlbums' },
+      artists: { save: 'followArtists', remove: 'unfollowArtists' },
+    });
+  });
+
+  describe('app.js', () => {
+    const app = read('src/renderer/app.js');
+    const body = (name) => {
+      const start = app.indexOf(`const ${name} = useCallback(`);
+      return app.slice(start, app.indexOf('\n  }, [', start));
+    };
+    const fns = ['addTrackToCollection', 'addAlbumToCollection', 'addArtistToCollection',
+      'removeTrackFromCollection', 'removeAlbumFromCollection', 'removeArtistFromCollection'];
+
+    test('the add and remove functions name no service and call no sync IPC themselves', () => {
+      for (const name of fns) {
+        const b = body(name);
+        expect(b.length).toBeGreaterThan(100);
+        expect(b).not.toMatch(/'spotify'|'applemusic'|syncSettings\??\.(spotify|applemusic)/);
+        expect(b).not.toMatch(/window\.electron\.sync\.(save|remove|follow|unfollow)/);
+      }
+    });
+
+    test('new albums and artists carry the saved-here mark; new tracks too', () => {
+      expect(body('addTrackToCollection')).toMatch(/newTrack\.syncSources = manualSyncSources\(addedAt\);/);
+      expect(body('addAlbumToCollection')).toMatch(/syncSources: manualSyncSources\(addedAt\)/);
+      expect(body('addArtistToCollection')).toMatch(/syncSources: manualSyncSources\(addedAt\)/);
+    });
+
+    test('saves and removals go through the shared helpers', () => {
+      expect(body('addTrackToCollection')).toMatch(/saveToSyncProviders\('tracks', track, trackId, track\.title\)/);
+      expect(body('addAlbumToCollection')).toMatch(/saveToSyncProviders\('albums', album, albumId, album\.title\)/);
+      expect(body('addArtistToCollection')).toMatch(/saveToSyncProviders\('artists', artist, artistId, artist\.name\)/);
+      expect(body('removeTrackFromCollection')).toMatch(/removeFromSyncProviders\('tracks', rows, track\.title\)/);
+      expect(body('removeAlbumFromCollection')).toMatch(/removeFromSyncProviders\('albums', /);
+      expect(body('removeArtistFromCollection')).toMatch(/removeFromSyncProviders\('artists', \[existingArtist\], artist\.name\)/);
+      const save = body('saveToSyncProviders');
+      expect(save).toMatch(/nativeIdFields\(item, providers\)/);
+      expect(save).toMatch(/immediateTargets\(item, kind, providers, resolverSyncSettingsRef\.current\)/);
+      expect(save).toMatch(/markPushed\(row, provider\.id, Date\.now\(\)\)/);
+    });
+  });
+});
+
+// #1814 review: something already saved stops before anything is sent, and a
+// new row carries its service ids in its first write.
+describe('a save of something already saved (#1814)', () => {
+  const app = read('src/renderer/app.js');
+  const body = (name) => {
+    const start = app.indexOf(`const ${name} = useCallback(`);
+    return app.slice(start, app.indexOf('\n  }, [', start));
+  };
+  const before = (b, a, c) => { expect(b.indexOf(a)).toBeGreaterThan(-1); expect(b.indexOf(a)).toBeLessThan(b.indexOf(c)); };
+
+  test('each add checks the saved Collection before writing or sending', () => {
+    before(body('addTrackToCollection'), 'if (findSavedSong(saved, track)) {', 'setCollectionData(');
+    before(body('addAlbumToCollection'), 'if (findSavedAlbumCopy(album, collectionDataRef.current?.albums || [])) {', 'setCollectionData(');
+    before(body('addArtistToCollection'), "if ((collectionDataRef.current?.artists || []).some(a => a.id === artistId)) {", 'setCollectionData(');
+    expect(body('addTrackToCollection')).not.toMatch(/!findSavedTrack\(saved, track\)/);
+  });
+
+  test('a new row carries the service ids it came with in its first write', () => {
+    expect(body('addTrackToCollection')).toMatch(/\.\.\.nativeIdFields\(track, syncProvidersListRef\.current\),/);
+    expect(body('addAlbumToCollection')).toMatch(/\.\.\.nativeIdFields\(album, syncProvidersListRef\.current\),/);
+    expect(body('addArtistToCollection')).toMatch(/\.\.\.nativeIdFields\(artist, syncProvidersListRef\.current\),/);
+    expect(app).toMatch(/\.then\(list => \{ syncProvidersListRef\.current = list \|\| \[\]; return list; \}\)/);
+  });
+
+  test('a patch that changes nothing writes nothing', () => {
+    expect(body('patchCollectionRow')).toMatch(/if \(patched === rows\[index\]\) return prev;/);
+    expect(body('saveToSyncProviders')).toMatch(/return missing\.length === 0 \? row : \{ \.\.\.ids, \.\.\.row \};/);
+  });
+});

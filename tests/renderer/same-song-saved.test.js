@@ -147,7 +147,7 @@ describe('wiring', () => {
     const stop = add.indexOf('findSavedSong(saved, track)');
     expect(stop).toBeGreaterThan(-1);
     expect(stop).toBeLessThan(add.indexOf('clearBatch('));
-    expect(stop).toBeLessThan(add.indexOf('sync.saveTracks('));
+    expect(stop).toBeLessThan(add.indexOf('saveToSyncProviders('));
     expect(stop).toBeLessThan(add.indexOf('pushLoveToScrobblers('));
   });
 
