@@ -105,6 +105,32 @@ describe('step 1 comes from the registry', () => {
   });
 });
 
+// #1821 / #1822: a plug-in that reports its own sign-in (capabilities.status)
+// has no entry in pluginAccounts until it answers getStatus, or when the read
+// fails, and step 1 then read it as connected because it was on and playing.
+// Home reads it as signed out until it says it's signed in; Settings keeps
+// signedInMap as it is (no verdict never locks a switch, #1614).
+describe('a plug-in that reports its own sign-in', () => {
+  const amazon = registry[2];
+  const opts = (accounts) => ({ accounts: GS.gettingStartedAccounts([amazon], accounts), playbackResolvers: ['amazonmusic'] });
+  test('no answer yet, or a failed read, is not connected', () => {
+    expect(GS.serviceState(amazon, opts({})).state).toBe('connect');
+    expect(GS.serviceConnected([amazon], opts({}))).toBe(false);
+  });
+  test('its answer decides', () => {
+    expect(GS.serviceState(amazon, opts({ amazonmusic: false })).state).toBe('connect');
+    expect(GS.serviceState(amazon, opts({ amazonmusic: true })).state).toBe('connected');
+  });
+  test('only status plug-ins are filled in; the map passed in is left alone', () => {
+    const accounts = { spotify: true };
+    const out = GS.gettingStartedAccounts(registry, accounts);
+    expect(out).toEqual({ spotify: true, amazonmusic: false });
+    expect(accounts).toEqual({ spotify: true });
+    // A plug-in with no status surface keeps "on and playing counts".
+    expect(GS.serviceState(registry[4], { accounts: out, playbackResolvers: ['subsonic'] }).state).toBe('connected');
+  });
+});
+
 describe('the steps', () => {
   test('each is done on its own rule; current is the first not done', () => {
     expect(GS.gettingStartedSteps({}).current).toBe('connect');
@@ -280,7 +306,7 @@ describe('app wiring', () => {
   });
 
   test('step 1 reads playbackResolvers and the playback limits, not activeResolvers alone', () => {
-    expect(app).toContain('const opts = { accounts: pluginAccounts, setupNeeded: pluginSetupNeeded, playbackResolvers, playbackLimits };');
+    expect(app).toContain('const opts = { accounts: GS.gettingStartedAccounts(plugins.services, pluginAccounts), setupNeeded: pluginSetupNeeded, playbackResolvers, playbackLimits };');
   });
 });
 
