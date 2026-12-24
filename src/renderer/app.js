@@ -1298,7 +1298,7 @@ const { normalizeForId, generateTrackId, generateAlbumId, generateArtistId, isPl
 // the run (runLoveImport) lives in hooks/use-loves.js.
 const LoveImport = require('./lib/love-import');
 const { collectionChanges, applyCollectionChanges } = require('../../sync-engine/collection-changes');
-const { pushCollection, syncedKinds, CALLS: COLLECTION_CALLS, manualSyncSources, nativeIdFields, immediateTargets, markPushed, serviceIdEntries } = require('./lib/collection-push');
+const { pushCollection, syncedKinds, CALLS: COLLECTION_CALLS, manualSyncSources, nativeIdFields, savedRowFields, immediateTargets, markPushed, serviceIdEntries } = require('./lib/collection-push');
 const { usePluginLibraries } = require('./hooks/use-plugin-libraries');
 const { useRecentContexts } = require('./hooks/use-recent-contexts');
 const { albumRunsFromListens, runsToLookUp, albumEntryFromListens } = require('./lib/listened-albums');
@@ -14295,7 +14295,7 @@ ${trackListXml}
       }
 
       const newAlbum = {
-        ...nativeIdFields(album, syncProvidersListRef.current),
+        ...savedRowFields('albums', album, syncProvidersListRef.current),
         id: albumId,
         title: album.title,
         artist: album.artist,
@@ -14437,7 +14437,7 @@ ${trackListXml}
       }
 
       const newArtist = {
-        ...nativeIdFields(artist, syncProvidersListRef.current),
+        ...savedRowFields('artists', artist, syncProvidersListRef.current),
         id: artistId,
         name: artist.name,
         image: artist.image || null,

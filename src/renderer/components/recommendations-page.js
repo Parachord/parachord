@@ -291,7 +291,7 @@ React.createElement('p', {
                 animationDelay: Math.min(index * 30, 300),
                 onOpen: () => fetchArtistData(item.name),
                 onPlay: playArtistTopTracks,
-                onContextMenu: () => window.showItemMenu(artistMenu({ id: item.id, name: item.name, image: img }))
+                onContextMenu: () => window.showItemMenu(artistMenu({ id: item.id, name: item.name, image: img, mbid: item.mbid }))
               });
             };
 

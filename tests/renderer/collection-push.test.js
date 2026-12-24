@@ -297,8 +297,9 @@ describe('a save of something already saved (#1814)', () => {
 
   test('a new row carries the service ids it came with in its first write', () => {
     expect(body('addTrackToCollection')).toMatch(/\.\.\.nativeIdFields\(track, syncProvidersListRef\.current\),/);
-    expect(body('addAlbumToCollection')).toMatch(/\.\.\.nativeIdFields\(album, syncProvidersListRef\.current\),/);
-    expect(body('addArtistToCollection')).toMatch(/\.\.\.nativeIdFields\(artist, syncProvidersListRef\.current\),/);
+    // Albums and artists keep their MusicBrainz id too (#1823, savedRowFields).
+    expect(body('addAlbumToCollection')).toMatch(/\.\.\.savedRowFields\('albums', album, syncProvidersListRef\.current\),/);
+    expect(body('addArtistToCollection')).toMatch(/\.\.\.savedRowFields\('artists', artist, syncProvidersListRef\.current\),/);
     expect(app).toMatch(/\.then\(list => \{ syncProvidersListRef\.current = list \|\| \[\]; return list; \}\)/);
   });
 
@@ -340,5 +341,66 @@ describe('serviceIdEntries (#1815)', () => {
     expect(app).toMatch(/writeRowTombstones\('artists', \[artist\], \{ clear: true \}\);[\s\S]{0,200}saveToSyncProviders\('artists', artist, artistId, artist\.name\);/);
     const helper = app.slice(app.indexOf('const writeRowTombstones = useCallback('));
     expect(helper.slice(0, helper.indexOf('}, []);'))).toMatch(/serviceIdEntries\(rows, await syncProviderList\(\)\)[\s\S]*api\.clearBatch\(entries, kind\) : api\.addBatch\(entries, kind\)/);
+  });
+});
+
+// #1823: a saved album or artist kept only its service ids. Its MusicBrainz
+// id and its sources were dropped, so the saved row was the weakest copy of
+// the album or artist.
+describe('savedRowFields (#1823)', () => {
+  const { savedRowFields } = require('../../src/renderer/lib/collection-push');
+  const RG = '3c8e0e4c-1b7f-4a39-9d6e-4f3e8d2b1a11';
+  const ARTIST = '9b1f2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d';
+
+  test("an album keeps its release group's MusicBrainz id", () => {
+    expect(savedRowFields('albums', { title: 'Album A', releaseGroupMbid: RG }, [SPOTIFY])).toEqual({ releaseGroupMbid: RG });
+    expect(savedRowFields('albums', { title: 'Album A', releaseGroupId: RG }, [])).toEqual({ releaseGroupMbid: RG });
+    // A page opened by its group id says so (albumVersionsGroup).
+    expect(savedRowFields('albums', { id: RG, isReleaseGroup: true }, [])).toEqual({ releaseGroupMbid: RG });
+  });
+
+  test('a release id, a slug or a service id is never taken for the group', () => {
+    expect(savedRowFields('albums', { id: RG, title: 'Album A' }, [])).toEqual({});
+    expect(savedRowFields('albums', { releaseGroupMbid: 'artist-album-a' }, [])).toEqual({});
+  });
+
+  test('an album keeps its sources and the service ids on them', () => {
+    const sources = { spotify: { spotifyId: 'spa1', url: 'https://open.spotify.com/album/spa1' } };
+    expect(savedRowFields('albums', { title: 'Album A', sources }, [SPOTIFY, APPLE])).toEqual({ spotifyId: 'spa1', sources });
+    expect(savedRowFields('albums', { sources: {} }, [])).toEqual({});
+  });
+
+  test('an artist keeps its MusicBrainz id', () => {
+    expect(savedRowFields('artists', { name: 'Artist', mbid: ARTIST, spotifyId: 'spr1' }, [SPOTIFY]))
+      .toEqual({ spotifyId: 'spr1', mbid: ARTIST });
+    expect(savedRowFields('artists', { name: 'Artist', mbid: 'not-an-id' }, [])).toEqual({});
+    // An artist row's own id is a slug, never its MusicBrainz id.
+    expect(savedRowFields('artists', { id: ARTIST, name: 'Artist' }, [])).toEqual({});
+  });
+
+  test('nothing to keep is an empty object', () => {
+    expect(savedRowFields('albums', null, [SPOTIFY])).toEqual({});
+    expect(savedRowFields('artists', { name: 'Artist' }, undefined)).toEqual({});
+  });
+
+  describe('app.js', () => {
+    const app = read('src/renderer/app.js');
+    const body = (name) => {
+      const start = app.indexOf(`const ${name} = useCallback(`);
+      return app.slice(start, app.indexOf('\n  }, [', start));
+    };
+    test('new album and artist rows are built from it', () => {
+      expect(body('addAlbumToCollection')).toMatch(/\.\.\.savedRowFields\('albums', album, syncProvidersListRef\.current\),/);
+      expect(body('addArtistToCollection')).toMatch(/\.\.\.savedRowFields\('artists', artist, syncProvidersListRef\.current\),/);
+    });
+    test("the artist page's Follow passes the artist's MusicBrainz id", () => {
+      const page = read('src/renderer/components/artist-page.js');
+      expect(page).not.toMatch(/addArtistToCollection\(\{ name: currentArtist\.name, image: artistImage \}\)/);
+      expect(page.match(/addArtistToCollection\(\{ name: currentArtist\.name, mbid: currentArtist\.mbid, image: artistImage \}\)/g)).toHaveLength(2);
+    });
+    test('a drag onto the Collection carries the ids too', () => {
+      expect(read('src/renderer/components/cards.js')).toMatch(/releaseGroupMbid: release\.releaseGroupMbid \|\| null/);
+      expect(read('src/renderer/components/artist-card.js')).toMatch(/\.\.\.\(artist\.mbid \? \{ mbid: artist\.mbid \} : \{\}\)/);
+    });
   });
 });

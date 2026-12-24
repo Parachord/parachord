@@ -14,6 +14,7 @@
 // Pure; loads under plain Node.
 
 const { lbMbidOf } = require('./playlist-share');
+const { isMusicBrainzId } = require('./album-catalog');
 
 const nameOf = (v) => (v && typeof v === 'object' ? v.name || null : v || null);
 const yearOf = (v) => {
@@ -57,7 +58,9 @@ function releaseMenu(album, opts = {}) {
 /** An artist: `artist` is a name or { id, name, image }. */
 function artistMenu(artist) {
   const a = artist && typeof artist === 'object' ? artist : { name: artist };
-  return { type: 'artist', artist: { id: a.id || null, name: a.name || '', image: a.image || null } };
+  // Its MusicBrainz id too when it has one, so Add to Collection keeps it (#1823).
+  const mbid = isMusicBrainzId(a.mbid) ? { mbid: a.mbid } : {};
+  return { type: 'artist', artist: { id: a.id || null, name: a.name || '', image: a.image || null, ...mbid } };
 }
 
 /**
