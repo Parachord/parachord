@@ -119,14 +119,16 @@ describe('what a saved source update may replace (pure)', () => {
 
 describe('resolveTrack forceResolvers (markers)', () => {
   test('the option is read, and an empty list changes nothing', () => {
-    expect(appSrc).toContain('forceResolvers = [] } = options;');
+    expect(appSrc).toContain('forceResolvers = [], report = null } = options;');
     expect(appSrc).toContain('const forcedIds = new Set(forceResolvers || []);');
     // An unforced call has an empty set, so every gate below is inert.
     expect(appSrc).toContain('forcedIds.size === 0 &&');
   });
 
-  test('a forced plug-in counts as missing, so it is asked again', () => {
-    expect(appSrc).toContain('if (!(forcedIds.has(id) || !availableResolverIds.includes(id))) return false;');
+  test('a forced call asks exactly the forced plug-ins, as missing', () => {
+    // Not also the active plug-ins with no answer on file (#1810): that asked
+    // the plug-in the live re-resolve had just left out.
+    expect(appSrc).toContain('if (forcedIds.size > 0 ? !forcedIds.has(id) : availableResolverIds.includes(id)) return false;');
     // Plan-blocked plug-ins are not asked for a source they would refuse.
     expect(appSrc).toContain('if (forcedIds.has(id) && !(playbackResolversRef.current || currentActiveResolvers).includes(id)) return false;');
   });
@@ -209,7 +211,10 @@ describe('the shared element recovers a dead stream source (markers)', () => {
     // the flag is read before the ask, not after it.
     expect(engineSrc).toContain('const advancing = isAdvancingTrackRef.current || spinoffModeRef.current;');
     expect(engineSrc).toContain('const skipIfAdvancing = (reason, advancing) => {');
-    expect(engineSrc).toContain('skipIfAdvancing(`${label} playback: the saved source is gone`, advancing)');
+    // The chain end (#1810) takes the flag as read before the ask, and skips
+    // only for a failure that lets an advancing queue move on.
+    expect(engineSrc).toContain('if (failedPlaySkips(outcome.failure, wasAdvancing) && skipIfAdvancing(reason, wasAdvancing)) return;');
+    expect(engineSrc).toContain('endElementFallbackChain(owner, track, `${label} playback: the saved source is gone`, errorMessage, advancing)');
   });
 
   test('the copy says what a server actually answered, not a format verdict', () => {
@@ -222,7 +227,7 @@ describe('the shared element recovers a dead stream source (markers)', () => {
     expect(message).not.toMatch(/\bsong\b/i);
     // One message for both places a dead source surfaces.
     expect(engineSrc).toContain('errorMessage = staleStreamSourceMessage(label);');
-    expect(engineSrc).toContain('message: staleStreamSourceMessage(streamLabel)');
+    expect(engineSrc).toContain('`${streamLabel} playback: the saved source is gone`, staleStreamSourceMessage(streamLabel));');
     expect(engineSrc).not.toContain('The song may have been removed');
   });
 
@@ -230,7 +235,7 @@ describe('the shared element recovers a dead stream source (markers)', () => {
     const body = engineSrc.slice(engineSrc.indexOf(recovery));
     const next = body.indexOf('if (playNextSourceAfterDeadStream(owner, track)) return;');
     expect(next).toBeGreaterThan(-1);
-    expect(next).toBeLessThan(body.indexOf('skipIfAdvancing(`${label} playback: the saved source is gone`, advancing)'));
+    expect(next).toBeLessThan(body.indexOf('endElementFallbackChain(owner, track, `${label} playback: the saved source is gone`, errorMessage, advancing)'));
     expect(next).toBeLessThan(body.indexOf('showConfirmDialog({'));
     // Only after the fresh-source retry: a source that came back plays first.
     expect(next).toBeGreaterThan(body.indexOf('handlePlayRef.current?.(retry, { historyHandled: true });'));

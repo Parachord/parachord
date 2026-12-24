@@ -60,8 +60,8 @@ describe('handlePlay and the shared element hold a failed track for Play (#1295)
   };
 
   test("handlePlay's failure helper holds the track whenever it does not skip", () => {
-    const helper = bodyOf('const autoSkipIfAdvancing = (reason, { needsNetwork = true } = {}) => {', '\n    };');
-    const notAdvancing = helper.indexOf('if (!(isAdvancingTrackRef.current || spinoffModeRef.current))');
+    const helper = bodyOf('const autoSkipIfAdvancing = (reason, { needsNetwork = true, advancing } = {}) => {', '\n    };');
+    const notAdvancing = helper.indexOf('if (!isAdvancing) {');
     expect(notAdvancing).toBeGreaterThan(-1);
     const branch = helper.slice(notAdvancing, helper.indexOf('return false;', notAdvancing));
     expect(branch).toMatch(/holdFailedTrack\(\)/);
@@ -135,7 +135,7 @@ describe('every failure path stops on the track when offline (#1297)', () => {
   };
 
   test('the skip helper asks first, before it can skip', () => {
-    const helper = bodyOf('const autoSkipIfAdvancing = (reason, { needsNetwork = true } = {}) => {', '\n    };');
+    const helper = bodyOf('const autoSkipIfAdvancing = (reason, { needsNetwork = true, advancing } = {}) => {', '\n    };');
     const offline = helper.indexOf('if (stopIfOffline({ needsNetwork })) return true;');
     expect(offline).toBeGreaterThan(-1);
     expect(offline).toBeLessThan(helper.indexOf("handleNextRef.current(false, { trigger: 'unplayable' })"));
@@ -158,12 +158,13 @@ describe('every failure path stops on the track when offline (#1297)', () => {
     const offlineCheck = 'if (stopIfOffline({ needsNetwork: !resolver.capabilities?.local })) return;';
     const refused = bodyOf('if (!success) {', "\n    } catch (error) {");
     expect(refused.indexOf(offlineCheck)).toBeGreaterThan(-1);
-    for (const later of ["resolverId === 'spotify' && !sourceToPlay._spotifyRetried", "resolverId === 'applemusic' && !trackOrSource._appleMusicFallback", 'forceRefresh: true']) {
+    // The forced re-resolve is the chain end's one live look-up now (#1810).
+    for (const later of ["resolverId === 'spotify' && !sourceToPlay._spotifyRetried", "resolverId === 'applemusic' && !trackOrSource._appleMusicFallback", 'await endFallbackChain(']) {
       expect(refused.indexOf(later)).toBeGreaterThan(refused.indexOf(offlineCheck));
     }
     const thrown = bodyOf("console.error(`❌ Error playing with ${resolver.name}:`, error);", '\n  };');
     expect(thrown.indexOf(offlineCheck)).toBeGreaterThan(-1);
-    expect(thrown.indexOf('forceRefresh: true')).toBeGreaterThan(thrown.indexOf(offlineCheck));
+    expect(thrown.indexOf('await endFallbackChain(')).toBeGreaterThan(thrown.indexOf(offlineCheck));
   });
 
   test("an embedded player's failure doesn't fall back to another source offline", () => {

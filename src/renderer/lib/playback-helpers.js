@@ -199,7 +199,7 @@ function sourcesChangedOnRecheck(cachedSources, freshSources) {
 function trackToHoldAfterFailure(track) {
   if (!track || typeof track !== 'object') return null;
   const {
-    _activeResolver, _streamOwner, _spotifyFallback, _appleMusicFallback, _fallbackExcluded, status,
+    _activeResolver, _streamOwner, _spotifyFallback, _appleMusicFallback, _fallbackExcluded, _liveResolved, status,
     ...held
   } = track;
   return held;
@@ -220,7 +220,8 @@ function staleStreamSourceMessage(label) {
 // fetch" (see musicbrainz-fetch.js), and the queue should still move past it.
 // navigator.onLine can say true behind a dead network, so this catches the
 // common case (Wi-Fi off, cable out, Airplane Mode), not every one.
-const OFFLINE_PLAY_MESSAGE = "Couldn't start playing. Check your connection and try again.";
+// The same words as any play that couldn't start (lib/play-failure.js).
+const OFFLINE_PLAY_MESSAGE = require('./play-failure').PLAY_START_FAILED_MESSAGE;
 function isDeviceOffline(nav) {
   return !!nav && nav.onLine === false;
 }

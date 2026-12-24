@@ -70,7 +70,7 @@ describe('through the scheduler', () => {
 
 describe('app.js wiring', () => {
   test('resolveTrack applies the gate through skipsLocalFill with its onScreen option', () => {
-    expect(app).toMatch(/forceEnrichment = false, onScreen = false, forceResolvers = \[\] \} = options;/);
+    expect(app).toMatch(/forceEnrichment = false, onScreen = false, forceResolvers = \[\], report = null \} = options;/);
     // A forced re-ask (a source the plug-in no longer has) is never answered
     // from the saved sources the gate protects; an unforced call has an empty
     // set, so the gate behaves exactly as before.

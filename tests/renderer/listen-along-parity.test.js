@@ -113,7 +113,7 @@ describe('10: Play while the session waits', () => {
   });
 
   test('a friend\'s track that can\'t play waits (or plays a held newer one) instead of skipping into the queue', () => {
-    const skip = between(engine, 'const autoSkipIfAdvancing = (reason', 'if (!(isAdvancingTrackRef.current || spinoffModeRef.current)) {');
+    const skip = between(engine, 'const autoSkipIfAdvancing = (reason', 'if (!isAdvancing) {');
     expect(skip).toMatch(/if \(listenAlongFriendRef\.current && trackOrSource\?\._playbackContext\?\.type === 'listenAlong'\) \{/);
     expect(skip).toMatch(/const held = listenAlongPendingTrackRef\.current;/);
     expect(skip).toMatch(/listenAlongWaitingRef\.current = 'unplayable';\s*holdFailedTrack\(\);/);

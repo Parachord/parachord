@@ -366,20 +366,21 @@ describe('handlePlay on the real hook: the plugin branch, behaviourally', () => 
         getPlaybackManifest: () => new Promise(() => {}), // hung forever
         relayLicense: async () => 'TElDRU5TRQ=='
       };
-      const { handlePlay, widevine, showConfirmDialog } = widevineEngineWith(resolver);
+      const { handlePlay, widevine, showConfirmDialog, showToast } = widevineEngineWith(resolver);
 
       const playing = handlePlay(track('t5'));
       await jest.advanceTimersByTimeAsync(10000); // the budget passes
       await playing;
 
       // The hung fetch never reached a session; the play failed as an
-      // ordinary playback error (the widevine arm's couldn't-start dialog,
-      // the timeout itself logged), not a hang.
+      // ordinary playback error (no other plug-in to look it up with, so it
+      // stops on the track with mobile's couldn't-start message, #1810; the
+      // timeout itself logged), not a hang.
       expect(widevine.playPlugin).not.toHaveBeenCalled();
-      expect(showConfirmDialog).toHaveBeenCalledWith(expect.objectContaining({
-        type: 'error',
-        message: 'This Plug track didn’t start. Try another source, or try again.'
-      }));
+      expect(showConfirmDialog).not.toHaveBeenCalled();
+      expect(showToast).toHaveBeenCalledWith(
+        "Couldn't start playing. Check your connection and try again.", 'error', null, expect.anything(),
+      );
       const logged = console.error.mock.calls.map((args) => args.join(' ')).join('\n');
       expect(logged).toContain('getPlaybackManifest timed out');
     } finally {
