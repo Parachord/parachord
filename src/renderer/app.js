@@ -101,6 +101,16 @@ const isMac = window.electron?.platform === 'darwin';
 // of grinding through retries (src/renderer/lib/itunes-rate-limiter.js).
 window.iTunesRateLimiter = require('./lib/itunes-rate-limiter').createITunesRateLimiter();
 
+// The fetch a plug-in's code gets (#1810): fast-fail by default, long for the
+// methods resolver-loader.js lists (lib/plugin-fetch.js). Read through
+// window.fetch at call time; the app's own fetch is unchanged.
+{
+  const { makePluginFetch } = require('./lib/plugin-fetch');
+  const appFetch = (url, options) => window.fetch(url, options);
+  window.__parachordFetchFast = makePluginFetch(appFetch, 'fast');
+  window.__parachordFetchLong = makePluginFetch(appFetch, 'long');
+}
+
 // SSRF guard (isPublicHttpUrl), hosted-playlist fetch limits, playlist-URL
 // classification (classifyPlaylistUrl / isProviderPlaylistUrl /
 // isProviderImportedPlaylist), and buildPlaylistSavePayload live in

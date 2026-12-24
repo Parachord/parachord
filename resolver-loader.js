@@ -4,6 +4,31 @@
  * Loads and instantiates .axe resolver plugins
  */
 
+// The plug-in methods whose fetch gets the long time limits (#1810):
+// mobile's list, verbatim (parachord-mobile resolver-loader.js). AI chat and
+// models, library / playlist / loved sync, recommendations and charts, artist
+// metadata, user and friend lookups, concerts. `_call` is the helper
+// Subsonic's library and playlist methods page through.
+const LONG_FETCH_METHODS = new Set([
+  '_call',
+  'chat', 'generate', 'listModels', 'testConnection', 'describeError', 'completionOptions',
+  'getLibrary', 'buildIndex', 'getPlaylists', 'lookupPlaylist', 'getLovedPage',
+  'getRecommendations', 'expandRecommendationSection', 'getHistoryMixes', 'getCharts',
+  'getArtistReleases', 'getArtistTopTracks', 'getArtistBio',
+  'getRecentListens', 'getNowPlaying', 'getTopItems',
+  'getSimilarUsers', 'getSimilarArtists', 'getSimilarTracks',
+  'getFollowing', 'findUser', 'follow', 'unfollow',
+  'searchArtistEvents', 'searchArtist', 'lookupWikidataId',
+]);
+
+// The host's two plug-in fetches, read as each plug-in loads.
+const pluginFastFetch = () => ((typeof window !== 'undefined' && typeof window.__parachordFetchFast === 'function')
+  ? window.__parachordFetchFast
+  : null);
+const pluginLongFetch = () => ((typeof window !== 'undefined' && typeof window.__parachordFetchLong === 'function')
+  ? window.__parachordFetchLong
+  : null);
+
 class ResolverLoader {
   /**
    * options.host: what this host supplies plugins (the plug-in host
@@ -252,7 +277,11 @@ class ResolverLoader {
       if (typeof libSource !== 'string') {
         throw new Error(`implementation._lib for ${manifest.id} must be serialized function source (a String(fn) of the factory)`);
       }
-      const libFactory = new Function('return ' + libSource)();
+      // The library's helpers get the fast fetch, as every method does by
+      // default (#1810, see LONG_FETCH_METHODS below).
+      const libFactory = pluginFastFetch()
+        ? new Function('fetch', 'return ' + libSource)(pluginFastFetch())
+        : new Function('return ' + libSource)();
       if (typeof libFactory !== 'function') {
         throw new Error(`implementation._lib for ${manifest.id} must be a function`);
       }
@@ -266,11 +295,27 @@ class ResolverLoader {
     // the destructured rest of a defaulted object).
     const implFunctions = {};
 
+    // A plug-in's fetch fails fast (#1810, parachord-mobile#1033): every
+    // method gets the fast profile (8 s to a response, 12 s for the call), so
+    // a resolve, search or stream request to a dead self-hosted server fails
+    // in seconds and playback moves to the next source. The methods on
+    // LONG_FETCH_METHODS get the long one (60 s / 120 s). The binding is
+    // lexical, so it holds across awaits; a helper a long method calls
+    // through this.<helper> keeps the fast profile unless it is on the list
+    // too. One request picks either with fetch(url, { timeoutProfile }).
+    // Without the host's two fetches (tests, an older host) a plug-in uses
+    // the global fetch, as before. src/renderer/lib/plugin-fetch.js.
+    const fastFetch = pluginFastFetch();
+    const longFetch = pluginLongFetch();
+
     // Convert string implementations to actual functions
     for (const [key, fnString] of Object.entries(methods)) {
       try {
         // Create function from string
-        const fn = new Function('return ' + fnString)();
+        const boundFetch = (longFetch && LONG_FETCH_METHODS.has(key)) ? longFetch : fastFetch;
+        const fn = boundFetch
+          ? new Function('fetch', 'return ' + fnString)(boundFetch)
+          : new Function('return ' + fnString)();
         implFunctions[key] = fn;
       } catch (error) {
         console.error(`Failed to create function ${key} for ${manifest.id}:`, error);
@@ -1430,6 +1475,8 @@ class ResolverLoader {
     return 'unknown';
   }
 }
+
+ResolverLoader.LONG_FETCH_METHODS = LONG_FETCH_METHODS;
 
 // Export for use in main app
 if (typeof module !== 'undefined' && module.exports) {
