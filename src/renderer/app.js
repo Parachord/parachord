@@ -36012,7 +36012,7 @@ useEffect(() => {
   const homeGettingStartedModel = useMemo(() => {
     const GS = GettingStartedModel;
     const plugins = GS.stepOnePlugins(loadedResolvers);
-    const opts = { accounts: pluginAccounts, setupNeeded: pluginSetupNeeded, playbackResolvers, playbackLimits };
+    const opts = { accounts: GS.gettingStartedAccounts(plugins.services, pluginAccounts), setupNeeded: pluginSetupNeeded, playbackResolvers, playbackLimits };
     const serviceStates = Object.fromEntries(plugins.services.map(r => [r.id, GS.serviceState(r, opts)]));
     const scrobblers = GS.scrobblerPlugins(metaServices);
     const scrobblerStates = Object.fromEntries(scrobblers.map(sv => [sv.id, !!metaServiceConfigs?.[sv.id]?.username]));

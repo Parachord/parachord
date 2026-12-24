@@ -98,6 +98,21 @@ function serviceState(resolver, { accounts = {}, setupNeeded = {}, playbackResol
   return { state: 'connected', label: null };
 }
 
+// Step 1's `accounts`: the sign-ins app.js knows (signedInMap), with every
+// plug-in that reports its own sign-in (capabilities.status) and needs an
+// account read as signed out until its reply says otherwise. With no reply
+// yet, or a failed read, it has no entry, and serviceState would count it
+// as connected because it is on and playing (#1821, #1822; mobile's
+// homePluginAccounts, parachord-mobile#1041). Only Home reads this: Settings
+// keeps signedInMap, where no verdict never locks a switch (#1614).
+function gettingStartedAccounts(services, accounts) {
+  const out = { ...(accounts || {}) };
+  for (const r of services || []) {
+    if (r && caps(r).status && needsAccount(r) && !Object.prototype.hasOwnProperty.call(out, r.id)) out[r.id] = false;
+  }
+  return out;
+}
+
 // Something to play from: a service that needs an account is signed in and
 // playing, or a music folder is added.
 function serviceConnected(services, opts) {
@@ -165,6 +180,7 @@ module.exports = {
   setupMissing,
   stepOnePlugins,
   serviceState,
+  gettingStartedAccounts,
   serviceConnected,
   scrobblerConnected,
   scrobblerPlugins,
