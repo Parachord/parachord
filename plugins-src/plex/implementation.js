@@ -30,6 +30,11 @@
 // The functions materialize fully isolated (resolver-loader.js uses
 // new Function) but are installed as methods of one object, so `this.x` works.
 module.exports = {
+  // A library, playlist or loved-tracks page passes timeoutProfile: 'long'.
+  // Where there's no serverFetch bridge (mobile), this falls back to the
+  // plug-in fetch, which fails fast unless the method is on the host's long
+  // list; this helper isn't, so a big page would be cut off at 12 s (#1810).
+  // Desktop's bridge ignores the option and keeps its own timeoutMs.
   _fetch: async function (url, options) {
     options = options || {};
     if (window.electron && window.electron.plex && window.electron.plex.fetch) {
@@ -241,7 +246,7 @@ module.exports = {
       var pageSize = 1000, start = 0;
       while (true) {
         var url = base + '/library/sections/' + libKey + '/all?type=10&includeGuids=1&X-Plex-Container-Start=' + start + '&X-Plex-Container-Size=' + pageSize + '&X-Plex-Token=' + tok;
-        var resp = await this._fetch(url, { headers: { 'Accept': 'application/json' }, timeoutMs: 30000 });
+        var resp = await this._fetch(url, { headers: { 'Accept': 'application/json' }, timeoutMs: 30000, timeoutProfile: 'long' });
         if (!resp.ok) { entry.status = 'error'; entry.error = 'HTTP ' + resp.status; return; }
         var data = await resp.json();
         var c = data.MediaContainer || {};
@@ -739,13 +744,13 @@ module.exports = {
         if (status === 404) err.reason = 'not-found';
         return err;
       };
-      var pResp = await this._fetch(base + '/playlists/' + playlistId + '?X-Plex-Token=' + tok, { headers: { 'Accept': 'application/json' } });
+      var pResp = await this._fetch(base + '/playlists/' + playlistId + '?X-Plex-Token=' + tok, { headers: { 'Accept': 'application/json' }, timeoutProfile: 'long' });
       if (!pResp.ok) throw failed('fetch', pResp.status);
       var pData = await pResp.json();
       var pc = pData.MediaContainer;
       if (!pc || !pc.Metadata || !pc.Metadata[0]) { var gone = new Error('Plex playlist failed: not found'); gone.reason = 'not-found'; throw gone; }
       var playlist = pc.Metadata[0];
-      var iResp = await this._fetch(base + '/playlists/' + playlistId + '/items?includeGuids=1&X-Plex-Token=' + tok, { headers: { 'Accept': 'application/json' } });
+      var iResp = await this._fetch(base + '/playlists/' + playlistId + '/items?includeGuids=1&X-Plex-Token=' + tok, { headers: { 'Accept': 'application/json' }, timeoutProfile: 'long' });
       if (!iResp.ok) throw failed('items fetch', iResp.status);
       var iData = await iResp.json();
       var ic = iData.MediaContainer;
@@ -790,7 +795,7 @@ module.exports = {
       var server = { serverId: lib.serverId, serverName: lib.serverName, accessToken: lib.accessToken, connections: lib.connections };
       var base = await this._baseUrl(server);
       if (!base) throw new Error('Plex playlists failed: ' + (lib.serverName || 'a server') + ' could not be reached');
-      var resp = await this._fetch(base + '/playlists?playlistType=audio&X-Plex-Token=' + encodeURIComponent(server.accessToken), { headers: { 'Accept': 'application/json' } });
+      var resp = await this._fetch(base + '/playlists?playlistType=audio&X-Plex-Token=' + encodeURIComponent(server.accessToken), { headers: { 'Accept': 'application/json' }, timeoutProfile: 'long' });
       if (!resp.ok) throw new Error('Plex playlists failed: HTTP ' + resp.status);
       var data = await resp.json();
       var rows = (data && data.MediaContainer && data.MediaContainer.Metadata) || [];
@@ -833,7 +838,7 @@ module.exports = {
       return self._fetch(base + '/library/sections/' + encodeURIComponent(lib.key) + '/all?type=10&includeGuids=1' +
         (withSince ? '&updatedAt%3E%3E=' + Math.floor(opts.since) : '') +
         '&X-Plex-Container-Start=' + start + '&X-Plex-Container-Size=' + pageSize +
-        '&X-Plex-Token=' + encodeURIComponent(server.accessToken), { headers: { 'Accept': 'application/json' }, timeoutMs: 30000 });
+        '&X-Plex-Token=' + encodeURIComponent(server.accessToken), { headers: { 'Accept': 'application/json' }, timeoutMs: 30000, timeoutProfile: 'long' });
     };
     var hasSince = Number.isFinite(opts.since) && opts.since > 0;
     var resp = await ask(hasSince);
@@ -1010,7 +1015,7 @@ module.exports = {
       var filtered = true;
       var start = 0;
       for (;;) {
-        var resp = await self._fetch(listUrl(base, lib.key, start, filtered) + tok, { headers: { 'Accept': 'application/json' }, timeoutMs: 30000 });
+        var resp = await self._fetch(listUrl(base, lib.key, start, filtered) + tok, { headers: { 'Accept': 'application/json' }, timeoutMs: 30000, timeoutProfile: 'long' });
         if (!resp.ok && filtered && start === 0 && resp.status === 400) {
           filtered = false;
           continue;
