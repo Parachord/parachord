@@ -314,7 +314,11 @@ describe('handlePlay on a row marked no match', () => {
       expect(titles(showConfirmDialog)).toEqual([]);
     });
 
-    test('online, a refused play while advancing still re-resolves and skips on', async () => {
+    // #1810: the one look-up after every source failed leaves out the plug-ins
+    // that failed; with this harness's single plug-in nobody is left to ask,
+    // so the track's sources failed while it answered (SOURCE_FAILED), and an
+    // advancing queue skips on.
+    test('online, a refused play while advancing skips on', async () => {
       setOnline(true);
       const handleNext = jest.fn();
       const resolveTrack = jest.fn(async () => ({}));
@@ -322,7 +326,7 @@ describe('handlePlay on a row marked no match', () => {
       await handlePlay({ ...playableTrack(), _playbackContext: { type: 'spinoff' } }).catch(() => {});
       jest.runAllTimers();
 
-      expect(resolveTrack).toHaveBeenCalled();
+      expect(resolveTrack).not.toHaveBeenCalled();
       expect(handleNext).toHaveBeenCalled();
       expect(trackNeedsExplicitStart.current).toBe(false);
       expect(toasts(showToast)).not.toContain(OFFLINE);

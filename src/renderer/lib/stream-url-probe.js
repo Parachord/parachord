@@ -9,13 +9,16 @@
 // anything re-resolve (2026-12-16).
 //
 // So the engine asks first — one HEAD, before the element is given the URL —
-// and re-resolves before anything plays. Three answers, not two:
+// and re-resolves before anything plays. Four answers, not two:
 //
 //   'audio'   the URL will send a stream: 2xx, with an audio type, an opaque
 //             binary type, or no type at all (a proxy that declares nothing).
 //   'gone'    the server answered with something that is not a stream: a
 //             document body (the Subsonic error XML), or 404/410 for a song
 //             that is gone. The caller re-resolves and plays the new source.
+//   'unreachable' a gateway's 502/503/504 (#1810): the server can't be
+//             reached. The caller treats it as a network failure: the next
+//             source plays, and nothing asks the plug-in again.
 //   'unknown' no verdict: the request never completed (offline, a timeout), was
 //             refused by CORS — a media element is not subject to CORS, a fetch
 //             is, so a server that serves audio but not this request says
@@ -43,6 +46,10 @@ const OPAQUE_TYPE = /^(?:application|binary)\/octet-stream$/i;
 function streamVerdictForResponse(status, contentType) {
   const code = Number(status) || 0;
   if (code === 404 || code === 410) return 'gone';
+  // A gateway that couldn't reach the server, or a server too busy to
+  // answer (#1810): no audio is coming, but the source isn't dead, so asking
+  // the plug-in again would not help. A network failure, as on mobile.
+  if (code === 502 || code === 503 || code === 504) return 'unreachable';
   if (code < 200 || code >= 300) return 'unknown';
   // No body at all: nothing to play, and nothing the caller can act on.
   if (code === 204 || code === 205) return 'unknown';

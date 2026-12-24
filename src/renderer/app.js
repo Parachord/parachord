@@ -21971,7 +21971,10 @@ ${trackListXml}
     // song a new id, so the plug-in's answer carries a new one). Without it
     // the entry's own source reads as "already answered" in missingResolvers
     // below, so the dead id was kept and its timestamp re-stamped.
-    const { forceRefresh = false, isQueueResolution = false, signal, playlistId, forceEnrichment = false, onScreen = false, forceResolvers = [] } = options;
+    // report: an object this lookup fills in with `unanswered`, the plug-ins
+    // it asked that threw or ran out of time (the live re-resolve after every
+    // saved source failed tells "couldn't answer" from "no match" by it, #1810).
+    const { forceRefresh = false, isQueueResolution = false, signal, playlistId, forceEnrichment = false, onScreen = false, forceResolvers = [], report = null } = options;
     const forcedIds = new Set(forceResolvers || []);
 
     // Validate required parameters
@@ -22090,10 +22093,14 @@ ${trackListXml}
     let remainingMissing = missingResolvers;
     // What to save as the entry's `unanswered` map after a lookup: a service
     // asked this time with no entry in `sources` threw or timed out.
-    const unansweredAfter = (prev, asked, sources) => nextUnanswered(prev, {
-      failed: asked.filter(id => !sources[id]),
-      answered: asked.filter(id => sources[id]),
-    }, Date.now());
+    const unansweredAfter = (prev, asked, sources) => {
+      const failed = asked.filter(id => !sources[id]);
+      if (report) report.unanswered = failed;
+      return nextUnanswered(prev, {
+        failed,
+        answered: asked.filter(id => sources[id]),
+      }, Date.now());
+    };
 
     if (DEBUG_RESOLUTION && (cachedData || hasValidPersistedSources)) {
       console.log(`  🔍 Cache check for "${track.title}": in-memory=${!!cachedData}, persisted=${persistedResolverIds.join(', ') || 'none'}, missing: ${missingResolvers.join(', ') || 'none'}`);

@@ -49,6 +49,16 @@ describe('streamVerdictForResponse', () => {
     expect(streamVerdictForResponse(410, '')).toBe('gone');
   });
 
+  test('a gateway that cannot reach the server is unreachable, not gone (#1810)', () => {
+    // A reverse proxy in front of a server that is down, or a server that is
+    // overloaded: no audio is coming, but the saved source is not dead, so it
+    // is no reason to ask the plug-in again (mobile: 502/503/504 are network
+    // failures, with no stale re-ask, parachord-mobile#1033).
+    expect(streamVerdictForResponse(502, 'text/html')).toBe('unreachable');
+    expect(streamVerdictForResponse(503, '')).toBe('unreachable');
+    expect(streamVerdictForResponse(504, 'text/plain')).toBe('unreachable');
+  });
+
   test('every other answer is no verdict, never a guessed one', () => {
     // 401/403: a credential problem a re-resolve cannot fix.
     expect(streamVerdictForResponse(401, '')).toBe('unknown');
@@ -58,7 +68,6 @@ describe('streamVerdictForResponse', () => {
     expect(streamVerdictForResponse(501, '')).toBe('unknown');
     // Transient or unexplained.
     expect(streamVerdictForResponse(500, '')).toBe('unknown');
-    expect(streamVerdictForResponse(502, 'text/html')).toBe('unknown');
     expect(streamVerdictForResponse(400, '')).toBe('unknown');
     expect(streamVerdictForResponse(302, '')).toBe('unknown');
     expect(streamVerdictForResponse(0, '')).toBe('unknown');
@@ -149,15 +158,14 @@ describe('the engine asks before it plays (markers)', () => {
     const start = engineSrc.indexOf("if (verdict === 'gone') {");
     const branch = engineSrc.slice(engineSrc.indexOf('// Nothing new: the source is gone for good (#1775).', start));
     const fallback = branch.indexOf("playFallbackSource(resolverId, streamLabel, 'the saved source is gone', { quiet: true })");
-    const skip = branch.indexOf('autoSkipIfAdvancing(`${streamLabel} playback: the saved source is gone`)');
-    const dialog = branch.indexOf('message: staleStreamSourceMessage(streamLabel)');
-    const leave = branch.indexOf('return;', dialog);
-    // Next source first, then skip while advancing, then say why: in that order.
+    // With no next source, the chain end (#1810): one live look-up, then a
+    // skip while advancing or a stop that says why.
+    const end = branch.indexOf('await endFallbackChain(resolverId, `${streamLabel} playback: the saved source is gone`, staleStreamSourceMessage(streamLabel));');
+    const leave = branch.indexOf('return;', end);
     expect(fallback).toBeGreaterThan(-1);
-    expect(skip).toBeGreaterThan(fallback);
-    expect(dialog).toBeGreaterThan(skip);
-    // ...and every one of them leaves before the element is given the URL.
-    expect(leave).toBeGreaterThan(dialog);
+    expect(end).toBeGreaterThan(fallback);
+    // ...and both leave before the element is given the URL.
+    expect(leave).toBeGreaterThan(end);
     expect(leave).toBeLessThan(branch.indexOf('ensureSharedAudioElement('));
   });
 

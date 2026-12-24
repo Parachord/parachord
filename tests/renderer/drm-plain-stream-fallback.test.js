@@ -12,7 +12,7 @@ const path = require('path');
 const scoring = require('../../sync-providers/confidence-scoring');
 const { trackToHoldAfterFailure } = require('../../src/renderer/lib/playback-helpers');
 
-function engineWith({ resolvers, current, position = 42, wasPlaying = true, widevineIds = null, trackSources = {}, blocklist = [] }) {
+function engineWith({ resolvers, current, position = 42, wasPlaying = true, widevineIds = null, trackSources = {}, blocklist = [], resolveTrack = async () => ({}) }) {
   global.React = require('react');
   global.ReactDOM = require('react-dom');
   const ReactDOMServer = require('react-dom/server');
@@ -68,7 +68,7 @@ function engineWith({ resolvers, current, position = 42, wasPlaying = true, wide
       resolverBlocklistRef: ref(blocklist),
       resolverConfigCache: ref({}),
       getResolverConfigRef: ref(async () => ({})),
-      resolveTrackRef: ref(async () => ({})),
+      resolveTrackRef: ref(resolveTrack),
       confidenceForSourceRef: ref((target, source) => scoring.calculateConfidence(target, source)),
       isHtml5StreamResolver: () => false,
       isWidevineResolver: (id) => (widevineIds ? widevineIds.includes(id) : ids.includes(id)),
@@ -138,6 +138,15 @@ const drmPlugin = ({ manifest, streamUrl }) => ({
 const refusal = (reason, message = 'refused') => Object.assign(new Error(message), { reason });
 const settle = async (rounds = 8) => { for (let i = 0; i < rounds; i++) await new Promise((r) => setImmediate(r)); };
 const committed = (setCurrentTrack) => setCurrentTrack.mock.calls.map(([t]) => t).filter((t) => t && typeof t === 'object');
+// Every saved source failed and the one live re-resolve found nothing
+// (#1810): the play stops on the track with mobile's couldn't-start message,
+// a toast where the "Couldn't play the track" dialog was.
+const COULDNT_START = "Couldn't start playing. Check your connection and try again.";
+const stoppedWithCouldntStart = (e) => {
+  expect(e.showConfirmDialog).not.toHaveBeenCalled();
+  expect(e.showToast).toHaveBeenCalledWith(COULDNT_START, 'error', null, expect.anything());
+};
+const announcedFallback = (e) => e.showToast.mock.calls.some(([m]) => /Playing via/.test(String(m)));
 
 beforeEach(() => {
   jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -163,8 +172,7 @@ describe('handlePlay: the DRM stream didn\'t start, the plug-in\'s plain stream 
     const e = engineWith({ resolvers: [plugin], current: null, position: 0, wasPlaying: false });
     await e.handlePlay(track);
     await settle();
-    expect(e.showConfirmDialog).toHaveBeenCalledWith(expect.objectContaining({ title: 'Couldn’t play the track' }));
-    expect(e.showConfirmDialog.mock.calls[0][0].title).not.toMatch(/Not Configured/);
+    stoppedWithCouldntStart(e);
   });
 
   test('a plan refusal never tries the plain stream (the track isn\'t the account\'s)', async () => {
@@ -189,7 +197,7 @@ describe('handlePlay: the DRM stream didn\'t start, the plug-in\'s plain stream 
     const e = engineWith({ resolvers: [plugin], current: null, position: 0, wasPlaying: false });
     await e.handlePlay(track);
     await settle();
-    expect(e.showConfirmDialog).toHaveBeenCalledWith(expect.objectContaining({ title: 'Couldn’t play the track' }));
+    stoppedWithCouldntStart(e);
   });
 });
 
@@ -301,8 +309,8 @@ describe('handlePlay: failed Widevine play falls back to another playable source
     await e1.handlePlay({ ...track, sources: { ...track.sources, spotify: badMatch } });
     await settle();
     expect(alt.play).not.toHaveBeenCalled();
-    expect(e1.showToast).not.toHaveBeenCalled();
-    expect(e1.showConfirmDialog).toHaveBeenCalledWith(expect.objectContaining({ title: 'Couldn’t play the track' }));
+    expect(announcedFallback(e1)).toBe(false);
+    stoppedWithCouldntStart(e1);
 
     const e2 = engineWith({
       resolvers: [plugin, alt], widevineIds: ['drmplug'],
@@ -312,8 +320,45 @@ describe('handlePlay: failed Widevine play falls back to another playable source
     await e2.handlePlay({ ...track, sources: { ...track.sources, spotify: altSource } });
     await settle();
     expect(alt.play).not.toHaveBeenCalled();
-    expect(e2.showToast).not.toHaveBeenCalled();
-    expect(e2.showConfirmDialog).toHaveBeenCalledWith(expect.objectContaining({ title: 'Couldn’t play the track' }));
+    expect(announcedFallback(e2)).toBe(false);
+    stoppedWithCouldntStart(e2);
+  });
+
+  // #1810: no saved source left, so the track is looked up once more without
+  // the plug-in that failed, and what that finds plays at once (it used to
+  // re-resolve with every plug-in and ask for another tap).
+  test('every saved source failed: one look-up without the failed plug-in, and its find plays', async () => {
+    const plugin = drmPlugin({ manifest: async () => { throw refusal('playback-failed', 'widevine failed'); }, streamUrl: async () => null });
+    const alt = altPlugin();
+    const resolveTrack = jest.fn(async () => ({ altplug: altSource }));
+    const e = engineWith({
+      resolvers: [plugin, alt], widevineIds: ['drmplug'], current: null, position: 0, wasPlaying: false, resolveTrack,
+    });
+    await e.handlePlay(track);
+    await settle();
+    expect(resolveTrack).toHaveBeenCalledTimes(1);
+    const [asked, , options] = resolveTrack.mock.calls[0];
+    expect(options).toMatchObject({ forceRefresh: true, forceResolvers: ['altplug'] });
+    // The failed plug-in's saved source is passed in, kept, not asked about.
+    expect(Object.keys(asked.sources)).toEqual(['drmplug']);
+    expect(alt.play).toHaveBeenCalledTimes(1);
+    expect(e.showConfirmDialog).not.toHaveBeenCalled();
+    expect(committed(e.setCurrentTrack).pop()).toMatchObject({ id: 'bought', _activeResolver: 'altplug' });
+  });
+
+  test('the look-up happens once: a source it found that fails too ends the play', async () => {
+    const plugin = drmPlugin({ manifest: async () => { throw refusal('playback-failed', 'widevine failed'); }, streamUrl: async () => null });
+    const alt = altPlugin();
+    alt.play = jest.fn(async () => false);
+    const resolveTrack = jest.fn(async () => ({ altplug: altSource }));
+    const e = engineWith({
+      resolvers: [plugin, alt], widevineIds: ['drmplug'], current: null, position: 0, wasPlaying: false, resolveTrack,
+    });
+    await e.handlePlay(track);
+    await settle();
+    expect(resolveTrack).toHaveBeenCalledTimes(1);
+    expect(alt.play).toHaveBeenCalledTimes(1);
+    stoppedWithCouldntStart(e);
   });
 
   test('trackToHoldAfterFailure strips _fallbackExcluded so a manual retry asks all sources again', () => {
@@ -324,9 +369,12 @@ describe('handlePlay: failed Widevine play falls back to another playable source
       _spotifyFallback: true,
       _appleMusicFallback: true,
       _fallbackExcluded: ['drmplug'],
+      _liveResolved: { couldNotAnswer: false },
       status: 'error',
     });
     expect(held._fallbackExcluded).toBeUndefined();
+    // A later tap may look the track up again (#1810).
+    expect(held._liveResolved).toBeUndefined();
     expect(held._activeResolver).toBeUndefined();
     expect(held._spotifyFallback).toBeUndefined();
     expect(held._appleMusicFallback).toBeUndefined();
