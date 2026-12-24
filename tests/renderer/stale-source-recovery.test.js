@@ -125,8 +125,10 @@ describe('resolveTrack forceResolvers (markers)', () => {
     expect(appSrc).toContain('forcedIds.size === 0 &&');
   });
 
-  test('a forced plug-in counts as missing, so it is asked again', () => {
-    expect(appSrc).toContain('if (!(forcedIds.has(id) || !availableResolverIds.includes(id))) return false;');
+  test('a forced call asks exactly the forced plug-ins, as missing', () => {
+    // Not also the active plug-ins with no answer on file (#1810): that asked
+    // the plug-in the live re-resolve had just left out.
+    expect(appSrc).toContain('if (forcedIds.size > 0 ? !forcedIds.has(id) : availableResolverIds.includes(id)) return false;');
     // Plan-blocked plug-ins are not asked for a source they would refuse.
     expect(appSrc).toContain('if (forcedIds.has(id) && !(playbackResolversRef.current || currentActiveResolvers).includes(id)) return false;');
   });

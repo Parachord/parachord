@@ -22081,7 +22081,11 @@ ${trackListXml}
     const missingResolvers = cacheValid
       ? resolversToAskAgain(cachedData, askAgainIds, now, missIsStale)
       : currentActiveResolvers.filter(id => {
-        if (!(forcedIds.has(id) || !availableResolverIds.includes(id))) return false;
+        // A forced call asks exactly the forced plug-ins, never also the ones
+        // with no answer on file: the live re-resolve after every source
+        // failed (#1810) leaves the failed plug-ins out, and a server that
+        // hangs would otherwise be searched again for up to its budget.
+        if (forcedIds.size > 0 ? !forcedIds.has(id) : availableResolverIds.includes(id)) return false;
         // A forced re-ask obeys the same playback limits as an ask-again: a
         // plan-blocked plug-in would be asked for a source it then refuses.
         if (forcedIds.has(id) && !(playbackResolversRef.current || currentActiveResolvers).includes(id)) return false;
