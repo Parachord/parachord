@@ -21,6 +21,8 @@
 // manual sync) that branched on 'spotify' / 'applemusic'. Behaviour is the
 // same; only the routing moved. Pure: the IPC calls are passed in.
 
+const { albumVersionsGroup, isMusicBrainzId } = require('./album-catalog');
+
 const KINDS = [
   { kind: 'tracks', call: 'saveTracks' },
   { kind: 'albums', call: 'saveAlbums' },
@@ -117,6 +119,29 @@ function nativeIdFields(item, providers) {
   return fields;
 }
 
+// What a new saved album or artist row keeps from the item it was saved from
+// (#1823): the service ids (nativeIdFields), its MusicBrainz id (an album's
+// release group as `releaseGroupMbid`, an artist's `mbid`) and an album's
+// `sources`. It used to keep only the service ids, so a saved row was the
+// weakest copy of an album or artist: nothing to match it to a catalogue by
+// but its title. Only a real MusicBrainz id is kept: an album's own id may be
+// a release (not its group) and an artist row's id is a slug.
+function savedRowFields(kind, item, providers) {
+  const fields = nativeIdFields(item, providers);
+  if (!item) return fields;
+  if (kind === 'albums') {
+    const group = [albumVersionsGroup(item), item.releaseGroupId].find(isMusicBrainzId);
+    if (group) fields.releaseGroupMbid = group;
+    const { sources } = item;
+    if (sources && typeof sources === 'object' && !Array.isArray(sources) && Object.keys(sources).length > 0) {
+      fields.sources = sources;
+    }
+  } else if (kind === 'artists' && isMusicBrainzId(item.mbid)) {
+    fields.mbid = item.mbid;
+  }
+  return fields;
+}
+
 // Where a save or a removal of one item goes now: each provider whose sync is
 // on (`settings[provider.id].enabled`; a paused one is never called), that
 // syncs this kind and has it switched on (syncedKinds), and whose id the item
@@ -167,6 +192,6 @@ function serviceIdEntries(rows, providers) {
 
 module.exports = {
   nativeIdOf, syncedKinds, collectionPushPlan, pushCollection,
-  CALLS, manualSyncSources, nativeIdFields, immediateTargets, markPushed,
+  CALLS, manualSyncSources, nativeIdFields, savedRowFields, immediateTargets, markPushed,
   serviceIdEntries,
 };

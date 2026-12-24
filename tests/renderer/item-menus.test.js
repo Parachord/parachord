@@ -50,3 +50,12 @@ test('every album, artist and playlist menu goes through a builder', () => {
     expect([f, src.match(/showItemMenu\(\{\s*type: '(release|artist|playlist)'/g)]).toEqual([f, null]);
   }
 });
+
+// #1823: Add to Collection from an artist menu saves what the menu carries.
+test("artistMenu carries the artist's MusicBrainz id when it has one", () => {
+  const ARTIST = '9b1f2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d';
+  expect(artistMenu({ id: 'artist', name: 'Artist', image: null, mbid: ARTIST }))
+    .toEqual({ type: 'artist', artist: { id: 'artist', name: 'Artist', image: null, mbid: ARTIST } });
+  expect(artistMenu({ id: 'artist', name: 'Artist', mbid: 'artist' }).artist).not.toHaveProperty('mbid');
+  expect(artistMenu({ id: 'artist', name: 'Artist' }).artist).not.toHaveProperty('mbid');
+});

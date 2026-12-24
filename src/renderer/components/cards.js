@@ -631,7 +631,9 @@ const ReleasePage = ({
                 artist: release.artist?.name,
                 year: year ? parseInt(year) : null,
                 art: release.albumArt,
-                trackCount: release.tracks?.length || null
+                trackCount: release.tracks?.length || null,
+                // Dropped on Collection, it keeps its release group (#1823).
+                releaseGroupMbid: release.releaseGroupMbid || null
               }
             };
             e.dataTransfer.setData('text/plain', JSON.stringify(albumData));

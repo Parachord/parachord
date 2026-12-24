@@ -73,7 +73,8 @@ function ArtistCard({ artist, image, imageLoaded, getArtistImage, onOpen, onPlay
       ev.dataTransfer.setData('text/plain', JSON.stringify({
         type: 'artist',
         // The page's id, else the Unicode-safe slug of the name.
-        artist: { id: artist.id || slug(name || 'unknown'), name, image: url || null },
+        // Its MusicBrainz id too, when the card has one (#1823).
+        artist: { id: artist.id || slug(name || 'unknown'), name, image: url || null, ...(artist.mbid ? { mbid: artist.mbid } : {}) },
       }));
     },
   },

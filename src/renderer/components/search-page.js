@@ -268,13 +268,13 @@ const SearchPage = React.memo(function SearchPage(props) {
                   ...filteredArtists.map((artist, index) => React.createElement(ArtistCard, {
                     key: artist._rowKey || artist.id,
                     role: 'listitem',
-                    artist: { id: slug(artist.name || 'unknown'), name: artist.name },
+                    artist: { id: slug(artist.name || 'unknown'), name: artist.name, ...artistOpenOptions(artist) },
                     image: artist.image,
                     imageLoaded: !!artist.imageLoaded,
                     animationDelay: Math.min(index * 30, 300),
                     onOpen: () => fetchArtistData(artist.name, artistOpenOptions(artist)),
                     onPlay: playArtistTopTracks,
-                    onContextMenu: () => window.showItemMenu(artistMenu({ id: slug(artist.name || 'unknown'), name: artist.name, image: artist.image || null }))
+                    onContextMenu: () => window.showItemMenu(artistMenu({ id: slug(artist.name || 'unknown'), name: artist.name, image: artist.image || null, ...artistOpenOptions(artist) }))
                   }))
                 );
               })(),
@@ -710,7 +710,7 @@ const SearchPage = React.memo(function SearchPage(props) {
                   getArtistImage: getArtistImage,
                   width: Math.floor((searchContainerWidth - (getItemsPerRow(160) - 1) * 16) / getItemsPerRow(160)),
                   onPlay: playArtistTopTracks,
-                  onContextMenu: () => window.showItemMenu(artistMenu({ id: slug(artist.name || 'unknown'), name: artist.name, image: null }))
+                  onContextMenu: () => window.showItemMenu(artistMenu({ id: slug(artist.name || 'unknown'), name: artist.name, image: null, ...artistOpenOptions(artist) }))
                 })
               )
             )
