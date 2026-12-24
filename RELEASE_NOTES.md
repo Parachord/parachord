@@ -19,6 +19,7 @@
 
 - **Playback Quality has clearer names.** The top tier is now Ultra (it was HD), and Data saver is now Low, the same as on Parachord for Android. Your setting doesn't change.
 - **A music server that stops answering no longer holds up a song.** If your own Subsonic server (such as Navidrome) is down or can't be reached, Parachord now gives up on it after a few seconds and looks to your other sources. Before, a song could sit loading for minutes while it waited.
+- **A song that can't start finds another way to play.** If a source fails, or your own music server doesn't answer, Parachord looks once more on your other services and plays from there. If none can play it, it tells you why, instead of asking you to try again.
 - **Songs show where they play from sooner.** A song that came from a Spotify or Apple Music playlist shows that service's icon right away, and the other services' icons slide in as they're found. Before, the row could show grey placeholders until the slowest service had answered.
 - **Apple Music plays the version from the album you picked.** When a song is on both a studio album and a live one, Parachord now uses the album to choose. Before, it could play the live recording because Apple listed it first. It comes with an update to the Apple Music plug-in, which installs itself.
 - **Spotify does the same.** It uses the album to choose between a studio and a live version, where it used to play whichever Spotify listed first. It comes with an update to the Spotify plug-in, which installs itself.
