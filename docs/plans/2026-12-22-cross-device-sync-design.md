@@ -1,14 +1,15 @@
 # Unified Cross-Device Sync — Gap Analysis, Architecture Fixes & Two-Layer Plan
 
-**Status:** proposal for maintainer review · **Date:** 2026-12-22 · **Base:** `origin/main` at `340642f9`
+**Status:** accepted (D1–D5 decided 2026-12-24) · **Date:** 2026-12-22 · **Base:** `origin/main` at `340642f9`
 **Applies to:** `parachord` (desktop) + `parachord-mobile` (Android + iOS via `shared/commonMain`)
 **Related docs:**
 - `docs/plans/2026-11-18-sync-providers-and-nway.md` (plug-in sync providers & finishing N-way, M1–M15)
 - `docs/plans/2026-06-28-legacy-to-nway-sync-migration.md` (legacy → N-way cutover & coexistence rules)
 - `docs/plans/2026-04-20-peer-sync-design.md` (initial WebDAV peer-sync draft)
 - `parachord-mobile/docs/multi-device-sync.md` (current indirect convergence model)
-**Related issues:** `#911`, `#802`, `#1556`, `#1559`, `#1746`, `#605`; mobile `#289`, `#699`, `#733`, `#861`
+**Related issues:** `#911`, `#802`, `#1556`, `#1559`, `#1746`, `#1818`, `#605`; mobile `#289`, `#699`, `#733`, `#861`, `#1034`
 **Out of scope:** Jump Back In cross-device album resumption from listening history — already shipped in `#1812` (desktop) and `parachord-mobile#1035` (mobile). Section 6 adds only a brief note on other non-Jump-Back-In listening-history opportunities.
+**Deferred into Layer 2:** Cross-device Jump Back In for playlists and mixes (`#1818`) now waits for Layer 2 instead of syncing through Achordion on its own (`jherskowitz/achordion#133` and `Parachord/parachord-mobile#1034` are on hold with it; see `recent_contexts` in Section 4.1).
 
 ---
 
@@ -27,8 +28,8 @@ Today, Parachord has no device-to-device state sync: desktop and mobile converge
    - `docs/plans/2026-04-20-peer-sync-design.md` already sketched a peer-sync subsystem, but it predates N-way, `#1559` loves, and `.pcbackup`, scopes out mobile and E2EE, couples transport to ownCloud/WebDAV, and has **five structural merge/concurrency/identity bugs** that would cause duplicate playlists or data loss if built as written (Section 4.1).
 
 This document proposes a **two-layer plan**:
-- **Layer 1 (immediate, zero new infrastructure):** Fix the desktop and mobile library add/remove push bugs, add strict lazy catalog-ID hydration, add opt-in incremental background auto-pull for loves (keeping "never unlove remotely"), finish N-way (M6–M10), and evaluate pulling `#802` earlier.
-- **Layer 2 (true Parachord-to-Parachord state sync):** Revise the 2026-04-20 Peer Sync design to fix its structural bugs, define canonical cross-platform IDs and safe N-way baseline coordination, make the wire format + E2EE cross-platform (Desktop + KMP Mobile) from v1, decouple the merge engine from any single storage provider, and leave the **transport backend choice** (consumer one-click cloud vs. optional zero-knowledge `achordion.xyz` blobs vs. WebDAV/S3) as an explicit maintainer decision (D3).
+- **Layer 1 (immediate, zero new infrastructure):** Fix the desktop and mobile library add/remove push bugs, add strict lazy catalog-ID hydration, add opt-in background love import (off unless enabled per love provider; import stays a button otherwise, keeping "never unlove remotely"), finish N-way (M6–M10), and move `#802`'s scheduler/outbox skeleton earlier before Layer 2 (without blocking the N-way default flip).
+- **Layer 2 (true Parachord-to-Parachord state sync):** Revise the 2026-04-20 Peer Sync design to fix its structural bugs, define canonical cross-platform IDs and safe N-way baseline coordination, make the wire format + E2EE cross-platform (Desktop + KMP Mobile) from v1 with per-device prefixes, decouple the merge engine from any single storage provider, and ship consumer clouds first (Google Drive `appDataFolder`, Dropbox, iCloud Drive on Apple) behind the 4-method encrypted blob contract (keeping an optional encrypted `achordion.xyz` store open later, and WebDAV/S3 as the test harness — D3).
 
 ---
 
@@ -139,7 +140,7 @@ Every item in Layer 1 is independently shippable, stays inside the existing plug
 4. Gate `SyncEngine.onTrackRemoved` / `onAlbumRemoved` / `onArtistRemoved` (`SyncEngine.kt` L4267–4315) on `syncingProviders()` and `syncTracks`/`syncAlbums`/`syncArtists` so un-hearting/removing while paused never fires remote deletes.
 5. Mirror the same per-entity catalog-ID hydration rules + negative-cache cooldown in `shared/commonMain`.
 
-### 3.2 Automatic incremental love sync (Desktop + Mobile)
+### 3.2 Opt-in background love import & retry persistence (Desktop + Mobile)
 
 M5 (`#1559` / mobile `#861`) already gives both platforms:
 - A capability-driven love provider contract (`loves` in manifest: `loveTrack`, `getLovedPage`),
@@ -147,15 +148,15 @@ M5 (`#1559` / mobile `#861`) already gives both platforms:
 - Loop prevention (`love_pushed_keys`) so imported loves are never pushed back to their origin,
 - Tombstone filtering (`removed_track_tombstones`) so previously unloved tracks are not resurrected on import.
 
-**Proposed additions:**
-1. **Silent incremental auto-pull on the background sync schedule (Decision D1):**
-   - Add a per-provider toggle in `LovedTracks` (`src/renderer/components/plugin-extras.js` and mobile's equivalent), using `manifest.loves.verb` for copy (e.g. `"Auto-import loves"` / `"Auto-import stars"` / `"Auto-import likes"`, matching the existing verb-driven rows) — off until opted in.
-   - Add an explicit `{ background: true }` mode to `runLoveImport` (`src/renderer/hooks/use-loves.js`) and `LovesService.runImport` (`LovesService.kt`) that:
+**Planned additions:**
+1. **Opt-in background love import (Decision D1 — decided: Option B):**
+   - Background love import is **off unless turned on**, with one switch per love provider in `LovedTracks` (`src/renderer/components/plugin-extras.js` and mobile's equivalent), using `manifest.loves.verb` for copy (e.g. `"Auto-import loves"` / `"Auto-import stars"` / `"Auto-import likes"`, matching the existing verb-driven rows). Import stays a manual button otherwise.
+   - For providers where the user turns the switch on, add an explicit `{ background: true }` mode to `runLoveImport` (`src/renderer/hooks/use-loves.js`) and `LovesService.runImport` (`LovesService.kt`) that:
      - Runs incrementally from `love_import_cursor` on the background sync schedule (throttled to every 15–30 min, skipped when paused by `#1445` / `parachord-mobile#699`),
-     - Never opens `showConfirmDialog`, never fires `"No new …"` toasts on zero-change ticks, and never fans out auto-imported loves to other push providers without user confirmation,
+     - Does not interrupt the user with `showConfirmDialog` or zero-change `"No new …"` toasts, and never fans out imported loves to other push providers without user confirmation,
      - Respects cancel-on-focus and caps/defers per-item MusicBrainz title lookups (`lookupRecordingTitle`, 1.1s/item) so background runs stay cheap.
-   - **Cursor-less love providers:** Providers whose API returns `lovedAt: null` (e.g., Amazon Music, whose `love_import_cursor` never advances) must not re-scrape full lists every 15 minutes; either exclude cursor-less providers from frequent auto-pull or gate them to a daily / manual cadence.
-   - **Invariant preserved:** Parachord still **never** unloves a track on any love provider (`#1658` / 2026-11-24 decision). Auto-pull is strictly additive and tombstone-filtered.
+   - **Cursor-less love providers:** Providers whose API returns `lovedAt: null` (e.g., Amazon Music, whose `love_import_cursor` never advances) must not re-scrape full lists every 15 minutes; either exclude cursor-less providers from frequent background import or gate them to a daily / manual cadence.
+   - **Invariant preserved:** Parachord still **never** unloves a track on any love provider (`#1658` / 2026-11-24 decision). Background import is strictly additive and tombstone-filtered.
 2. **Persist failed/unmatched ListenBrainz love pushes on both platforms:**
    - Move desktop's `loveRetryQueueRef` (`use-loves.js`) and mobile's `retryQueue` (`LovesService.kt` L115) to persisted storage with exponential backoff / mapper-outage awareness (matching scrobble retry behavior `#1698`) so offline loves or MBID-mapper blips survive app restarts.
 
@@ -166,9 +167,9 @@ This layer builds directly on `docs/plans/2026-11-18-sync-providers-and-nway.md`
 2. **Close mobile parity gaps blocking predictable cross-device behavior:**
    - `parachord-mobile#699` (pause a service's sync without stopping it, covering loves too),
    - Mobile's M6 (`new`-mode creates/imports) and M8 (vendored shared JSON vectors) in lockstep with desktop.
-3. **Evaluate pulling `#802` (scheduler + library/love orchestration to `main`) earlier than M13 (Decision D2):**
+3. **Move `#802`'s scheduler & library/love outbox skeleton to `main` before Layer 2 (Decision D2 — decided: Option B):**
    - Currently `#802` is scheduled at M13 (after legacy removal). Meanwhile, desktop's library push, immediate save pushes, love sync, and background triggers all live in `src/renderer/app.js` / renderer hooks, creating a split-brain with `main`-owned N-way and `sync:start`, and halting sync whenever the macOS window is closed.
-   - Moving the scheduler + collection/love outbox orchestration to `main` right after M2/M6 (or letting main schedule while calling the renderer bridge for `.axe` loves/providers) eliminates duplicate timer/cancel/pause logic before Layer 2 is even started.
+   - Moving the scheduler + collection/love outbox skeleton to `main` before Layer 2 (calling the renderer bridge for `.axe` loves/providers where needed) eliminates duplicate timer/cancel/pause logic before Layer 2 adds a second background loop. This must not hold up the N-way default flip; if the two collide, N-way goes first.
 
 ---
 
@@ -220,9 +221,9 @@ However, before implementing it, five structural bugs in the 2026-04-20 draft ne
   - Never replicate unhearted local files or read-only plug-in library rows (`Subsonic`/`Plex`); only replicate **saved Collection records** (`inCollection = true` / `collectionData`) plus explicit local hides (`collection_hidden_local_albums`).
 
 #### Fix 5: Transport-safe per-device layout, stale-device GC, modern state coverage, Mobile + E2EE from v1
-- **Concurrency without fragile WebDAV `If-Match` (Decision D5):**
+- **Concurrency without fragile WebDAV `If-Match` (Decision D5 — decided: Option A):**
   - The 2026-04-20 draft requires strict HTTP `If-Match` ETag enforcement on every `PUT`. Many WebDAV servers, reverse proxies (nginx, Cloudflare, Synology), and consumer cloud APIs mangle weak ETags or silently ignore `If-Match`, risking silent lost updates.
-  - **Recommended fix — per-device prefixes (`devices/{deviceUuid}/...`):**
+  - **Fix — per-device prefixes (`devices/{deviceUuid}/...`):**
     - Each device writes **only** under its own `devices/{deviceUuid}/` prefix and reads all peer prefixes to run the pure merge locally. Zero cross-device write contention; works identically on every dumb blob store (WebDAV, S3, Google Drive, iCloud Drive, Dropbox, Achordion) without server-side atomic CAS.
     - **Write ordering & cheap change detection:** A device uploads all changed object blobs under `devices/{deviceUuid}/...` first and writes `devices/{deviceUuid}/manifest.json` **last** (preserving the 2026-04-20 manifest-last invariant so peers never read dangling pointers). On each tick, a peer checks each other device's small `manifest.json` (by ETag / `updatedAt` / per-object version) and fetches only blobs whose version changed.
     - **Stale-device GC & resurrection prevention:** Because each device keeps its own prefix, an abandoned/lost device's old snapshot would resurrect deleted items if active peers dropped tombstones at 90/365 days — and a stale device waking up after pruning must not self-unquarantine by publishing a fresh `lastSyncAt`. Enforce three rules:
@@ -233,13 +234,14 @@ However, before implementing it, five structural bugs in the 2026-04-20 draft ne
   - `collection` (saved tracks, albums, artists with canonical keys and per-provider `syncSources`),
   - `playlists/{peerPlaylistId}` (scalars, `entryId`-keyed track set + ordering, per-provider `syncedTo`, `syncedFrom`/provenance, `localOnly`, `mirrorOnly`, per-playlist channel overrides, and `sourceUrl` + `autoUpdate`).
     - *Kept-updated playlists (`playlistUpdateMode === 'auto'`, covering `autoUpdate: true` and legacy hosted XSPFs with `autoUpdate` unset — both hosted XSPF 5-min polls and kept-updated service links' hourly polls):* replicate the playlist's `sourceUrl`, `autoUpdate`, and sync settings, **not** its polled track array, so each device refreshes from `sourceUrl` without fighting or triggering duplicate pushes to Spotify (`multi-device-sync.md`). Explicit trade-off: transient local edits made atop a kept-updated playlist stay device-local until the next upstream link refresh.
-  - `tombstones` (`removed_track_tombstones`, `collection_hidden_local_albums`, `suppressed_sync_playlists`),
+  - `tombstones` (`removed_track_tombstones`, `removed_album_tombstones`, `removed_artist_tombstones`, `collection_hidden_local_albums`, `suppressed_sync_playlists`),
   - `loves_pushed` — canonical-track-keyed love-push marks (`{ [canonicalTrackKey]: { [serviceId]: { at, mbid } } }`), mapped to/from each platform's local `trackId` at the Peer Sync boundary (because desktop keys `love_pushed_keys` by `generateTrackId`/`trackSlug` while mobile keys by `Track.id` like `spotify-<id>`/`love-…`). **`love_import_cursor` stays device-local**: canonical `collection` + canonical `loves_pushed` already makes incremental re-imports idempotent, and keeping the cursor local prevents a peer from advancing past tracks it hasn't merged yet.
   - `friends` (friends list + canonical `hiddenFriendKeys`, mapped to desktop's `hidden_friend_keys` and mobile's `deletedFriendKeys` / `DELETED_FRIEND_KEYS`).
-  - Explicitly excluded (stay device-local): caches (album art, track sources, MBID cache), playback queue/position, `sync_playlist_state` N-way baselines, `love_import_cursor`, local file scan index, credentials/tokens, and per-device sync pause switches.
+  - `recent_contexts` (Jump Back In for playlists and mixes, `#1818`). Cross-device Jump Back In for playlists and mixes now waits for Layer 2 rather than syncing through Achordion on its own (`jherskowitz/achordion#133` and `Parachord/parachord-mobile#1034` are on hold with it). The recent-contexts record will be one of the first payloads carried by Layer 2 sync plug-ins on the four-method contract, encrypted on the device (per-key merge: union of `played`, newest `lastPlayedAt` wins the resume point; cap 20 entries / 14 days).
+  - Explicitly excluded (stay device-local): caches (album art, track sources, MBID cache), active playback queue/position (recent-context resume points for playlists and mixes move into Layer 2 per `#1818` above), `sync_playlist_state` N-way baselines, `love_import_cursor`, local file scan index, credentials/tokens, and per-device sync pause switches.
 - **Cross-platform from v1 (Desktop JS + Mobile KMP):**
   - Author the pure merge engine + shared JSON conformance fixture suite first, with identical runners in `sync-engine/` (JS) and `shared/commonMain` (Kotlin) — same discipline as N-way (`canonical-fixtures.json`).
-- **End-to-end encryption from v1 (Decision D4):**
+- **End-to-end encryption from v1 (Decision D4 — decided: Option A):**
   - Reuse the cryptographic primitives already shipped on mobile in `.pcbackup` (Android JCE + iOS CommonCrypto, where GCM is not exposed through Kotlin/Native) and planned for desktop in `#1746`: **`PBKDF2-HMAC-SHA256` (600,000 iterations) + `AES-256-CTR` + `HMAC-SHA256`**.
   - **Key hierarchy & nonce discipline (adapted for multi-blob sync):**
     - *Vault header (`vault.json`):* Created once when the first device initializes the remote; stores `{ schemaVersion, salt (16B), iterations: 600000, keyCheckMac }`, where `keyCheckMac` authenticates `(schemaVersion, salt, iterations)` under a domain-separated label to prevent storage-side parameter downgrade. A second device connecting to an existing remote reads `vault.json` and unlocks it with the user's passphrase/recovery key (never overwrites an existing `vault.json`).
@@ -264,60 +266,49 @@ Any backend — consumer cloud, self-hosted WebDAV/S3, or an optional Parachord-
 
 ---
 
-## 5. Decisions Needed from `@jherskowitz`
+## 5. Decisions Made
 
-Each decision below is scoped to a concrete choice with options, a recommendation, and the cost if wrong.
+All five decisions were settled by `@jherskowitz` on 2026-12-24 (`PR #1813` review comment: https://github.com/Parachord/parachord/pull/1813#issuecomment-8036372629).
 
-### D1. Automatic incremental love import (Layer 1)
+### D1. Background love import (Layer 1) — **Decided: Option B (opt-in)**
 
 The 2026-11-24 decision (`2026-11-18-sync-providers-and-nway.md` M5) kept import manual: *"Import stays a button. Automatic import is easy to add later, since each service remembers where its last import stopped (`love_import_cursor`)."*
 
-- **Option A — Keep import strictly manual.** No change; loving on Device A never reaches Device B via ListenBrainz/Last.fm/Subsonic/Plex unless the user manually clicks Import on every device.
-- **Option B — Add opt-in silent background auto-import per love provider (recommended).** Runs incremental `runLoveImport(..., { background: true })` from `love_import_cursor` on the background sync schedule, honoring `removed_track_tombstones` and `#1445` sync pause, with zero unlove calls and no automatic cross-provider fan-out. Users who want cross-device loves toggle it on once per device.
-- **Option C — Auto-import on by default whenever a love provider is signed in.** Highest convenience, but risks surprising users who keep a noisy Last.fm/LB history separate from their curated Parachord Collection.
+- **Decision:** Background love import is **opt-in**, with one switch per love provider (off by default). Import stays a button unless the user turns it on. When turned on, it runs incrementally from `love_import_cursor`, honoring `removed_track_tombstones` and `#1445` sync pause, with zero unlove calls and no automatic cross-provider fan-out.
+- **Alternatives considered:** Option A (strictly manual forever); Option C (auto-import on by default whenever signed in — rejected to avoid surprising users with noisy Last.fm/LB histories).
 
-**Cost if wrong:** B is purely additive behind one boolean per provider; promoting B → C (or reverting to A) changes one default with zero data migration.
+### D2. When to move desktop's sync scheduler & library/love outbox to `main` (`#802`) — **Decided: Option B (earlier, non-blocking)**
 
-### D2. When to move desktop's sync scheduler & library/love outbox to `main` (`#802`)
+- **Decision:** Move the scheduler and outbox skeleton from `#802` earlier, before Layer 2, so desktop has one scheduler, one pause gate, and clean window-closed behavior before Layer 2 adds a second background loop. It must not hold up the N-way default flip; if the two collide, N-way goes first.
+- **Alternative considered:** Option A (keep `#802` at M13 after legacy removal).
 
-- **Option A — Keep `#802` at M13 (after legacy removal).** Minimizes churn while M1–M12 are in flight, but means Layer 1's library push + hydration + auto-pull loves are built in the renderer first and moved later.
-- **Option B — Pull `#802`'s scheduler/outbox skeleton earlier (after M2/M6, before Layer 2) (recommended).** Gives desktop one scheduler, one pause gate, one hydration budget, and clean window-closed behavior before Layer 2 adds a second background loop.
+### D3. Layer 2 transport backend priority — **Decided: Option A (consumer clouds first)**
 
-**Cost if wrong:** Option A costs a one-time mechanical refactor at M13; Option B adds upfront scope before M10's default flip, so Option B should not block M6–M10 if N-way is already close.
+- **Decision:** **Consumer clouds come first** — Google Drive's `appDataFolder`, Dropbox, and iCloud Drive on Apple — each as a sync plug-in behind the same 4-method contract so any new backend is a drop-in. **Option B** (an optional encrypted store on `achordion.xyz`) stays open as a later option, since v1 should not depend on a solo maintainer running user accounts and storage. **WebDAV/S3** serves as the developer test harness.
 
-### D3. Layer 2 transport backend priority (mainstream UX vs. zero server ops)
-
-This is the biggest product/architecture decision in the doc. **Asking regular users to self-host ownCloud/WebDAV will limit Layer 2 to a tiny fraction of users**, while running a hosted sync backend introduces operational overhead for a solo maintainer.
-
-| Option | User experience | Parachord ops burden | Cross-platform reach | Trade-off |
+| Option | Status | User experience | Parachord ops burden | Cross-platform reach |
 |---|---|---|---|---|
-| **A. Consumer one-click cloud first** (Google Drive `appDataFolder`, Dropbox, plus iCloud Drive on Apple; WebDAV/S3 as power-user option) | Familiar "Sign in with Google / Dropbox / iCloud", no server to run | **Zero** storage/user-DB ops (only OAuth client registration) | Drive & Dropbox work across Desktop + Android + iOS; iCloud is Apple-only | OAuth app verification (especially Google Drive restricted scopes) and per-provider SDK/API quirks |
-| **B. Optional zero-knowledge E2EE blob sync on `achordion.xyz`** (same 4-method contract; BYO WebDAV/S3/Drive pluggable) | **Best UX:** one-click Parachord Sync across Desktop, Android, and iOS with no third-party storage account | **Non-zero:** lightweight user auth (passkey / magic link / token), blob storage (e.g. R2/S3, tiny — a few hundred KB per user), abuse/quota limits | 100% uniform across Linux, macOS, Windows, Android, iOS | Solo-maintainer operational/cost surface (even if blobs are E2EE and tiny) |
-| **C. Self-hosted WebDAV / S3-compatible first, consumer clouds later** | Requires existing Nextcloud/ownCloud/NAS/S3 bucket | **Zero** | 100% uniform (plain HTTP) | Very small initial audience; doesn't solve cross-device sync for most users until a consumer backend follows |
+| **A. Consumer one-click cloud first** (Google Drive `appDataFolder`, Dropbox, iCloud Drive on Apple) | **Chosen for v1** | Familiar "Sign in with Google / Dropbox / iCloud", no server to run | Zero storage/user-DB ops (only OAuth client registration) | Drive & Dropbox across Desktop + Android + iOS; iCloud is Apple-only |
+| **B. Optional zero-knowledge E2EE blob sync on `achordion.xyz`** (same 4-method contract) | **Open as a later option** | One-click Parachord Sync with no third-party storage account | Non-zero: auth, blob storage, abuse/quota limits | 100% uniform across all platforms |
+| **C. Self-hosted WebDAV / S3-compatible first** | **Test harness** | Requires existing Nextcloud/ownCloud/NAS/S3 bucket | Zero | 100% uniform (plain HTTP) |
 
-**Recommendation:** **Decide between A and B as the mainstream target, and keep the 4-method encrypted blob contract identical regardless.** Even if C (WebDAV/S3) is used as the cheapest *developer test harness* for the merge engine during soak testing, the user-facing v1 launch should ship with either **A** (zero ops, Google Drive/Dropbox) or **B** (best UX, optional E2EE `achordion.xyz` store) so normal users don't have to bring a server.
+Because the merge engine, wire format, and E2EE framing are backend-agnostic, adding another transport later is one ~200-line adapter with zero format migration.
 
-**Cost if wrong:** Because the merge engine, wire format, and E2EE framing are completely backend-agnostic, switching or adding a transport later is one ~200-line adapter with zero format migration.
+### D4. E2EE in Layer 2 v1 vs. v2 — **Decided: Option A (E2EE from v1)**
 
-### D4. E2EE in Layer 2 v1 vs. v2
+- **Decision:** **Encrypted from v1**, reusing `.pcbackup`'s `PBKDF2-HMAC-SHA256` (600k iterations) + `AES-256-CTR` + `HMAC-SHA256` primitives with vault key caching and per-blob nonces (already shipped on mobile; desktop crypto tracked in `#1746`). Avoids a breaking plaintext → encrypted remote migration later.
+- **Alternative considered:** Option B (plaintext JSON in v1).
 
-- **Option A — E2EE from v1 using `.pcbackup`'s `PBKDF2 + AES-256-CTR + HMAC-SHA256` with vault key caching and per-blob nonces (recommended).** Reuses the crypto already shipped on mobile and coming to desktop in `#1746`, avoids a painful plaintext→encrypted remote migration later, and is mandatory anyway if Option B (`achordion.xyz`) or consumer clouds are used.
-- **Option B — Plaintext JSON in v1 (as in 2026-04-20 draft).** Slightly simpler debugging during early soak tests, but forces a breaking remote-reset migration later and makes hosted/consumer storage harder to trust.
+### D5. Layer 2 remote layout — **Decided: Option A (per-device prefixes)**
 
-**Cost if wrong:** A adds one passphrase/recovery-key setup step when enabling sync; B creates a breaking v1→v2 remote wipe.
-
-### D5. Layer 2 remote layout: per-device prefixes vs. shared-file `If-Match` CAS
-
-- **Option A — Per-device prefixes (`devices/{deviceUuid}/...`) with manifest-last writes and stale-device quarantine/forget (recommended).** Each device writes only its own prefix and merges all peer prefixes locally. Zero write contention, immune to broken WebDAV/proxy ETags, works on every cloud API. Slightly more reads on cold start (bounded by device count, typically 2–5 devices).
-- **Option B — Shared files with `If-Match` CAS (2026-04-20 draft).** Fewer files on remote, but breaks silently on any WebDAV proxy or storage backend without strict strong-ETag CAS.
-
-**Cost if wrong:** Changing remote layout later requires a remote schema bump (v1 → v2), so getting this right up front matters.
+- **Decision:** **Per-device prefixes (`devices/{deviceUuid}/...`)** with manifest-last writes and stale-device quarantine/forget. Each device writes only its own prefix and merges all peer prefixes locally — zero write contention, immune to broken WebDAV/proxy ETags, works uniformly on every cloud API.
+- **Alternative considered:** Option B (shared files with `If-Match` CAS from the 2026-04-20 draft).
 
 ---
 
 ## 6. Brief Note: Non-Jump-Back-In Listening History Opportunities
 
-Cross-device **Jump Back In** from listening history is already done (`#1812` / `parachord-mobile#1035`) and is **out of scope** here. Once `parachord#1556` (Spotify & Apple Music `listeningHistory` plug-ins) and `parachord-mobile#733` (mobile `HistoryRepository` on plug-in capabilities) land, sharing a small persisted recent-listens cache unlocks three high-value, low-scope surfaces without needing Layer 2:
+Cross-device **Jump Back In** *for albums* from listening history is already done (`#1812` / `parachord-mobile#1035`) and is **out of scope** here; cross-device Jump Back In *for playlists and mixes* (`#1818`) now waits for Layer 2 (`recent_contexts`, Section 4.1), with `jherskowitz/achordion#133` and `Parachord/parachord-mobile#1034` on hold. Once `parachord#1556` (Spotify & Apple Music `listeningHistory` plug-ins) and `parachord-mobile#733` (mobile `HistoryRepository` on plug-in capabilities) land, sharing a small persisted recent-listens cache unlocks three high-value, low-scope surfaces without needing Layer 2:
 
 1. **Cross-device cooldown for Collection Radio & autoplay:** Avoid replaying tracks you just listened to on another device in the last 2–4 hours.
 2. **Derived play signals for Collection & Smart Playlists (`#605`):** Lightweight `lastPlayedAt` / recent-play index for filters like *"Loved, not played recently"* or *"Heavy rotation"*.
@@ -329,21 +320,23 @@ These are completely independent of Layers 1 and 2 and can be tracked separately
 
 ## 7. Phased Implementation Sequence & Mobile Parity
 
-Layer 1 phases (`P1`–`P4`) can start immediately without waiting on Layer 2 decisions (`D3`–`D5`).
+All decisions (`D1`–`D5`) are settled (Section 5).
+
+**Progress as of 2026-12-24:** P1 (`#1814`, plus MBID and `sources` preservation in `#1824`), album/artist tombstones (`#1819` / `parachord-mobile#1044`), and mobile MBID preservation (`parachord-mobile#1045`) have merged; `#1817` also fixed concurrent sync overwrites on desktop. P2 is partially merged: `parachord-mobile#1047` covers songs (`saveTracks`), the Apple Music non-2xx error throw, and `on*Removed` pause/kind gating, while album saves and artist follows remain open in `parachord-mobile#1046`.
 
 | Phase | Scope | Repos | Depends on |
 |---|---|---|---|
-| **P1 — Desktop library push/remove fixes** | Set `syncSources.manual` on `addTrackToCollection`/`addAlbumToCollection`/`addArtistToCollection`, preserve provider IDs & `sources`, route immediate add/remove pushes through `syncProviderInfo` / `collection-push.js` (no service-name branches), gate adds & removals on `syncedKinds` + `nativeIdOf`, mark `syncSources[providerId]` on success. | `parachord` | None |
-| **P2 — Mobile library push/remove parity** | Fix `AppleMusicSyncProvider.saveTracks`/`saveAlbums` to throw on failure; record `manual` `sync_sources` on user adds (and audit `sync_sources` aggregate queries); wire `saveTracks`, `saveAlbums`, `followArtists` for immediate + batch `SyncEngine` pushes; gate `on*Removed` on `syncingProviders()` + per-kind toggles. | `parachord-mobile` | None |
+| **P1 — Desktop library push/remove fixes** *(merged `#1814`, `#1824`)* | Set `syncSources.manual` on `addTrackToCollection`/`addAlbumToCollection`/`addArtistToCollection`, preserve provider IDs & `sources` (`#1824` for MBIDs/`sources`), route immediate add/remove pushes through `syncProviderInfo` / `collection-push.js` (no service-name branches), gate adds & removals on `syncedKinds` + `nativeIdOf`, mark `syncSources[providerId]` on success. | `parachord` | None |
+| **P2 — Mobile library push/remove parity** *(songs merged `parachord-mobile#1047`; albums/artists open `#1046`)* | Fix `AppleMusicSyncProvider.saveTracks`/`saveAlbums` to throw on failure; record `manual` `sync_sources` on user adds (and audit `sync_sources` aggregate queries); wire `saveTracks`, `saveAlbums`, `followArtists` for immediate + batch `SyncEngine` pushes; gate `on*Removed` on `syncingProviders()` + per-kind toggles. | `parachord-mobile` | None |
 | **P3 — Lazy catalog-ID hydration for library pushes** | Bounded, negatively-cached strict-match catalog-ID lookup before pushing `manual` tracks/albums/artists lacking a provider ID (track scoring via `confidence-scoring.js`/`ResolverScoring.kt`, album via `album-title.js`, artist via exact non-ambiguous match; fixes `src/renderer/components/artist-page.js` follows, LB/Bandcamp/Search loves & album saves). Shared JSON test vectors. | `parachord` + `parachord-mobile` | P1, P2 |
-| **P4 — Silent incremental auto-pull loves + persistent LB retry** | Opt-in `{ background: true }` `runLoveImport` using `love_import_cursor` (D1, verb-driven UI label, cursor-less provider guard); persist pending LB MBID retries across restarts on both platforms; land mobile sync pause (`parachord-mobile#699`). | `parachord` + `parachord-mobile` | D1 |
-| **P5 — Finish N-way & scheduler alignment** | Execute existing `2026-11-18-sync-providers-and-nway.md` M6–M10 (creates, imports, renames, rollback test, shared vectors, coordinated default flip) + D2 timing for `#802`. | `parachord` + `parachord-mobile` | D2 |
-| **P6 — Peer Sync pure merge engine + shared vectors + E2EE framing** | Standalone pure-function merge module (`sync-engine/peer-sync/` in JS + `shared/commonMain` in Kotlin) fixing all 5 bugs in Section 4.1 (canonical `peerPlaylistId`, per-provider `syncedTo`, safe N-way baseline rule, Lamport tombstones, canonical collection keys, stale-device quarantine), with byte-equivalent shared JSON test vectors and `.pcbackup`-compatible E2EE framing (D4, D5). | `parachord` + `parachord-mobile` | D4, D5 (`#1746` desktop crypto) |
-| **P7 — First Peer Sync storage adapter & soak test** | Implement the 4-method encrypted blob adapter chosen in D3 (plus optional WebDAV/S3 test adapter), wire local write hooks, mobile `startsWith("local-")` cleanup + transactional re-key helper (7 playlist tables + 2 settings keys), and `locallyModified` signaling for N-way; soak-test Desktop + Android + iOS behind a feature flag. | `parachord` + `parachord-mobile` | D3, P6 |
-| **P8 — General availability & additional backends** | Graduate Peer Sync out of Developer/opt-in after soak window; add secondary storage adapters on the same 4-method contract. | `parachord` + `parachord-mobile` | P7 |
+| **P4 — Opt-in background love import + persistent LB retry** | Opt-in `{ background: true }` `runLoveImport` using `love_import_cursor` (D1 decided: off unless toggled on per love provider; verb-driven UI label, cursor-less provider guard); persist pending LB MBID retries across restarts on both platforms; land mobile sync pause (`parachord-mobile#699`). | `parachord` + `parachord-mobile` | None (D1 decided) |
+| **P5 — Finish N-way & scheduler alignment** | Execute existing `2026-11-18-sync-providers-and-nway.md` M6–M10 (creates, imports, renames, rollback test, shared vectors, coordinated default flip) + pull `#802` scheduler/outbox skeleton earlier before Layer 2 (D2 decided: must not block N-way default flip). | `parachord` + `parachord-mobile` | None (D2 decided) |
+| **P6 — Peer Sync pure merge engine + shared vectors + E2EE framing** | Standalone pure-function merge module (`sync-engine/peer-sync/` in JS + `shared/commonMain` in Kotlin) fixing all 5 bugs in Section 4.1 (canonical `peerPlaylistId`, per-provider `syncedTo`, safe N-way baseline rule, Lamport tombstones, canonical collection keys, stale-device quarantine), with byte-equivalent shared JSON test vectors and `.pcbackup`-compatible E2EE framing (D4, D5 decided). | `parachord` + `parachord-mobile` | `#1746` desktop crypto |
+| **P7 — First Peer Sync storage adapter & soak test** | Implement the consumer-cloud 4-method encrypted blob adapters (D3 decided: Google Drive `appDataFolder`, Dropbox, iCloud Drive on Apple; WebDAV/S3 test harness), include `recent_contexts` (`#1818`) as one of the first carried payloads, wire local write hooks, mobile `startsWith("local-")` cleanup + transactional re-key helper (7 playlist tables + 2 settings keys), and `locallyModified` signaling for N-way; soak-test Desktop + Android + iOS behind a feature flag. | `parachord` + `parachord-mobile` | P6 |
+| **P8 — General availability & additional backends** | Graduate Peer Sync out of Developer/opt-in after soak window; add secondary storage adapters (including optional encrypted `achordion.xyz` store if desired) on the same 4-method contract. | `parachord` + `parachord-mobile` | P7 |
 
 **Mobile parity tickets to file as phases land** (per `CLAUDE.md` "Mobile parity"):
-- **P2:** Mobile library push/remove parity (`saveTracks` / `saveAlbums` / `followArtists` + AM error throw + `on*Removed` pause/kind gating + `sync_sources` query audit) — can be filed immediately since the providers already implement the write methods.
+- **P2:** Mobile library push/remove parity (`saveTracks` / `saveAlbums` / `followArtists` + AM error throw + `on*Removed` pause/kind gating + `sync_sources` query audit) — *(songs, AM error throw, and removal gating done in `parachord-mobile#1036` / `#1047`; album saves and artist follows open in `parachord-mobile#1046`)*.
 - **P3:** Shared per-entity catalog-ID hydration rules + negative-cache TTL + fixtures.
 - **P4:** Opt-in background `LovesService.runImport` + persistent LB MBID retry queue (depends on `parachord-mobile#699` for pause gating).
 - **P6–P7:** KMP `shared/commonMain` Peer Sync merge engine + vendored JSON test vectors + `startsWith("local-")` ownership cleanup + transactional re-key helper (7 playlist tables + 2 settings keys), written in lockstep with desktop, never hand-ported after the fact.
@@ -354,7 +347,7 @@ Layer 1 phases (`P1`–`P4`) can start immediately without waiting on Layer 2 de
 
 Every invariant in `docs/architecture/sync.md` continues to hold:
 
-1. **No unlove on external love services.** Automatic love import is strictly additive and respects `removed_track_tombstones`; un-hearting never calls unlove on ListenBrainz, Last.fm, Subsonic, Plex, Apple Music favorites, or Amazon.
+1. **No unlove on external love services.** Opt-in background love import is strictly additive and respects `removed_track_tombstones`; un-hearting never calls unlove on ListenBrainz, Last.fm, Subsonic, Plex, Apple Music favorites, or Amazon.
 2. **Showing is not saving.** Unhearted local files and read-only plug-in libraries (Subsonic, Plex) never enter `syncSources.manual`, never get library-pushed, and never get replicated by Peer Sync.
 3. **Peer Sync never calls `sync:create-playlist`.** Replicated playlists land as local state with their `syncedTo` / `syncedFrom` intact (and local `sync_playlist_links` derived from `syncedTo`); external service writes remain exclusively owned by the music-service sync engine.
 4. **Never drop live mirror links or corrupt N-way baselines.** Per-provider map merging on `syncedTo` preserves `keepDroppedLinks` across devices; Peer Sync never writes or advances `sync_playlist_state` / `sync_playlist_baseline` directly, and sets `locallyModified = true` whenever a peer merge updates a local playlist's tracklist.
