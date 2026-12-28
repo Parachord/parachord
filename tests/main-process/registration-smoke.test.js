@@ -27,6 +27,8 @@ const os = require('os');
 const path = require('path');
 
 const { registerStoreIpc } = require('../../main-process/ipc/store');
+const { registerBackupIpc } = require('../../main-process/ipc/backup');
+const { createBackupService } = require('../../main-process/backup-service');
 const { registerMusicKitIpc } = require('../../main-process/ipc/musickit');
 const { registerLocalFilesIpc } = require('../../main-process/ipc/local-files');
 const { registerSyncCreateIpc } = require('../../main-process/ipc/sync-create');
@@ -114,7 +116,10 @@ function makeFakes() {
     getPluginsCacheDir: () => pluginsDir,
     getMusicKitBridge: () => anyObjectService,
     getDeveloperToken: async () => 'DEV_TOKEN',
-    dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+    dialog: {
+      showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
+      showSaveDialog: async () => ({ canceled: true }),
+    },
     getMainWindow: () => null,
     waitForLocalFilesService: async () => anyObjectService,
     safeSendToRenderer: () => {},
@@ -171,6 +176,21 @@ describe('registration smoke — all IPC modules together', () => {
   const fakes = makeFakes();
 
   registerStoreIpc({ ipcMain, store: fakes.store, app: fakes.app, getPluginsCacheDir: fakes.getPluginsCacheDir });
+  const backupService = createBackupService({
+    store: fakes.store,
+    collectionPath: path.join(fakes.app.getPath('userData'), 'collection.json'),
+    pluginsDir: fakes.getPluginsCacheDir(),
+    appVersion: '0.0.0-test',
+    iterations: 1000,
+  });
+  registerBackupIpc({
+    ipcMain,
+    dialog: fakes.dialog,
+    getMainWindow: fakes.getMainWindow,
+    store: fakes.store,
+    backupService,
+    relaunchApp: () => {},
+  });
   registerMusicKitIpc({ ipcMain, getMusicKitBridge: fakes.getMusicKitBridge, getDeveloperToken: fakes.getDeveloperToken });
   registerLocalFilesIpc({
     ipcMain, dialog: fakes.dialog, getMainWindow: fakes.getMainWindow,

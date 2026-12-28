@@ -29,6 +29,7 @@ const { pluginMatchesQuery } = require('../lib/plugin-search');
 const { pluginSwitchState } = require('../lib/plugin-switch');
 const { playbackQualityCopy } = require('../lib/playback-quality-line');
 const { DISCORD_PRESENCE_STATUS_LABELS, discordPresenceStatusTone } = require('../lib/discord-presence-status');
+const { BackupSettingsTab } = require('./backup-settings');
 
 // Raycast's brand colour and gradient (its extension's info card).
 const RAYCAST_COLOR = BRAND_COLORS.raycast;
@@ -39,6 +40,7 @@ const SETTINGS_PAGE_HANDLERS = [
   'copyParachordLink',
   'handleCleanupDuplicatePlaylists',
   'handleInstallResolver',
+  'handlePlaylistRestoredFromBackup',
   'handleResolverDragEnd',
   'handleResolverDragEnter',
   'handleResolverDragLeave',
@@ -75,6 +77,7 @@ const SettingsPage = React.memo(function SettingsPage(props) {
     draggedResolver,
     handleCleanupDuplicatePlaylists,
     handleInstallResolver,
+    handlePlaylistRestoredFromBackup,
     handleResolverDragEnd,
     handleResolverDragEnter,
     handleResolverDragLeave,
@@ -198,7 +201,7 @@ const SettingsPage = React.memo(function SettingsPage(props) {
               React.createElement('nav', { 'aria-label': 'Settings sections', style: { padding: '0 12px' } },
               // The sidebar's nav item (components/nav-item.js), in the accent:
               // Settings had its own look with a left bar.
-              ...[['plugins', 'Plug-Ins'], ['general', 'General'], ['about', 'About']].map(([tab, label]) =>
+              ...[['plugins', 'Plug-Ins'], ['general', 'General'], ['backup', 'Backup'], ['about', 'About']].map(([tab, label]) =>
                 React.createElement(NavItem, { key: tab, page: 'home', label, active: settingsTab === tab, onClick: () => setSettingsTab(tab) }))
             )
           ),
@@ -1391,6 +1394,12 @@ React.createElement('div', { style: { display: 'flex', flexDirection: 'column' }
                 )
               ) // Close space-y-8 wrapper
             ),
+
+            // Backup Tab (Settings › Backup, .pcbackup, #1746)
+            settingsTab === 'backup' && React.createElement(BackupSettingsTab, {
+              onPlaylistRestored: handlePlaylistRestoredFromBackup,
+              showToast,
+            }),
 
             // About Tab
             settingsTab === 'about' && React.createElement('div', {

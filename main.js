@@ -3240,6 +3240,27 @@ nativeTheme.on('updated', () => {
 const { registerStoreIpc } = require('./main-process/ipc/store');
 registerStoreIpc({ ipcMain, store, app, getPluginsCacheDir });
 
+// Encrypted .pcbackup export, full restore, and single-playlist restore (#1746).
+const { createBackupService } = require('./main-process/backup-service');
+const { registerBackupIpc } = require('./main-process/ipc/backup');
+const backupService = createBackupService({
+  store,
+  collectionPath: path.join(app.getPath('userData'), 'collection.json'),
+  pluginsDir: getPluginsCacheDir(),
+  appVersion: app.getVersion(),
+});
+registerBackupIpc({
+  ipcMain,
+  dialog,
+  getMainWindow: () => mainWindow,
+  store,
+  backupService,
+  relaunchApp: () => {
+    app.relaunch();
+    app.exit(0);
+  },
+});
+
 // Local server port setting (parachord#958): main-process/ipc/auth-server.js.
 const { registerAuthServerIpc } = require('./main-process/ipc/auth-server');
 registerAuthServerIpc({ ipcMain, store, getAuthServerState: () => authServerState });

@@ -3936,7 +3936,7 @@ const Parachord = () => {
   const pollingRecoveryRef = useRef(null); // Recovery interval for when Spotify polling fails
   const isAdvancingTrackRef = useRef(false); // Re-entrancy guard for handleNext()
   const waitingForBrowserPlaybackRef = useRef(false); // True when we're waiting for browser to connect after opening external track
-  const [settingsTab, setSettingsTab] = useState('plugins'); // 'plugins' | 'general' | 'about'
+  const [settingsTab, setSettingsTab] = useState('plugins'); // 'plugins' | 'general' | 'backup' | 'about'
   const [themePref, setThemePref] = useState('system'); // 'light' | 'dark' | 'system'
   // The window's size (main-process/ui-zoom.js, #1452): Settings' Size and
   // the View menu's zoom steps; main applies and stores it.
@@ -35743,10 +35743,24 @@ useEffect(() => {
     navigateTo, noteSyncAuth,
   });
 
+  const handlePlaylistRestoredFromBackup = async (playlistId) => {
+    try {
+      const fresh = await window.electron.playlists.load();
+      setPlaylists(fresh);
+      if (selectedPlaylistRef.current?.id === playlistId) {
+        const updated = fresh.find(p => p.id === playlistId);
+        if (updated) setSelectedPlaylist(updated);
+      }
+      setPlaylistSyncInfoNonce((n) => n + 1);
+    } catch (err) {
+      console.warn('Failed to reload playlists after backup restore:', err && err.message);
+    }
+  };
+
   // Stable function props for the memo'd SettingsPage (keys must
   // match SETTINGS_PAGE_HANDLERS in settings-page.js).
   const settingsPageHandlers = useStableHandlers({
-    confirmAsync, copyParachordLink, handleCleanupDuplicatePlaylists, handleInstallResolver, handleResolverDragEnd, handleResolverDragEnter, handleResolverDragLeave, handleResolverDragOver, handleResolverDragStart, handleResolverDrop, handleThemeChange, loadMarketplaceManifest, navigateBack, openSyncSetupModal, revertNwayMigration, showConfirmDialog, startNwayMigration,
+    confirmAsync, copyParachordLink, handleCleanupDuplicatePlaylists, handleInstallResolver, handlePlaylistRestoredFromBackup, handleResolverDragEnd, handleResolverDragEnter, handleResolverDragLeave, handleResolverDragOver, handleResolverDragStart, handleResolverDrop, handleThemeChange, loadMarketplaceManifest, navigateBack, openSyncSetupModal, revertNwayMigration, showConfirmDialog, startNwayMigration,
   });
 
   // Stable function props for the memo'd Playbar (keys must
