@@ -794,7 +794,7 @@ function createBackupService({
     return { manifest: archive.manifest, playlists };
   }
 
-  async function restoreBackup(bytes, passphrase, onProgress) {
+  async function restoreBackup(bytes, passphrase, onProgress, options = {}) {
     if (onProgress) onProgress({ phase: 'preparing' });
     // Validate the entire archive before touching anything on disk.
     const archive = readArchive(bytes, passphrase);
@@ -821,8 +821,12 @@ function createBackupService({
     const friends = friendRows.map(decodeFriendRow);
     const searchHistory = searchRows.map(decodeSearchHistoryRow);
 
-    // Replace collection.json first (atomic tmp + rename).
+    // Replace collection.json first (atomic tmp + rename). If this throws,
+    // collection.json is untouched, so only signal commit after it succeeds.
     await writeCollection(collectionPath, collection);
+    if (options && typeof options.onCommitted === 'function') {
+      options.onCommitted();
+    }
 
     let incomplete = false;
     const settingsInput = archive.settings || {};

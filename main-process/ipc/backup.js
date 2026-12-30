@@ -22,6 +22,7 @@ function registerBackupIpc({
   store,
   backupService,
   relaunchApp,
+  setWritesPaused = () => {},
   fsPromises = fsPromisesDefault,
 }) {
   const sendProgress = (sender, progress) => {
@@ -123,20 +124,35 @@ function registerBackupIpc({
   });
 
   ipcMain.handle('backup:restore', async (event, filePath, passphrase) => {
+    let committed = false;
+    setWritesPaused(true);
     try {
       const bytes = await readBackupFile(filePath);
-      const result = await backupService.restoreBackup(bytes, passphrase, (progress) => {
-        sendProgress(event && event.sender, progress);
-      });
+      const result = await backupService.restoreBackup(
+        bytes,
+        passphrase,
+        (progress) => {
+          sendProgress(event && event.sender, progress);
+        },
+        {
+          onCommitted: () => {
+            committed = true;
+          },
+        },
+      );
       const appleMusic = {
         authorized: Boolean(store.get('applemusic_authorized')),
         developerToken: store.get('applemusic_developer_token') || '',
         userToken: store.get('applemusic_user_token') || '',
       };
+      // Keep writes paused until relaunch so pre-restore state never overwrites what was restored.
       return { ok: true, result, appleMusic };
     } catch (err) {
+      if (!committed) {
+        setWritesPaused(false);
+      }
       console.error('[Backup] restore failed:', err && err.message);
-      return { ok: false, errorCode: errorCodeFor(err) };
+      return { ok: false, errorCode: errorCodeFor(err), committed };
     }
   });
 

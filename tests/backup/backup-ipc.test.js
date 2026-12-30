@@ -4,6 +4,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { registerBackupIpc } = require('../../main-process/ipc/backup');
+const { registerStoreIpc } = require('../../main-process/ipc/store');
+const { registerSyncStartIpc } = require('../../main-process/ipc/sync-start');
+const { createSyncLinks } = require('../../main-process/sync-links');
 const { createBackupService } = require('../../main-process/backup-service');
 const {
   COPY,
@@ -12,6 +15,7 @@ const {
   summarizeBackup,
   playlistRestoreMessage,
   progressLabel,
+  confirmBody,
 } = require('../../src/renderer/lib/backup-copy');
 
 function makeHarness() {
@@ -41,6 +45,8 @@ function makeHarness() {
   const progressEvents = [];
   const event = { sender: { send: (ch, payload) => { if (ch === 'backup:progress') progressEvents.push(payload); } } };
   let relaunched = 0;
+  let writesPaused = false;
+  const pauseCalls = [];
 
   const dialog = {
     showSaveDialog: jest.fn(async () => ({ canceled: false, filePath: path.join(dir, 'out') })),
@@ -55,12 +61,41 @@ function makeHarness() {
     iterations: 1000,
   });
 
+  const syncLinks = createSyncLinks({ store, isWritesPaused: () => writesPaused });
+  syncLinks.registerSyncLinksIpc({ ipcMain });
+
+  registerStoreIpc({
+    ipcMain,
+    store,
+    app: { getPath: () => dir },
+    getPluginsCacheDir: () => pluginsDir,
+    isWritesPaused: () => writesPaused,
+  });
+
+  registerSyncStartIpc({
+    ipcMain,
+    SyncEngine: { getAllProviders: () => [], getProvider: () => ({ id: 'spotify' }) },
+    store,
+    app: { getPath: () => dir },
+    ensureValidSpotifyToken: async () => null,
+    getGeneratedMusicKitToken: async () => null,
+    updateCollectionFile: async () => {},
+    getSyncLinks: () => ({}),
+    legacyPlaylistSyncEnabled: () => false,
+    getChannelOverride: () => null,
+    isWritesPaused: () => writesPaused,
+  });
+
   registerBackupIpc({
     ipcMain,
     dialog,
     getMainWindow: () => null,
     store,
     backupService,
+    setWritesPaused: (paused) => {
+      writesPaused = Boolean(paused);
+      pauseCalls.push(writesPaused);
+    },
     relaunchApp: () => { relaunched += 1; },
   });
 
@@ -72,6 +107,8 @@ function makeHarness() {
     event,
     progressEvents,
     getRelaunched: () => relaunched,
+    isWritesPaused: () => writesPaused,
+    pauseCalls,
     cleanup: () => fs.rmSync(dir, { recursive: true, force: true }),
   };
 }
@@ -140,6 +177,99 @@ describe('backup IPC handlers', () => {
       h.cleanup();
     }
   });
+
+  test('pauses store and sync writes during restore, unpauses on pre-commit failure, and stays paused on success', async () => {
+    const h = makeHarness();
+    try {
+      h.store.set('theme_preference', 'dark');
+      const save = await h.handlers.get('backup:choose-save-path')(h.event);
+      const exp = await h.handlers.get('backup:export')(h.event, save.filePath, 'long-passphrase');
+      expect(exp.ok).toBe(true);
+
+      // Pre-commit failure (wrong passphrase) pauses then unpauses cleanly.
+      const failed = await h.handlers.get('backup:restore')(h.event, save.filePath, 'wrong-pass');
+      expect(failed).toEqual({ ok: false, errorCode: 'wrong_passphrase', committed: false });
+      expect(h.pauseCalls).toEqual([true, false]);
+      expect(h.isWritesPaused()).toBe(false);
+      expect(await h.handlers.get('store-set')(h.event, 'theme_preference', 'light')).toBe(true);
+
+      // Successful restore leaves writes paused until relaunch.
+      const res = await h.handlers.get('backup:restore')(h.event, save.filePath, 'long-passphrase');
+      expect(res.ok).toBe(true);
+      expect(h.isWritesPaused()).toBe(true);
+      expect(await h.handlers.get('store-set')(h.event, 'theme_preference', 'light')).toBe(false);
+      expect(await h.handlers.get('store-delete')(h.event, 'theme_preference')).toBe(false);
+      expect(await h.handlers.get('store-clear')(h.event)).toEqual({ success: false, error: 'restore_in_progress' });
+      expect(await h.handlers.get('sync:start')(h.event, 'spotify')).toEqual({
+        success: false,
+        cancelled: true,
+        error: 'restore_in_progress',
+      });
+      expect(await h.handlers.get('sync-links:set')(h.event, 'pl-1', 'spotify', 'sp-1')).toEqual({
+        success: false,
+        error: 'restore_in_progress',
+      });
+      expect(await h.handlers.get('sync-links:remove')(h.event, 'pl-1', 'spotify')).toEqual({
+        success: false,
+        error: 'restore_in_progress',
+      });
+      expect(h.store.get('theme_preference')).toBe('dark');
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  test('writeCollection failure leaves committed=false and unpauses writes', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'parachord-backup-ipc-fail-'));
+    try {
+      const collectionPath = path.join(dir, 'collection.json');
+      const pluginsDir = path.join(dir, 'plugins');
+      fs.mkdirSync(pluginsDir, { recursive: true });
+      fs.writeFileSync(collectionPath, JSON.stringify({ tracks: [], albums: [], artists: [] }), 'utf8');
+      const data = new Map();
+      const store = {
+        get: (k, d) => (data.has(k) ? structuredClone(data.get(k)) : d),
+        set: (k, v) => { data.set(k, structuredClone(v)); },
+        delete: (k) => { data.delete(k); },
+        get store() { return structuredClone(Object.fromEntries(data)); },
+      };
+      const service = createBackupService({
+        store,
+        collectionPath,
+        pluginsDir,
+        appVersion: '0.9.9',
+        iterations: 1000,
+        writeCollection: async () => {
+          const err = new Error('disk full');
+          err.code = 'ENOSPC';
+          throw err;
+        },
+      });
+      const filePath = path.join(dir, 'backup.pcbackup');
+      const { buffer } = service.exportBackup('long-passphrase');
+      fs.writeFileSync(filePath, buffer);
+
+      const handlers = new Map();
+      const pauseCalls = [];
+      let paused = false;
+      registerBackupIpc({
+        ipcMain: { handle: (ch, fn) => handlers.set(ch, fn) },
+        dialog: {},
+        getMainWindow: () => null,
+        store,
+        backupService: service,
+        setWritesPaused: (v) => { paused = Boolean(v); pauseCalls.push(paused); },
+        relaunchApp: () => {},
+      });
+
+      const res = await handlers.get('backup:restore')(null, filePath, 'long-passphrase');
+      expect(res).toEqual({ ok: false, errorCode: 'write_failed', committed: false });
+      expect(pauseCalls).toEqual([true, false]);
+      expect(paused).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('backup-copy helpers', () => {
@@ -161,5 +291,10 @@ describe('backup-copy helpers', () => {
 
     expect(progressLabel({ phase: 'tables', detail: 'songs', done: 10, total: 20 }, false))
       .toBe('Saving songs · 10 of 20');
+
+    expect(COPY.sectionDetail).not.toContain('Both stay on this computer');
+    expect(COPY.backupDetail).toContain('Amazon Music');
+    expect(confirmBody({ tableRows: {} })).toContain('Amazon Music');
+    expect(COPY.later).toBeUndefined();
   });
 });

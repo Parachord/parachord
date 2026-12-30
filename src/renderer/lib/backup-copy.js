@@ -18,11 +18,11 @@ const SUMMARY_TABLES = [
 const COPY = Object.freeze({
   tabTitle: 'Backup',
   sectionTitle: 'Backup & Restore',
-  sectionDetail: 'Save everything to one encrypted file, or restore from one. Both stay on this computer.',
+  sectionDetail: 'Save everything to one encrypted file, or restore from one.',
   backupButton: 'Back up to a file…',
   restoreButton: 'Restore from a file…',
   restorePlaylistButton: 'Restore one playlist…',
-  backupDetail: 'Your whole Parachord: Collection, playlists, friends, sync settings, plug-in settings, sign-ins, and downloaded plug-ins.',
+  backupDetail: 'Your whole Parachord: Collection, playlists, friends, sync settings, plug-in settings, downloaded plug-ins, and sign-ins (Amazon Music asks you to sign in again).',
   restoreDetail: 'Replaces everything with what the file holds, then restarts Parachord.',
   restorePlaylistDetail: 'Pick one playlist from a backup and save its tracks as a local edit, so the next sync pushes it out to every copy.',
   syncDamageNoteTitle: 'Fixing a playlist damaged by sync?',
@@ -42,10 +42,9 @@ const COPY = Object.freeze({
   restoreSelectedPlaylist: 'Restore playlist',
   backupSaved: 'Backup saved.',
   restoreCompleteTitle: 'Restore complete',
-  restoreRestarting: 'Restart Parachord to load your restored library and settings.',
+  restoreRestarting: 'Restarting Parachord to load your restored library and settings…',
   restoreIncomplete: 'Your library was restored, but not all settings could be saved. Restore the file again to finish.',
   restartNow: 'Restart now',
-  later: 'Later',
   appleMusicNote: 'Apple Music can’t remove tracks through its API, so an Apple Music copy may keep extra tracks.',
   wrongPassphrase: 'That passphrase didn’t open the file. Check it and try again — or the file may be damaged.',
   notABackup: 'That file isn’t a Parachord backup.',
@@ -108,7 +107,7 @@ function confirmBody(manifest) {
   const summary = summarizeBackup(manifest);
   const madeOn = formatMadeOn(manifest && manifest.createdAt);
   const datePart = madeOn ? `, made ${madeOn}` : '';
-  return `This replaces all of your Parachord settings and data on this computer with the contents of that backup. Everything here now is deleted: your Collection, playlists, friends, plug-in settings, sign-ins, and sync state.\n\nThe backup holds ${summary}${datePart}.\n\nThis can’t be undone. Sign-ins land signed in, but playlists and Collection changes made here since that backup won’t come back. Local files will only play again if those files are on this computer.`;
+  return `This replaces all of your Parachord settings and data on this computer with the contents of that backup. Everything here now is deleted: your Collection, playlists, friends, plug-in settings, sign-ins, and sync state.\n\nThe backup holds ${summary}${datePart}.\n\nThis can’t be undone. Sign-ins land signed in (except Amazon Music, which asks you to sign in again), but playlists and Collection changes made here since that backup won’t come back. Local files will only play again if those files are on this computer.`;
 }
 
 function progressLabel(progress, restoring) {

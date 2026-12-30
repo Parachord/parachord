@@ -39,6 +39,8 @@ const SETTINGS_PAGE_HANDLERS = [
   'confirmAsync',
   'copyParachordLink',
   'handleCleanupDuplicatePlaylists',
+  'handleFullRestoreFailed',
+  'handleFullRestoreStart',
   'handleInstallResolver',
   'handlePlaylistRestoredFromBackup',
   'handleResolverDragEnd',
@@ -76,6 +78,8 @@ const SettingsPage = React.memo(function SettingsPage(props) {
     dragOverResolver,
     draggedResolver,
     handleCleanupDuplicatePlaylists,
+    handleFullRestoreFailed,
+    handleFullRestoreStart,
     handleInstallResolver,
     handlePlaylistRestoredFromBackup,
     handleResolverDragEnd,
@@ -1397,6 +1401,8 @@ React.createElement('div', { style: { display: 'flex', flexDirection: 'column' }
 
             // Backup Tab (Settings › Backup, .pcbackup, #1746)
             settingsTab === 'backup' && React.createElement(BackupSettingsTab, {
+              onFullRestoreStart: handleFullRestoreStart,
+              onFullRestoreFailed: handleFullRestoreFailed,
               onPlaylistRestored: handlePlaylistRestoredFromBackup,
               showToast,
             }),

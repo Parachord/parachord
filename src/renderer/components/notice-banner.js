@@ -9,12 +9,12 @@
 const TONE_TOKENS = { success: '--success', warning: '--warning', info: '--info' };
 const TONE_TEXT = { success: 'text-ink-success', warning: 'text-ink-warning', info: 'text-ink-info' };
 
-function NoticeBanner({ tone = 'info', icon, title, text, actions }) {
+function NoticeBanner({ tone = 'info', icon, title, text, actions, flush = false }) {
   const token = TONE_TOKENS[tone] || TONE_TOKENS.info;
   const tint = (pct) => `color-mix(in srgb, var(${token}) ${pct}%, transparent)`;
   const bg = tint(12);
   return React.createElement('div', {
-    className: 'mx-4 mb-4 overflow-hidden rounded-lg',
+    className: flush ? 'overflow-hidden rounded-lg' : 'mx-4 mb-4 overflow-hidden rounded-lg',
     style: { background: `linear-gradient(135deg, ${bg} 0%, ${bg} 100%)`, border: `1px solid ${tint(25)}`, boxShadow: `0 2px 8px ${bg}` }
   },
     React.createElement('div', { className: 'flex items-center justify-between px-4 py-3' },

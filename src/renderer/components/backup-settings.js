@@ -48,7 +48,14 @@ function syncMusicKitLocalStorage(appleMusic) {
   }
 }
 
-function BackupSettingsTab({ onPlaylistRestored, showToast }) {
+const RESTART_DELAY_MS = 1200;
+
+function BackupSettingsTab({
+  onFullRestoreStart,
+  onFullRestoreFailed,
+  onPlaylistRestored,
+  showToast,
+}) {
   const e = React.createElement;
   const [modal, setModal] = React.useState(null);
   const [passphrase, setPassphrase] = React.useState('');
@@ -59,12 +66,41 @@ function BackupSettingsTab({ onPlaylistRestored, showToast }) {
   const [selectedPlaylistId, setSelectedPlaylistId] = React.useState(null);
 
   const passphraseRef = React.useRef(null);
+  const restartingRef = React.useRef(false);
+  const restartTimerRef = React.useRef(null);
 
   React.useEffect(() => {
     const api = backupApi();
     if (!api || typeof api.onProgress !== 'function') return undefined;
     return api.onProgress((next) => setProgress(next));
   }, []);
+
+  const restartApp = React.useCallback(async () => {
+    if (restartingRef.current) return;
+    restartingRef.current = true;
+    if (restartTimerRef.current) {
+      clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+    const api = backupApi();
+    if (!api) return;
+    await api.restart();
+  }, []);
+
+  React.useEffect(() => {
+    if (!modal || modal.kind !== 'restore-done') return undefined;
+    if (modal.result && modal.result.incomplete) return undefined;
+    restartTimerRef.current = setTimeout(() => {
+      restartTimerRef.current = null;
+      restartApp();
+    }, RESTART_DELAY_MS);
+    return () => {
+      if (restartTimerRef.current) {
+        clearTimeout(restartTimerRef.current);
+        restartTimerRef.current = null;
+      }
+    };
+  }, [modal, restartApp]);
 
   const resetModalState = React.useCallback(() => {
     setModal(null);
@@ -183,9 +219,19 @@ function BackupSettingsTab({ onPlaylistRestored, showToast }) {
     setBusy(true);
     setProgress({ phase: 'preparing' });
     setModal({ kind: 'progress', restoring: true });
+    if (typeof onFullRestoreStart === 'function') {
+      onFullRestoreStart();
+    }
     try {
       const res = await api.restore(filePath, chosenPass);
       if (!res || !res.ok) {
+        if (res && res.committed) {
+          setBusy(false);
+          setProgress(null);
+          setModal({ kind: 'restore-done', result: { incomplete: true } });
+          return;
+        }
+        if (typeof onFullRestoreFailed === 'function') onFullRestoreFailed();
         resetModalState();
         notify(messageForErrorCode(res && res.errorCode), 'error');
         return;
@@ -195,6 +241,7 @@ function BackupSettingsTab({ onPlaylistRestored, showToast }) {
       setProgress(null);
       setModal({ kind: 'restore-done', result: res.result });
     } catch {
+      if (typeof onFullRestoreFailed === 'function') onFullRestoreFailed();
       resetModalState();
       notify(COPY.unreadable, 'error');
     }
@@ -223,12 +270,6 @@ function BackupSettingsTab({ onPlaylistRestored, showToast }) {
       setBusy(false);
       setModalError(COPY.unreadable);
     }
-  };
-
-  const restartApp = async () => {
-    const api = backupApi();
-    if (!api) return;
-    await api.restart();
   };
 
   const serviceListLabel = (ids) => {
@@ -406,12 +447,13 @@ function BackupSettingsTab({ onPlaylistRestored, showToast }) {
       const summary = `${countOf(res.tracks || 0, 'song')} and ${countOf(res.playlists || 0, 'playlist')} restored.`;
       return e(Modal, {
         open: true,
-        onClose: resetModalState,
+        role: 'alertdialog',
+        dismissible: false,
+        hideClose: true,
         title: COPY.restoreCompleteTitle,
         description: res.incomplete ? COPY.restoreIncomplete : `${summary} ${COPY.restoreRestarting}`,
         size: 'sm',
         footer: [
-          e(Button, { key: 'later', variant: 'secondary', onClick: resetModalState }, COPY.later),
           e(Button, { key: 'restart', variant: 'primary', onClick: restartApp }, COPY.restartNow),
         ],
       });
@@ -429,13 +471,13 @@ function BackupSettingsTab({ onPlaylistRestored, showToast }) {
         style: { fontSize: '13px', color: 'var(--text-secondary)', margin: 0 },
       }, COPY.sectionDetail)),
 
-    e('div', { style: { marginLeft: '-16px', marginRight: '-16px' } },
-      e(NoticeBanner, {
-        tone: 'info',
-        icon: Icons.Info,
-        title: COPY.syncDamageNoteTitle,
-        text: COPY.syncDamageNoteDetail,
-      })),
+    e(NoticeBanner, {
+      flush: true,
+      tone: 'info',
+      icon: Icons.Info,
+      title: COPY.syncDamageNoteTitle,
+      text: COPY.syncDamageNoteDetail,
+    }),
 
     e(SettingsSection, {
       title: 'Backup',

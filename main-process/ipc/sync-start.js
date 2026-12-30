@@ -47,6 +47,7 @@ function registerSyncStartIpc({
   setSyncLink = () => {},
   legacyPlaylistSyncEnabled,
   getChannelOverride,
+  isWritesPaused = () => false,
 }) {
 // Track active sync operations
 const activeSyncs = new Map();
@@ -143,6 +144,9 @@ ipcMain.handle('sync:check-auth', async (event, providerId) => {
 });
 
 ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
+  if (isWritesPaused()) {
+    return { success: false, cancelled: true, error: 'restore_in_progress' };
+  }
   const provider = SyncEngine.getProvider(providerId);
   if (!provider) {
     return { success: false, error: 'Provider not found' };
@@ -233,7 +237,7 @@ ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
   // partial local_playlists updates), and return a `cancelled: true` result.
   // The wizard's manual sync path is not affected — the renderer only sends
   // cancel for syncs it started via `runBackgroundSync`.
-  const isCancelled = () => !!activeSyncs.get(providerId)?.cancelled;
+  const isCancelled = () => Boolean(activeSyncs.get(providerId)?.cancelled || isWritesPaused());
 
   const fsPromises = require('fs').promises;
 
@@ -259,6 +263,9 @@ ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
     };
 
     const finalizeCancelled = async (collectionState, resultsState) => {
+      if (isWritesPaused()) {
+        return { success: false, cancelled: true, error: 'restore_in_progress' };
+      }
       let changes = null;
       try {
         sendProgress({ phase: 'cancelled', message: 'Sync cancelled' });
@@ -303,6 +310,7 @@ ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
     // provider's own id too (nativeIdKey): removals are tombstoned by it, and
     // Apple Music's externalId is a library id, not that catalog id.
     const tombstoneFilter = (kind) => (remoteItems) => {
+      if (isWritesPaused()) return remoteItems;
       const { filtered, dropped } = Tombstones.forKind(kind).filterRemoteByTombstones(
         store, remoteItems, providerId, Date.now(), { nativeIdKey: provider.nativeIdKey }
       );
@@ -511,6 +519,9 @@ ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
         // every selected playlist; deferring it to the next non-cancelled
         // sync is safer than clearing based on a partial iteration.
         if (isCancelled()) {
+          if (isWritesPaused()) {
+            return { success: false, cancelled: true, error: 'restore_in_progress' };
+          }
           store.set('local_playlists', keepEditsSinceRead(currentPlaylists, new Map((store.get('local_playlists') || []).map(p => [p.id, p]))));
           results.playlists = { added: playlistsAdded, updated: playlistsUpdated, failed: playlistsFailed, cancelled: true, processedCount: i };
           console.log(`[Sync] ${providerId} playlist sync cancelled at ${i}/${selectedRemote.length} — partial progress saved`);
@@ -555,6 +566,9 @@ ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
                 },
               },
             };
+            if (isWritesPaused()) {
+              return { success: false, cancelled: true, error: 'restore_in_progress' };
+            }
             setSyncLink(copyOwner.id, providerId, remotePlaylist.externalId);
             importLinkByExternalId.set(remotePlaylist.externalId, copyOwner.id);
             playlistsUpdated++;
@@ -978,6 +992,9 @@ ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
       // This pull read local_playlists when it started; a push loop may have
       // written a link since. Keep any such link rather than saving over it
       // (sync-engine/playlist-save-guard.js).
+      if (isWritesPaused()) {
+        return { success: false, cancelled: true, error: 'restore_in_progress' };
+      }
       const latestById = new Map((store.get('local_playlists') || []).map(p => [p.id, p]));
       const linksNow = getSyncLinks();
       // A playlist pulled above that was edited before this write keeps the
@@ -989,10 +1006,18 @@ ipcMain.handle('sync:start', async (event, providerId, options = {}) => {
       console.log(`[Sync] Playlists synced: ${playlistsAdded} added, ${playlistsUpdated} updated${playlistsFailed > 0 ? `, ${playlistsFailed} failed` : ''}`);
     }
 
+    if (isWritesPaused()) {
+      return { success: false, cancelled: true, error: 'restore_in_progress' };
+    }
+
     // Save collection
     sendProgress({ phase: 'saving', message: 'Saving collection...' });
     console.log(`[Sync] Saving collection: ${collection.tracks?.length || 0} tracks, ${collection.albums?.length || 0} albums, ${collection.artists?.length || 0} artists`);
     const changes = await saveSyncResult(collection);
+
+    if (isWritesPaused()) {
+      return { success: false, cancelled: true, error: 'restore_in_progress' };
+    }
 
     // Update sync settings with last sync time
     const syncSettings = store.get('resolver_sync_settings') || {};

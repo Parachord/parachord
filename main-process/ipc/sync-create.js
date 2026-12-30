@@ -37,11 +37,15 @@ function registerSyncCreateIpc({
   getLocalPlaylist = () => null,
   getLocalPlaylists = () => [],
   getSuppressedPlaylists = () => ({}),
+  isWritesPaused = () => false,
 }) {
   const { getSyncLinks, setSyncLink, removeSyncLink } = syncLinks;
 
 // Create a new playlist on a remote service from a local playlist
 ipcMain.handle('sync:create-playlist', async (event, providerId, name, description, tracks, localPlaylistId = null, copySource = null) => {
+  if (isWritesPaused()) {
+    return { success: false, skipped: 'restore-in-progress', error: 'restore_in_progress' };
+  }
   // N-way mutual exclusion (parachord#911). In 'new' mode N-way owns remote
   // playlist creation; the legacy create gateway stands down so the two
   // engines don't both create remotes for the same local playlist.
