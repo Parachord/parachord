@@ -40,6 +40,11 @@
 - **Syncing a playlist adds the right version of each song.** When Parachord sends a playlist to Spotify or Apple Music and has to look a song up there, it now uses the album to choose. Before, a live version could end up in your playlist in place of the studio one. Songs already in your playlists don't change.
 - **A service outage no longer marks your synced playlists as deleted.** Parachord now checks that the service is answering before it decides a synced copy is gone. Before, one wrong answer was enough, and that copy stopped getting updates. If a copy marked as deleted is in the service's list again, the mark clears on the next sync that reads your playlists there.
 
+## Backup and restore
+
+- **Back up all of Parachord to one encrypted file.** Settings › Backup saves your Collection, playlists, friends, sync settings, plug-in settings, downloaded plug-ins and sign-ins in one file, locked with a passphrase you choose. Restore it on this computer or another one and Parachord restarts with everything back, though Amazon Music asks you to sign in again. Thanks to @theli-ua.
+- **Fix one playlist from a backup.** Restore one playlist puts back just that playlist's songs as your own edit, so the next sync sends them to every service it's synced with. Use it when a sync has damaged a playlist: a full restore would bring the damage back.
+
 ## Recommendations
 
 - **Apple Music's picks say which artist they're based on.** Playlists and albums Apple suggests because of an artist you like now sit under "Because you like…" with that artist's name. They used to be mixed in with everything else. It comes with an update to the Apple Music plug-in, which installs itself.
