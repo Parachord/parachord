@@ -17,13 +17,13 @@
 // IPC handlers registered by registerSyncLinksIpc. Everything else in
 // main-process consumes the returned functions directly.
 
-function createSyncLinks({ store }) {
+function createSyncLinks({ store, isWritesPaused = () => false }) {
   function getSyncLinks() {
     return store.get('sync_playlist_links') || {};
   }
 
   function setSyncLink(localPlaylistId, providerId, externalId) {
-    if (!localPlaylistId || !providerId || !externalId) return;
+    if (isWritesPaused() || !localPlaylistId || !providerId || !externalId) return;
     const links = getSyncLinks();
     if (!links[localPlaylistId]) links[localPlaylistId] = {};
     links[localPlaylistId][providerId] = { externalId, syncedAt: Date.now() };
@@ -31,7 +31,7 @@ function createSyncLinks({ store }) {
   }
 
   function removeSyncLink(localPlaylistId, providerId) {
-    if (!localPlaylistId) return;
+    if (isWritesPaused() || !localPlaylistId) return;
     const links = getSyncLinks();
     if (!links[localPlaylistId]) return;
     if (providerId) {
@@ -79,10 +79,12 @@ function createSyncLinks({ store }) {
   function registerSyncLinksIpc({ ipcMain }) {
     ipcMain.handle('sync-links:get-all', async () => getSyncLinks());
     ipcMain.handle('sync-links:set', async (event, localPlaylistId, providerId, externalId) => {
+      if (isWritesPaused()) return { success: false, error: 'restore_in_progress' };
       setSyncLink(localPlaylistId, providerId, externalId);
       return { success: true };
     });
     ipcMain.handle('sync-links:remove', async (event, localPlaylistId, providerId) => {
+      if (isWritesPaused()) return { success: false, error: 'restore_in_progress' };
       removeSyncLink(localPlaylistId, providerId);
       return { success: true };
     });

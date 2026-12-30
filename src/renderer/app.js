@@ -3936,7 +3936,7 @@ const Parachord = () => {
   const pollingRecoveryRef = useRef(null); // Recovery interval for when Spotify polling fails
   const isAdvancingTrackRef = useRef(false); // Re-entrancy guard for handleNext()
   const waitingForBrowserPlaybackRef = useRef(false); // True when we're waiting for browser to connect after opening external track
-  const [settingsTab, setSettingsTab] = useState('plugins'); // 'plugins' | 'general' | 'about'
+  const [settingsTab, setSettingsTab] = useState('plugins'); // 'plugins' | 'general' | 'backup' | 'about'
   const [themePref, setThemePref] = useState('system'); // 'light' | 'dark' | 'system'
   // The window's size (main-process/ui-zoom.js, #1452): Settings' Size and
   // the View menu's zoom steps; main applies and stores it.
@@ -4266,6 +4266,8 @@ const Parachord = () => {
   // run.
   const backgroundSyncInFlightRef = useRef(new Set());
   const backgroundSyncCancelledRef = useRef(false);
+  // Set true from the moment a full backup restore starts until the app relaunches (#1746).
+  const restoreInProgressRef = useRef(false);
 
   // The sync providers as main describes them (sync:get-providers: id,
   // capabilities, nativeIdKey), read once. The renderer asks a provider what
@@ -4313,6 +4315,7 @@ const Parachord = () => {
     const INITIAL_DELAY = 60 * 1000; // 60 seconds — let the app fully load first
 
     const runBackgroundSync = async (opts = {}) => {
+      if (restoreInProgressRef.current) return;
       // Reset cancellation state for this run. The foreground handler
       // flips this true to interrupt long-running background syncs —
       // see parachord#799 + `backgroundSyncCancelledRef` declaration.
@@ -4321,8 +4324,8 @@ const Parachord = () => {
       const currentSettings = resolverSyncSettingsRef.current;
       // Check each enabled provider
       for (const [providerId, settings] of Object.entries(currentSettings)) {
-        // Honor cancel-on-focus: skip remaining providers if the user came back.
-        if (backgroundSyncCancelledRef.current) {
+        // Honor cancel-on-focus and full backup restore.
+        if (backgroundSyncCancelledRef.current || restoreInProgressRef.current) {
           console.log('[Sync] Background sync cancelled on foreground — skipping remaining providers');
           break;
         }
@@ -4594,6 +4597,10 @@ const Parachord = () => {
                         console.warn(`[Sync] Holding the push of "${playlist.title}" to ${providerId}: ${hold.reason === 'unanswered' ? `${hold.count} track lookup(s) went unanswered` : 'the track lookup failed'}; the next sync tries again`);
                         continue;
                       }
+                      if (backgroundSyncCancelledRef.current || restoreInProgressRef.current) {
+                        console.log(`[Sync] Push loop cancelled after track resolution for ${providerId}`);
+                        break;
+                      }
                       const tracksForPush = resolveResult.resolved;
                       playlist.syncedTo[providerId].unresolvedTracks = resolveResult.unresolved;
 
@@ -4695,6 +4702,8 @@ const Parachord = () => {
                 playlistSyncInProgressRef.current.delete(providerId);
               }
               } // end mutex guard
+
+              if (backgroundSyncCancelledRef.current || restoreInProgressRef.current) break;
 
               // Push locally-added collection items to this provider
               try {
@@ -7942,7 +7951,7 @@ const Parachord = () => {
   if (!trackSourcesSaverRef.current) {
     trackSourcesSaverRef.current = createDebouncedSaver({
       save: () => window.electron.store.set('cache_track_sources', trackSourcesCache.current),
-      canSave: () => trackSourcesLoadedRef.current && !!window.electron?.store,
+      canSave: () => trackSourcesLoadedRef.current && !!window.electron?.store && !restoreInProgressRef.current,
       delayMs: TRACK_SOURCES_SAVE_DELAY_MS,
       maxWaitMs: TRACK_SOURCES_SAVE_MAX_WAIT_MS,
       onError: (e) => console.warn('💾 Track sources save failed (will retry):', e?.message || e)
@@ -13811,7 +13820,7 @@ ${trackListXml}
   // re-import, not skip those loves forever). Callers that ignore the
   // result are unaffected.
   const saveCollection = useCallback(async (newData) => {
-    if (!window.electron?.collection?.save) return false;
+    if (!window.electron?.collection?.save || restoreInProgressRef.current) return false;
 
     // Defense against the startup-race wipe: if the collection hasn't
     // finished loading yet, refuse to write a wholesale-empty payload
@@ -19305,7 +19314,7 @@ ${trackListXml}
   };
 
   const saveCacheToStore = async () => {
-    if (!window.electron?.store) return;
+    if (!window.electron?.store || restoreInProgressRef.current) return;
 
     try {
       // Save album art cache (already has timestamps from when items were added)
@@ -25073,7 +25082,7 @@ ${tracks}
 
   // Save playlist to local storage (electron-store)
   const savePlaylistToStore = async (playlist) => {
-    if (!playlist || !playlist.id) return;
+    if (!playlist || !playlist.id || restoreInProgressRef.current) return;
 
     // Hosted XSPF: title and creator overrides also go on the reload list, so
     // the launch reload keeps them. Track edits are saved like any playlist's
@@ -33254,6 +33263,7 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
   useEffect(() => {
     // Start polling for hosted playlist updates (every 5 minutes)
     const pollHostedPlaylists = async () => {
+      if (restoreInProgressRef.current) return;
       // Hosted tracklist documents only. A provider playlist page (Spotify,
       // Apple Music, Amazon — kept via sourceUrl for provenance/refresh) is
       // not an XSPF: its fetched HTML never matches the stored XSPF, so every
@@ -33316,7 +33326,7 @@ Variety guidance: ${theme} Be creative and surprising — avoid defaulting to th
   useEffect(() => {
     let running = false;
     const refreshServiceLinks = async () => {
-      if (running) return;
+      if (running || restoreInProgressRef.current) return;
       running = true;
       try {
         if (resolversInitRef.current) {
@@ -35743,10 +35753,44 @@ useEffect(() => {
     navigateTo, noteSyncAuth,
   });
 
+  const handleFullRestoreStart = () => {
+    restoreInProgressRef.current = true;
+    backgroundSyncCancelledRef.current = true;
+    if (backgroundSyncInFlightRef.current.size > 0 && window.electron?.sync?.cancel) {
+      for (const pid of backgroundSyncInFlightRef.current) {
+        window.electron.sync.cancel(pid).catch(() => {});
+      }
+    }
+    trackSourcesSaverRef.current?.cancel?.();
+    if (collectionSourceSaveTimer.current) {
+      clearTimeout(collectionSourceSaveTimer.current);
+      collectionSourceSaveTimer.current = null;
+    }
+    pendingCollectionSourceUpdates.current = {};
+  };
+
+  const handleFullRestoreFailed = () => {
+    restoreInProgressRef.current = false;
+  };
+
+  const handlePlaylistRestoredFromBackup = async (playlistId) => {
+    try {
+      const fresh = await window.electron.playlists.load();
+      setPlaylists(fresh);
+      if (selectedPlaylistRef.current?.id === playlistId) {
+        const updated = fresh.find(p => p.id === playlistId);
+        if (updated) setSelectedPlaylist(updated);
+      }
+      setPlaylistSyncInfoNonce((n) => n + 1);
+    } catch (err) {
+      console.warn('Failed to reload playlists after backup restore:', err && err.message);
+    }
+  };
+
   // Stable function props for the memo'd SettingsPage (keys must
   // match SETTINGS_PAGE_HANDLERS in settings-page.js).
   const settingsPageHandlers = useStableHandlers({
-    confirmAsync, copyParachordLink, handleCleanupDuplicatePlaylists, handleInstallResolver, handleResolverDragEnd, handleResolverDragEnter, handleResolverDragLeave, handleResolverDragOver, handleResolverDragStart, handleResolverDrop, handleThemeChange, loadMarketplaceManifest, navigateBack, openSyncSetupModal, revertNwayMigration, showConfirmDialog, startNwayMigration,
+    confirmAsync, copyParachordLink, handleCleanupDuplicatePlaylists, handleFullRestoreFailed, handleFullRestoreStart, handleInstallResolver, handlePlaylistRestoredFromBackup, handleResolverDragEnd, handleResolverDragEnter, handleResolverDragLeave, handleResolverDragOver, handleResolverDragStart, handleResolverDrop, handleThemeChange, loadMarketplaceManifest, navigateBack, openSyncSetupModal, revertNwayMigration, showConfirmDialog, startNwayMigration,
   });
 
   // Stable function props for the memo'd Playbar (keys must

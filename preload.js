@@ -54,6 +54,23 @@ contextBridge.exposeInMainWorld('electron', {
     clear: () => ipcRenderer.invoke('store-clear'),
   },
 
+  // Encrypted .pcbackup export, restore, and single-playlist restore (#1746).
+  backup: {
+    chooseSavePath: () => ipcRenderer.invoke('backup:choose-save-path'),
+    chooseOpenPath: () => ipcRenderer.invoke('backup:choose-open-path'),
+    export: (filePath, passphrase) => ipcRenderer.invoke('backup:export', filePath, passphrase),
+    inspect: (filePath, passphrase) => ipcRenderer.invoke('backup:inspect', filePath, passphrase),
+    listPlaylists: (filePath, passphrase) => ipcRenderer.invoke('backup:list-playlists', filePath, passphrase),
+    restore: (filePath, passphrase) => ipcRenderer.invoke('backup:restore', filePath, passphrase),
+    restorePlaylist: (filePath, passphrase, playlistId) => ipcRenderer.invoke('backup:restore-playlist', filePath, passphrase, playlistId),
+    restart: () => ipcRenderer.invoke('backup:restart'),
+    onProgress: (callback) => {
+      const handler = (_event, progress) => callback(progress);
+      ipcRenderer.on('backup:progress', handler);
+      return () => ipcRenderer.removeListener('backup:progress', handler);
+    },
+  },
+
   // N-way reconcile (parachord#911) — dormant; gated by the nway_shadow_enabled
   // / nway_propagate store flags (both default OFF). shadowRun() manually
   // triggers one reconcile cycle for validation (shadow = compute + log only).

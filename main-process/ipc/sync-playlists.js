@@ -44,6 +44,7 @@ function registerSyncPlaylistsIpc({
   deleteRemotePlaylistBestEffort,
   achordion,
   syncLinks,
+  isWritesPaused = () => false,
 }) {
   const { getSyncLinks, setSyncLink, removeSyncLink } = syncLinks;
 
@@ -181,6 +182,9 @@ ipcMain.handle('sync:fetch-playlist-tracks', async (event, providerId, playlistE
 
 // Push local playlist changes to the sync provider
 ipcMain.handle('sync:push-playlist', async (event, providerId, playlistExternalId, tracks, metadata) => {
+  if (isWritesPaused()) {
+    return { success: false, skipped: 'restore-in-progress', error: 'restore_in_progress' };
+  }
   // N-way mutual exclusion (parachord#911). In 'new' mode the N-way reconcile
   // owns all remote playlist writes; the legacy push path must not also write,
   // or the two engines fight over the shared remote. This is the authoritative

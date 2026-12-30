@@ -62,7 +62,7 @@ const ALLOWED_STORE_KEYS = new Set([
   'cache_plugin_libraries',
 ]);
 
-function registerStoreIpc({ ipcMain, store, app, getPluginsCacheDir }) {
+function registerStoreIpc({ ipcMain, store, app, getPluginsCacheDir, isWritesPaused = () => false }) {
   ipcMain.handle('store-get', (event, key) => {
     if (!ALLOWED_STORE_KEYS.has(key)) {
       console.warn(`⚠️ Blocked store-get for non-whitelisted key: ${key}`);
@@ -106,6 +106,9 @@ function registerStoreIpc({ ipcMain, store, app, getPluginsCacheDir }) {
   });
 
   ipcMain.handle('store-set', (event, key, value) => {
+    if (isWritesPaused()) {
+      return false;
+    }
     if (!ALLOWED_STORE_KEYS.has(key)) {
       console.warn(`⚠️ Blocked store-set for non-whitelisted key: ${key}`);
       return false;
@@ -115,6 +118,9 @@ function registerStoreIpc({ ipcMain, store, app, getPluginsCacheDir }) {
   });
 
   ipcMain.handle('store-delete', (event, key) => {
+    if (isWritesPaused()) {
+      return false;
+    }
     if (!ALLOWED_STORE_KEYS.has(key)) {
       console.warn(`⚠️ Blocked store-delete for non-whitelisted key: ${key}`);
       return false;
@@ -124,6 +130,9 @@ function registerStoreIpc({ ipcMain, store, app, getPluginsCacheDir }) {
   });
 
   ipcMain.handle('store-clear', async () => {
+    if (isWritesPaused()) {
+      return { success: false, error: 'restore_in_progress' };
+    }
     console.log('=== Reset Application Data ===');
 
     // Clear all electron-store data

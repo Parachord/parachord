@@ -3237,8 +3237,38 @@ nativeTheme.on('updated', () => {
 
 // IPC handlers for storage — the key allowlist + the store-* handlers live in
 // main-process/ipc/store.js (dependency-injected, unit-tested there).
+// Pauses store, collection, playlist, and sync writes from the moment a full
+// backup restore starts until the app relaunches (#1746).
+let backupRestoreWritesPaused = false;
+const isRestoreWritesPaused = () => backupRestoreWritesPaused;
+const setRestoreWritesPaused = (paused) => {
+  backupRestoreWritesPaused = Boolean(paused);
+};
+
 const { registerStoreIpc } = require('./main-process/ipc/store');
-registerStoreIpc({ ipcMain, store, app, getPluginsCacheDir });
+registerStoreIpc({ ipcMain, store, app, getPluginsCacheDir, isWritesPaused: isRestoreWritesPaused });
+
+// Encrypted .pcbackup export, full restore, and single-playlist restore (#1746).
+const { createBackupService } = require('./main-process/backup-service');
+const { registerBackupIpc } = require('./main-process/ipc/backup');
+const backupService = createBackupService({
+  store,
+  collectionPath: path.join(app.getPath('userData'), 'collection.json'),
+  pluginsDir: getPluginsCacheDir(),
+  appVersion: app.getVersion(),
+});
+registerBackupIpc({
+  ipcMain,
+  dialog,
+  getMainWindow: () => mainWindow,
+  store,
+  backupService,
+  setWritesPaused: setRestoreWritesPaused,
+  relaunchApp: () => {
+    app.relaunch();
+    app.exit(0);
+  },
+});
 
 // Local server port setting (parachord#958): main-process/ipc/auth-server.js.
 const { registerAuthServerIpc } = require('./main-process/ipc/auth-server');
@@ -5304,6 +5334,7 @@ ipcMain.handle('playlists-import', async () => {
 const { keepDroppedLinks } = require('./sync-engine/playlist-save-guard');
 
 ipcMain.handle('playlists-save', async (event, playlistData) => {
+  if (isRestoreWritesPaused()) return { success: false, error: 'restore_in_progress' };
   console.log('=== Save Playlist to electron-store ===');
   console.log('  Playlist ID:', playlistData?.id);
 
@@ -5334,6 +5365,7 @@ ipcMain.handle('playlists-save', async (event, playlistData) => {
 });
 
 ipcMain.handle('playlists-delete', async (event, playlistId) => {
+  if (isRestoreWritesPaused()) return { success: false, error: 'restore_in_progress' };
   console.log('=== Delete Playlist from electron-store ===');
   console.log('  Playlist ID:', playlistId);
 
@@ -5371,6 +5403,7 @@ ipcMain.handle('playlists-delete', async (event, playlistId) => {
 });
 
 ipcMain.handle('playlists-suppress-sync', async (event, providerId, externalId) => {
+  if (isRestoreWritesPaused()) return { success: false, error: 'restore_in_progress' };
   console.log(`=== Suppress Sync: ${providerId}/${externalId} ===`);
   try {
     const suppressed = store.get('suppressed_sync_playlists') || {};
@@ -5395,7 +5428,7 @@ ipcMain.handle('playlists-suppress-sync', async (event, providerId, externalId) 
 // main-process/sync-links.js; everything below consumes this instance)
 // ---------------------------------------------------------
 const { createSyncLinks } = require('./main-process/sync-links');
-const syncLinks = createSyncLinks({ store });
+const syncLinks = createSyncLinks({ store, isWritesPaused: isRestoreWritesPaused });
 const { getSyncLinks, setSyncLink, removeSyncLink, migrateSyncLinksFromPlaylists } = syncLinks;
 syncLinks.registerSyncLinksIpc({ ipcMain });
 
@@ -5774,6 +5807,7 @@ function nwayMirrorsOf(playlist) {
 }
 
 async function runNwayShadowReconcile(options = {}) {
+  if (isRestoreWritesPaused()) return { skipped: 'restore-in-progress' };
   // `force` bypasses the nway_shadow_enabled dev gate (the migration preview runs
   // a reconcile on demand without requiring the dev flag); `forceDryRun` pins it
   // to compute-only regardless of nway_propagate (the preview NEVER writes).
@@ -5858,18 +5892,30 @@ async function runNwayShadowReconcile(options = {}) {
     if (Object.keys(mirrorsOf(localId)).some((pid) => boundProviders[pid])) runnableStates[localId] = states[localId];
   }
 
+  if (isRestoreWritesPaused()) return { skipped: 'restore-in-progress' };
+
   // Store abstraction for the effects (these fire only when !dryRun).
   const storeAbstraction = {
     getPlaylist: (id) => playlistById.get(id) || null,
     savePlaylist: (p) => {
+      if (isRestoreWritesPaused()) return;
       playlistById.set(p.id, p);
       const arr = store.get('local_playlists') || [];
       const idx = arr.findIndex((x) => x.id === p.id);
       if (idx >= 0) { arr[idx] = p; store.set('local_playlists', arr); }
     },
     getState: (id) => getSyncStates()[id] || null,
-    saveState: (id, s) => { const all = getSyncStates(); all[id] = s; store.set('sync_playlist_state', all); },
-    removeSyncLink: (id, pid) => { removeSyncLink(id, pid); removePlaylistSyncState(id, pid); },
+    saveState: (id, s) => {
+      if (isRestoreWritesPaused()) return;
+      const all = getSyncStates();
+      all[id] = s;
+      store.set('sync_playlist_state', all);
+    },
+    removeSyncLink: (id, pid) => {
+      if (isRestoreWritesPaused()) return;
+      removeSyncLink(id, pid);
+      removePlaylistSyncState(id, pid);
+    },
   };
   const cache = createHydrationCache(store.get('nway_hydration_cache') || undefined);
 
@@ -5895,7 +5941,7 @@ async function runNwayShadowReconcile(options = {}) {
 
   // Persist the negative cache only after a real (non-dry) cycle — shadow
   // doesn't mutate it (A5.5 + the coordinator are gated off in dryRun).
-  if (!dryRun) {
+  if (!dryRun && !isRestoreWritesPaused()) {
     try { store.set('nway_hydration_cache', Object.fromEntries(cache.entries())); } catch {}
   }
   console.log(`[nway-shadow] cycle done (dryRun=${dryRun}): ${out.results.length} planned across ${out.cycles}, ${out.errors.length} error(s)`);
@@ -5933,6 +5979,7 @@ ipcMain.handle('nway:preview', async () => {
 // overlapping cycles.
 let _nwayDriveInFlight = false;
 async function runNwayArmedDrive(reason) {
+  if (isRestoreWritesPaused()) return { skipped: 'restore-in-progress' };
   if (getSyncEngineMode() !== 'new') return { skipped: 'not-armed' };
   if (_nwayDriveInFlight) return { skipped: 'in-flight' };
   _nwayDriveInFlight = true;
@@ -6852,6 +6899,7 @@ ipcMain.handle('collection:load', async () => {
 });
 
 ipcMain.handle('collection:save', async (event, collection) => {
+  if (isRestoreWritesPaused()) return { success: false, error: 'restore_in_progress' };
   console.log('=== Save Collection ===');
   try {
     const collectionPath = path.join(app.getPath('userData'), 'collection.json');
@@ -6877,6 +6925,7 @@ ipcMain.handle('sync-settings:load', async () => {
 });
 
 ipcMain.handle('sync-settings:save', async (event, settings) => {
+  if (isRestoreWritesPaused()) return { success: false, error: 'restore_in_progress' };
   try {
     store.set('resolver_sync_settings', settings);
     return { success: true };
@@ -6897,6 +6946,7 @@ ipcMain.handle('sync-settings:get-provider', async (event, providerId) => {
 });
 
 ipcMain.handle('sync-settings:set-provider', async (event, providerId, providerSettings) => {
+  if (isRestoreWritesPaused()) return { success: false, error: 'restore_in_progress' };
   try {
     const settings = store.get('resolver_sync_settings') || {};
     settings[providerId] = providerSettings;
@@ -6956,6 +7006,7 @@ registerSyncStartIpc({
   setSyncLink,
   legacyPlaylistSyncEnabled,
   getChannelOverride,
+  isWritesPaused: isRestoreWritesPaused,
 });
 
 // Remaining sync IPC (playlists + library writes) — the handlers live in
@@ -6982,6 +7033,7 @@ registerSyncPlaylistsIpc({
   deleteRemotePlaylistBestEffort,
   achordion: { buildLocalPlaylistMirrorContext, pushPlaylistLinksToAchordion },
   syncLinks,
+  isWritesPaused: isRestoreWritesPaused,
 });
 
 // Create/link gateway + track resolution — the sync:create-playlist and
@@ -7024,6 +7076,7 @@ registerSyncCreateIpc({
   lbHydrationOpts,
   achordion: { buildLocalPlaylistMirrorContext, pushPlaylistLinksToAchordion },
   syncLinks,
+  isWritesPaused: isRestoreWritesPaused,
 });
 // ==============================================
 // MusicKit (Apple Music) Native Bridge Handlers
