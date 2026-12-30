@@ -47,14 +47,18 @@ const LABELS = {
   librarySync: 'Library sync',
   // A plug-in's library shown in the Collection, never saved (#1515).
   library: 'Library',
+  // Tracks can be downloaded for offline playlist playback (parachord-mobile#1048).
+  offline: 'Offline downloads',
 };
 
 // Capabilities that describe how a plug-in works inside the app, not
 // anything a listener chooses it for. They stay in the manifest (the app
 // reads them) and never show as chips: "Widevine", "Html5 stream" and
 // "Mobile" meant nothing in a settings dialog (#1498). `local` (#1520) says
-// how Local Files plays, which its description already tells.
-const HIDDEN = new Set(['playbackTelemetry', 'widevine', 'mobile', 'html5Stream', 'resolvePicks', 'local', 'systemVolume']);
+// how Local Files plays, which its description already tells. `offline` is
+// consumed by mobile offline playlists (parachord-mobile#1048) and stays
+// hidden on desktop until desktop implements offline downloads (#1828).
+const HIDDEN = new Set(['playbackTelemetry', 'widevine', 'mobile', 'html5Stream', 'resolvePicks', 'local', 'systemVolume', 'offline']);
 
 // The capabilities to show for a plug-in, in its manifest's order: the
 // declared, enabled ones that aren't hidden.

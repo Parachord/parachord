@@ -10,13 +10,14 @@ test('known capabilities read as words, in sentence case', () => {
   expect(capabilityLabel('albumSearch')).toBe('Album search');
   expect(capabilityLabel('urlLookup')).toBe('Link lookup');
   expect(capabilityLabel('purchase')).toBe('Purchase downloads');
+  expect(capabilityLabel('offline')).toBe('Offline downloads');
 });
 
 test('internal capabilities never show as chips; the rest keep their manifest order (#1498)', () => {
-  expect(visibleCapabilities({ resolve: true, widevine: true, mobile: true, html5Stream: true, search: true, playbackTelemetry: true, resolvePicks: true, stream: false }))
+  expect(visibleCapabilities({ resolve: true, widevine: true, mobile: true, html5Stream: true, offline: true, search: true, playbackTelemetry: true, resolvePicks: true, stream: false }))
     .toEqual(['resolve', 'search']);
   expect(visibleCapabilities(undefined)).toEqual([]);
-  expect([...HIDDEN_CAPABILITIES].sort()).toEqual(['html5Stream', 'local', 'mobile', 'playbackTelemetry', 'resolvePicks', 'systemVolume', 'widevine']);
+  expect([...HIDDEN_CAPABILITIES].sort()).toEqual(['html5Stream', 'local', 'mobile', 'offline', 'playbackTelemetry', 'resolvePicks', 'systemVolume', 'widevine']);
   expect(capabilityLabel('artistImages')).toBe('Artist photos');
   expect(capabilityLabel('similarUsers')).toBe('Similar listeners');
 });
