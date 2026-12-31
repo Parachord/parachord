@@ -94,7 +94,7 @@ beforeEach(() => {
 describe('subsonic .axe structure', () => {
   test('manifest identifies the resolver', () => {
     expect(axe.manifest.id).toBe('subsonic');
-    expect(axe.manifest.version).toBe('0.7.0');
+    expect(axe.manifest.version).toBe('0.7.1');
   });
 
   test('declares streaming capabilities with userpass auth', () => {
@@ -108,6 +108,7 @@ describe('subsonic .axe structure', () => {
     // older mobile apps than the floors stay hidden from it.
     expect(axe.capabilities.mobile).toBe(true);
     expect(axe.capabilities.html5Stream).toBe(true);
+    expect(axe.capabilities.offline).toBe(true);
     expect(axe.manifest.minAppVersion).toEqual({ desktop: '0.9.15', android: '0.9.14', ios: '0.3.1' });
     expect(axe.settings.authType).toBe('userpass');
     expect(axe.settings.configurable.username.type).toBe('text');
