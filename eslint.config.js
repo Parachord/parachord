@@ -123,6 +123,7 @@ const STRICT_FILES = [
   'album-art-catalog.js',
   'discord-presence.js',
   'discord-presence-logic.js',
+  'mpris-player.js',
   'resolver-loader.js',
   'scrobbler-loader.js',
   'resolution-scheduler.js',

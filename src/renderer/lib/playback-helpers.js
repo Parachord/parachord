@@ -35,9 +35,15 @@ function dropSubsonicSecrets(record) {
 };
 
 function playbackDurationSeconds(source, track) {
-  const direct = Number(source && source.duration) || Number(track && track.duration) || 0;
+  const sDur = Number(source && source.duration);
+  const tDur = Number(track && track.duration);
+  const direct = (Number.isFinite(sDur) && sDur > 0 ? sDur : 0)
+    || (Number.isFinite(tDur) && tDur > 0 ? tDur : 0);
   if (direct > 0) return direct;
-  const length = Number(track && track.length) || Number(source && source.length) || 0;
+  const tLen = Number(track && track.length);
+  const sLen = Number(source && source.length);
+  const length = (Number.isFinite(tLen) && tLen > 0 ? tLen : 0)
+    || (Number.isFinite(sLen) && sLen > 0 ? sLen : 0);
   return length > 0 ? Math.max(1, Math.round(length / 1000)) : 0;
 }
 
@@ -333,6 +339,171 @@ function nextRepeatMode(mode) {
 const repeatModeFromLoop = (loop) => (loop === 'track' ? 'one' : loop === 'playlist' ? 'all' : 'off');
 const loopFromRepeatMode = (mode) => (mode === 'one' ? 'track' : mode === 'all' ? 'playlist' : 'none');
 
+// Resolve an inbound MPRIS seek control ({ action: 'seek', position } from
+// SetPosition or { action: 'seek-relative', delta } from Seek) against the
+// current track's position and duration (both in seconds).
+// Follows MPRIS 2.2 semantics:
+//   - SetPosition: ignore < 0 or > duration (when duration > 0); tolerates up
+//     to 1µs rounding from mpris:length microsecond conversion by clamping to
+//     knownDuration so an exact-end SetPosition(trackId, mpris:length) succeeds.
+//   - Seek: clamp below 0 to 0; seeking strictly beyond duration (> 0) acts
+//     like Next.
+function resolveMprisSeek(event, { position = 0, duration = 0 } = {}) {
+  if (!event || typeof event !== 'object') return null;
+  const knownDuration = typeof duration === 'number' && Number.isFinite(duration) && duration > 0 ? duration : 0;
+  if (event.action === 'seek') {
+    if (typeof event.position !== 'number' || !Number.isFinite(event.position) || event.position < 0) return null;
+    if (knownDuration > 0 && event.position > knownDuration) {
+      if (event.position - knownDuration <= 1e-6) return { type: 'seek', position: knownDuration };
+      return null;
+    }
+    return { type: 'seek', position: event.position };
+  }
+  if (event.action === 'seek-relative') {
+    if (typeof event.delta !== 'number' || !Number.isFinite(event.delta)) return null;
+    const base = typeof position === 'number' && Number.isFinite(position) && position >= 0 ? position : 0;
+    const target = base + event.delta;
+    if (knownDuration > 0 && target > knownDuration) return { type: 'next' };
+    return { type: 'seek', position: Math.max(0, target) };
+  }
+  return null;
+}
+
+// Dispatch an inbound MPRIS seek event against the current playback state.
+// Gates out browser-extension and external-browser playback (neither has a
+// seekable engine) and reads duration through playbackDurationSeconds.
+function handleMprisSeekControl(event, {
+  track,
+  position = 0,
+  browserPlaybackActive = false,
+  isExternalPlayback = false,
+  seek,
+  next,
+  syncPosition,
+} = {}) {
+  if (!track || browserPlaybackActive || isExternalPlayback || typeof seek !== 'function') return false;
+  const plan = resolveMprisSeek(event, {
+    position,
+    duration: playbackDurationSeconds(null, track),
+  });
+  if (!plan) return false;
+  if (plan.type === 'next') {
+    if (typeof next === 'function') next();
+    return true;
+  }
+  seek(plan.position);
+  if (typeof syncPosition === 'function') syncPosition(plan.position);
+  return true;
+}
+
+// Minimum gap (seconds) between real playback progress and the renderer's last
+// MPRIS anchor before re-anchoring and emitting Seeked (catches buffer stalls,
+// external Spotify Connect phone seeks, and DJ/MCP seeks without spamming IPC).
+const MPRIS_DRIFT_THRESHOLD_SECONDS = 2;
+
+const mprisTrackKey = (track) => (track ? String(track.id || 'unknown') : null);
+
+// Stateful controller for pushing position anchors to MPRIS:
+//   - Play/pause and same-track metadata refreshes anchor silently
+//     (`{ emitSeeked: false }`), avoiding spurious Seeked signals.
+//   - Explicit seeks (UI slider settle, inbound MPRIS seek) push immediately
+//     with `{ emitSeeked: true }`.
+//   - Live progress ticks compare against the anchored clock and re-anchor
+//     with `{ emitSeeked: true }` only when drift >= driftThresholdSeconds
+//     (e.g. after a buffer stall or an external Spotify Connect seek).
+function createMprisPositionSync({
+  pushPosition,
+  now = Date.now,
+  driftThresholdSeconds = MPRIS_DRIFT_THRESHOLD_SECONDS,
+} = {}) {
+  let trackKey = null;
+  let duration = 0;
+  let position = 0;
+  let timestamp = now();
+  let isPlaying = false;
+
+  const clamp = (pos, dur) => {
+    const safe = typeof pos === 'number' && Number.isFinite(pos) && pos >= 0 ? pos : 0;
+    return dur > 0 ? Math.min(safe, dur) : safe;
+  };
+
+  const push = (pos, opts) => {
+    if (typeof pushPosition === 'function') pushPosition(pos, opts);
+  };
+
+  return {
+    onTrackChange(track) {
+      if (!track) {
+        trackKey = null;
+        duration = 0;
+        position = 0;
+        timestamp = now();
+        isPlaying = false;
+        return;
+      }
+      const nextKey = mprisTrackKey(track);
+      const nextDuration = playbackDurationSeconds(null, track);
+      if (nextKey !== trackKey) {
+        trackKey = nextKey;
+        position = 0;
+        timestamp = now();
+      }
+      duration = nextDuration;
+    },
+
+    onPlaybackStateChange({ track, isPlaying: nextPlaying, position: pos }) {
+      if (!track) {
+        trackKey = null;
+        duration = 0;
+        position = 0;
+        timestamp = now();
+        isPlaying = false;
+        return;
+      }
+      trackKey = mprisTrackKey(track);
+      duration = playbackDurationSeconds(null, track);
+      position = clamp(pos, duration);
+      timestamp = now();
+      isPlaying = !!nextPlaying;
+      push(position, { emitSeeked: false });
+    },
+
+    onExplicitSeek(pos) {
+      if (!trackKey || typeof pos !== 'number' || !Number.isFinite(pos) || pos < 0) return;
+      position = clamp(pos, duration);
+      timestamp = now();
+      push(position, { emitSeeked: true });
+    },
+
+    onProgressTick({
+      track,
+      position: actualPos,
+      isPlaying: playing = false,
+      seeking = false,
+      loading = false,
+      blocked = false,
+    } = {}) {
+      if (seeking || loading || blocked || !track || !trackKey) return false;
+      if (mprisTrackKey(track) !== trackKey) return false;
+      // Ignore ticks while playback state is mid-transition (e.g. pause mutated
+      // isPlayingRef synchronously before onPlaybackStateChange flushes).
+      if (Boolean(playing) !== isPlaying) return false;
+      if (typeof actualPos !== 'number' || !Number.isFinite(actualPos) || actualPos < 0) return false;
+      const currentNow = now();
+      const activeDuration = playbackDurationSeconds(null, track) || duration;
+      const elapsed = isPlaying ? Math.max(0, (currentNow - timestamp) / 1000) : 0;
+      const expected = clamp(position + elapsed, activeDuration);
+      const actual = clamp(actualPos, activeDuration);
+      if (Math.abs(actual - expected) < driftThresholdSeconds) return false;
+      duration = activeDuration;
+      position = actual;
+      timestamp = currentNow;
+      push(position, { emitSeeked: true });
+      return true;
+    },
+  };
+}
+
 // What the queue does when it moves. trigger: 'ended' (the track finished),
 // 'next' (Next, from anywhere) or 'unplayable' (a track that couldn't play
 // was skipped). Returns:
@@ -479,6 +650,10 @@ module.exports = {
   nextRepeatMode,
   repeatModeFromLoop,
   loopFromRepeatMode,
+  resolveMprisSeek,
+  handleMprisSeekControl,
+  MPRIS_DRIFT_THRESHOLD_SECONDS,
+  createMprisPositionSync,
   advanceAction,
   leaveSessionTrigger,
   markOffLap,

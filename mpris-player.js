@@ -14,17 +14,18 @@
  * factory returns null rather than throwing — main.js gates on the
  * return value.
  *
- * Position handling is event-driven, not polled: MPRIS clients read the
- * current position via property getter (handled by mpris-service
- * internally from the value passed to updatePosition), so we only need
- * to push on state-change events (play / pause / track change / explicit
- * seek). Continuous position polling would just generate D-Bus traffic
- * for no benefit.
+ * Position handling is event-driven, not polled: @jellybrick/mpris-service
+ * serves the D-Bus `Position` property by calling `player.getPosition()`.
+ * We override `getPosition()` to interpolate elapsed wall-clock time from
+ * the last anchor while Playing (and hold steady while Paused), so we only
+ * push from the renderer on state changes (play / pause / track change /
+ * explicit seek) without continuous D-Bus traffic.
  */
 
 'use strict';
 
 let MprisPlayer = null;
+let loadError = null;
 try {
   MprisPlayer = require('@jellybrick/mpris-service');
 } catch (err) {
@@ -32,7 +33,7 @@ try {
   // platforms without dbus development headers or systems without a
   // running session bus. Logged once at init time.
   MprisPlayer = null;
-  module.exports._loadError = err.message;
+  loadError = err.message;
 }
 
 /**
@@ -93,9 +94,14 @@ const mapLoopFromMpris = (value) => {
  *   refs.
  * @returns {Object|null}
  */
-function createMprisPlayer({ onControl } = {}) {
-  if (process.platform !== 'linux') return null;
-  if (!MprisPlayer) {
+function createMprisPlayer({
+  onControl,
+  PlayerClass = MprisPlayer,
+  platform = process.platform,
+  now = Date.now,
+} = {}) {
+  if (platform !== 'linux') return null;
+  if (!PlayerClass) {
     console.warn('[MPRIS] @jellybrick/mpris-service not loaded; skipping init');
     return null;
   }
@@ -112,7 +118,7 @@ function createMprisPlayer({ onControl } = {}) {
     // moop250's KDE Plasma widget was reading metadata from a different
     // player entirely (e.g. Spotify desktop). Initial v0.9.4 ship had
     // this bug; #848 follow-up.
-    player = new MprisPlayer({
+    player = new PlayerClass({
       name: 'parachord',
       identity: 'Parachord',
       supportedUriSchemes: ['parachord', 'spotify', 'file', 'https'],
@@ -124,13 +130,36 @@ function createMprisPlayer({ onControl } = {}) {
     return null;
   }
 
+  let currentTrackId = null;
+  let currentTrackLengthMicros = 0;
+  let trackCanSeek = false;
+  let playbackStatus = 'Stopped';
+  let positionAnchorMicros = 0;
+  let anchorTimestampMs = now();
+
+  const clampPosition = (micros) => {
+    const floored = Math.max(0, Math.round(micros));
+    return currentTrackLengthMicros > 0 ? Math.min(floored, currentTrackLengthMicros) : floored;
+  };
+
+  // @jellybrick/mpris-service serves the D-Bus `Position` property by calling
+  // `player.getPosition()` (its default returns 0; writing `player.position`
+  // has no effect). Interpolate elapsed wall-clock time while Playing so
+  // `playerctl position` and DE widgets read the live position without
+  // continuous renderer-to-main polling.
+  player.getPosition = () => {
+    if (playbackStatus === 'Stopped' || !currentTrackId) return 0;
+    if (playbackStatus === 'Playing') {
+      const elapsedMicros = Math.max(0, (now() - anchorTimestampMs) * 1000);
+      return clampPosition(positionAnchorMicros + elapsedMicros);
+    }
+    return clampPosition(positionAnchorMicros);
+  };
+
   // Capability flags — what the DE widget should offer.
-  // canSeek is intentionally false for v1: the renderer's `handleSeek`
-  // isn't ref-exposed today (lives inside the dj-tools context), so
-  // wiring SetPosition / Seek would require refactoring the seek path.
-  // Without canSeek, DE widgets render the progress bar as a read-only
-  // indicator instead of an interactive slider that would silently
-  // fail. Follow-up to wire seek via a new handleSeekRef.
+  // canSeek starts false (no track loaded yet) and flips true when
+  // updateTrack receives a seekable track (false for browser-extension
+  // playback or when cleared).
   player.canPlay = true;
   player.canPause = true;
   player.canSeek = false;
@@ -168,14 +197,24 @@ function createMprisPlayer({ onControl } = {}) {
   player.on('previous', () => safeControl({ action: 'previous' }));
   player.on('stop', () => safeControl({ action: 'stop' }));
 
-  // Absolute SetPosition (the e.position is microseconds per MPRIS spec)
+  // Absolute SetPosition(TrackId, Position) — Position is microseconds.
+  // MPRIS 2.2 spec: ignore if CanSeek is false, TrackId doesn't match the
+  // current track, Position < 0, or Position > mpris:length (when known).
   player.on('position', (e) => {
-    safeControl({ action: 'seek', position: microsToSeconds(e?.position || 0) });
+    if (!player.canSeek || !currentTrackId) return;
+    if (!e || e.trackId !== currentTrackId) return;
+    if (typeof e.position !== 'number' || !Number.isFinite(e.position)) return;
+    if (e.position < 0) return;
+    if (currentTrackLengthMicros > 0 && e.position > currentTrackLengthMicros) return;
+    safeControl({ action: 'seek', position: microsToSeconds(e.position) });
   });
 
-  // Relative Seek (delta in microseconds; positive = forward)
+  // Relative Seek(Offset) — Offset is signed microseconds (positive = forward).
+  // MPRIS 2.2 spec: ignore if CanSeek is false or no track is loaded.
   player.on('seek', (deltaMicros) => {
-    safeControl({ action: 'seek-relative', delta: microsToSeconds(deltaMicros || 0) });
+    if (!player.canSeek || !currentTrackId) return;
+    if (typeof deltaMicros !== 'number' || !Number.isFinite(deltaMicros)) return;
+    safeControl({ action: 'seek-relative', delta: microsToSeconds(deltaMicros) });
   });
 
   player.on('shuffle', (shuffle) => safeControl({ action: 'set-shuffle', value: !!shuffle }));
@@ -188,16 +227,32 @@ function createMprisPlayer({ onControl } = {}) {
   /**
    * Update the track metadata. Pass null to clear (no track playing).
    *
-   * @param {Object|null} track - { id, title, artist, album, albumArt, duration }
+   * @param {Object|null} track - { id, title, artist, album, albumArt, duration, canSeek? }
    */
   const updateTrack = (track) => {
     if (!track) {
+      currentTrackId = null;
+      currentTrackLengthMicros = 0;
+      trackCanSeek = false;
+      positionAnchorMicros = 0;
+      anchorTimestampMs = now();
+      player.canSeek = false;
       player.metadata = {};
       return;
     }
+    const nextTrackId = buildTrackId(track.id);
+    const nextLengthMicros = secondsToMicros(track.duration);
+    if (nextTrackId !== currentTrackId) {
+      positionAnchorMicros = 0;
+      anchorTimestampMs = now();
+    }
+    currentTrackId = nextTrackId;
+    currentTrackLengthMicros = nextLengthMicros;
+    trackCanSeek = track.canSeek !== false;
+    player.canSeek = trackCanSeek;
     const metadata = {
-      'mpris:trackid': buildTrackId(track.id),
-      'mpris:length': secondsToMicros(track.duration),
+      'mpris:trackid': nextTrackId,
+      'mpris:length': nextLengthMicros,
     };
     if (track.albumArt && typeof track.albumArt === 'string') {
       metadata['mpris:artUrl'] = track.albumArt;
@@ -214,20 +269,49 @@ function createMprisPlayer({ onControl } = {}) {
    */
   const updatePlaybackState = (state) => {
     switch (state) {
-      case 'playing': player.playbackStatus = 'Playing'; break;
-      case 'paused': player.playbackStatus = 'Paused'; break;
-      case 'stopped': player.playbackStatus = 'Stopped'; break;
+      case 'playing':
+        if (playbackStatus !== 'Playing') {
+          anchorTimestampMs = now();
+        }
+        playbackStatus = 'Playing';
+        player.playbackStatus = 'Playing';
+        if (currentTrackId) player.canSeek = trackCanSeek;
+        break;
+      case 'paused':
+        if (playbackStatus === 'Playing') {
+          positionAnchorMicros = player.getPosition();
+          anchorTimestampMs = now();
+        }
+        playbackStatus = 'Paused';
+        player.playbackStatus = 'Paused';
+        if (currentTrackId) player.canSeek = trackCanSeek;
+        break;
+      case 'stopped':
+        positionAnchorMicros = 0;
+        anchorTimestampMs = now();
+        playbackStatus = 'Stopped';
+        player.canSeek = false;
+        player.playbackStatus = 'Stopped';
+        break;
       default: /* leave unchanged */ break;
     }
   };
 
   /**
-   * Push current position (seconds). Emits the MPRIS Seeked signal so
-   * DE widgets re-read the progress bar.
+   * Push current position (seconds). Updates the position anchor and, by
+   * default, emits the MPRIS Seeked signal so DE widgets re-read the progress
+   * bar. Pass `{ emitSeeked: false }` for anchor-only refreshes (play/pause,
+   * metadata churn) where playback position did not jump.
    */
-  const updatePosition = (positionSeconds) => {
-    player.position = secondsToMicros(positionSeconds);
-    try { player.seeked(player.position); } catch { /* ignore */ }
+  const updatePosition = (positionSeconds, options) => {
+    if (!currentTrackId) return;
+    if (typeof positionSeconds !== 'number' || !Number.isFinite(positionSeconds)) return;
+    const emitSeeked = !options || options.emitSeeked !== false;
+    positionAnchorMicros = clampPosition(secondsToMicros(positionSeconds));
+    anchorTimestampMs = now();
+    if (emitSeeked) {
+      try { player.seeked(positionAnchorMicros); } catch { /* ignore */ }
+    }
   };
 
   const updateShuffle = (shuffle) => {
@@ -255,5 +339,12 @@ function createMprisPlayer({ onControl } = {}) {
   };
 }
 
+createMprisPlayer.createMprisPlayer = createMprisPlayer;
+createMprisPlayer.buildTrackId = buildTrackId;
+createMprisPlayer.secondsToMicros = secondsToMicros;
+createMprisPlayer.microsToSeconds = microsToSeconds;
+createMprisPlayer.mapLoopToMpris = mapLoopToMpris;
+createMprisPlayer.mapLoopFromMpris = mapLoopFromMpris;
+if (loadError) createMprisPlayer._loadError = loadError;
+
 module.exports = createMprisPlayer;
-module.exports.createMprisPlayer = createMprisPlayer;

@@ -227,7 +227,7 @@ contextBridge.exposeInMainWorld('electron', {
   mpris: {
     updateTrack: (track) => ipcRenderer.invoke('mpris:update-track', track),
     updatePlaybackState: (state) => ipcRenderer.invoke('mpris:update-playback-state', state),
-    updatePosition: (positionSeconds) => ipcRenderer.invoke('mpris:update-position', positionSeconds),
+    updatePosition: (positionSeconds, options) => ipcRenderer.invoke('mpris:update-position', positionSeconds, options),
     updateShuffle: (shuffle) => ipcRenderer.invoke('mpris:update-shuffle', shuffle),
     updateLoop: (loop) => ipcRenderer.invoke('mpris:update-loop', loop),
     onControl: (callback) => {
