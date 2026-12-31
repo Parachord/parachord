@@ -108,7 +108,7 @@ describe('Settings → General Discord presence control', () => {
   });
 
   test('a seek re-anchors Discord\u2019s elapsed clock, once per drag gesture', () => {
-    const seek = section('const handleSeek = useCallback', '}, [currentTrack, browserPlaybackActive, discordPresenceEnabled]);');
+    const seek = section('const handleSeek = useCallback', '}, [currentTrack, browserPlaybackActive, isExternalPlayback, discordPresenceEnabled]);');
     // The re-anchor lives in the 1s-after-drag settle callback, not in the
     // per-tick path: the range input fires onChange continuously during a
     // drag, every position computes a different activity start, and the

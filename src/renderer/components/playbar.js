@@ -702,7 +702,7 @@ const Playbar = React.memo(function Playbar(props) {
           // The resolver-derived props below change at most on track/playback-method
           // change, never on a tick.
           (() => {
-            const isSeekDisabled = !currentTrack || browserPlaybackActive;
+            const isSeekDisabled = !currentTrack || browserPlaybackActive || isExternalPlayback;
             const seekTooltip = undefined;
             return React.createElement(PlaybackProgress, {
               subscribe: subscribeProgress,

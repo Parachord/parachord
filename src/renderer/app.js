@@ -611,7 +611,7 @@ const GettingStartedModel = require('./lib/getting-started');
 const PluginSetup = require('./lib/plugin-setup');
 const { deactivateResolver: deactivateResolverFrom } = require('./lib/deactivate-resolver');
 const { seekSpotify, spotifyPollPredatesSeek, SPOTIFY_SEEK_DEBOUNCE_MS } = require('./lib/spotify-seek');
-const { savedPluginConfig, recheckedSources, sourcesChangedOnRecheck, replacesSavedSource, shuffleAllowed, SHUFFLE_UNAVAILABLE_MESSAGE, LISTEN_ALONG_FAILED_POLLS_LIMIT, listenAlongWaitDecision, resumeStartPosition, trackPositionKey, REPEAT_UNAVAILABLE_MESSAGE, nextRepeatMode, normalizeRepeatMode, repeatModeFromLoop, loopFromRepeatMode, trackDurationSeconds, resolveMprisSeek, shouldRestoreQueue, trackBehindPlaceholder } = require('./lib/playback-helpers');
+const { savedPluginConfig, recheckedSources, sourcesChangedOnRecheck, replacesSavedSource, shuffleAllowed, SHUFFLE_UNAVAILABLE_MESSAGE, LISTEN_ALONG_FAILED_POLLS_LIMIT, listenAlongWaitDecision, resumeStartPosition, trackPositionKey, REPEAT_UNAVAILABLE_MESSAGE, nextRepeatMode, normalizeRepeatMode, playbackDurationSeconds, repeatModeFromLoop, loopFromRepeatMode, handleMprisSeekControl, createMprisPositionSync, shouldRestoreQueue, trackBehindPlaceholder } = require('./lib/playback-helpers');
 const { parseFriendLink, buildFriendLink } = require('./lib/friend-link');
 const { listenBrainzCoverUrl } = require('./lib/listenbrainz-cover');
 // The host-bridge compatibility rule (#1355) — the same pure module mobile
@@ -8574,6 +8574,18 @@ const Parachord = () => {
   holdNextQueueTrackRef.current = holdNextQueueTrack;
   const browserPlaybackActiveRef = useRef(false);
   browserPlaybackActiveRef.current = browserPlaybackActive;
+  const isExternalPlaybackRef = useRef(false);
+  isExternalPlaybackRef.current = isExternalPlayback;
+  const trackLoadingRef = useRef(false);
+  trackLoadingRef.current = trackLoading;
+  const mprisPositionSyncRef = useRef(null);
+  if (!mprisPositionSyncRef.current) {
+    mprisPositionSyncRef.current = createMprisPositionSync({
+      pushPosition: (pos, opts) => {
+        window.electron?.mpris?.updatePosition?.(pos, opts)?.catch?.(() => {});
+      },
+    });
+  }
 
   // A restored queue resumes where it was (#1319, the mobile apps' rule). The
   // playing position is saved beside the queue every 5 s while playing and
@@ -11234,28 +11246,27 @@ const Parachord = () => {
           if (handlePreviousRef.current) handlePreviousRef.current();
           break;
         case 'seek':
-        case 'seek-relative': {
-          const track = currentTrackRef.current;
-          if (!track || browserPlaybackActiveRef.current || !handleSeekRef.current) break;
-          const plan = resolveMprisSeek(event, {
+        case 'seek-relative':
+          handleMprisSeekControl(event, {
+            track: currentTrackRef.current,
             position: progressRef.current || 0,
-            duration: trackDurationSeconds(track),
+            browserPlaybackActive: browserPlaybackActiveRef.current,
+            isExternalPlayback: isExternalPlaybackRef.current,
+            seek: handleSeekRef.current
+              ? (pos) => {
+                  // Ref flag keeps handleSeek's 1-arg signature intact (spotify-seek.test.js).
+                  mprisSeekPendingRef.current = true;
+                  try {
+                    handleSeekRef.current(pos);
+                  } finally {
+                    mprisSeekPendingRef.current = false;
+                  }
+                }
+              : null,
+            next: () => handleNextRef.current?.(),
+            syncPosition: (pos) => mprisPositionSyncRef.current.onExplicitSeek(pos),
           });
-          if (!plan) break;
-          if (plan.type === 'next') {
-            if (handleNextRef.current) handleNextRef.current();
-            break;
-          }
-          // Ref flag keeps handleSeek's 1-arg signature intact (spotify-seek.test.js).
-          mprisSeekPendingRef.current = true;
-          try {
-            handleSeekRef.current(plan.position);
-          } finally {
-            mprisSeekPendingRef.current = false;
-          }
-          window.electron.mpris.updatePosition?.(plan.position)?.catch?.(() => {});
           break;
-        }
         case 'set-shuffle':
           // A refusal leaves shuffleMode as it was, so the effect that
           // publishes it never fires: tell the desktop widget the real state,
@@ -11281,6 +11292,7 @@ const Parachord = () => {
   // MPRIS: push track metadata on track change
   useEffect(() => {
     if (!window.electron?.mpris?.updateTrack) return;
+    mprisPositionSyncRef.current.onTrackChange(currentTrack);
     if (!currentTrack) {
       window.electron.mpris.updateTrack(null).catch(() => {});
       return;
@@ -11295,37 +11307,66 @@ const Parachord = () => {
       // don't relay an album-less card (live-reported 2026-10: both MPRIS
       // entries showed empty xesam:album for the same track).
       album: currentTrack.album || window.pickAlbumNameForTrack(currentTrack, null) || '',
-      duration: trackDurationSeconds(currentTrack),
+      duration: playbackDurationSeconds(null, currentTrack),
       // Album art passes through as-is — HTTPS URLs work everywhere;
       // file:// URLs work for DEs that allow local file access;
       // Electron custom-protocol URLs (local-audio://) won't render in
       // external clients (acceptable v1 limitation, follow-up via #787).
       albumArt: currentTrack.albumArt || currentTrack.sources?.spotify?.albumArt
         || currentTrack.sources?.applemusic?.albumArt || null,
-      canSeek: !browserPlaybackActive,
+      canSeek: !browserPlaybackActive && !isExternalPlayback,
     }).catch(() => {});
-  }, [currentTrack, browserPlaybackActive]);
+  }, [currentTrack, browserPlaybackActive, isExternalPlayback]);
 
-  // MPRIS: push playback state on play/pause change. The position push rides
-  // along: position is event-driven (state change / seek — the renderer does
-  // not poll it), and the native MPRIS player + the embedded-player mirror
-  // both need a real position at those moments (the mirror's cached position
-  // anchors the OS card; without it, a state change would anchor a stale
-  // position).
+  // MPRIS: push playback state on play/pause change. The anchor-only position
+  // push (`emitSeeked: false`) rides along so the native player's clock stays
+  // accurate across state transitions and metadata refreshes without emitting
+  // spurious Seeked signals (MPRIS 2.2 reserves Seeked for jumps).
   useEffect(() => {
     if (!window.electron?.mpris?.updatePlaybackState) return;
     if (!currentTrack) {
+      mprisPositionSyncRef.current.onPlaybackStateChange({ track: null, isPlaying: false, position: 0 });
       window.electron.mpris.updatePlaybackState('stopped').catch(() => {});
       return;
     }
-    // Position first: the mirror's state-transition push anchors the OS card
-    // with the CACHED position, so the position must land before the state
-    // push or the transition carries a stale anchor for one IPC batch.
-    if (window.electron.mpris.updatePosition) {
-      window.electron.mpris.updatePosition(progressRef.current).catch(() => {});
-    }
+    // Position first: anchor before state transition so a Playing/Paused flip
+    // starts ticking from the current position without a stale-anchor gap.
+    mprisPositionSyncRef.current.onPlaybackStateChange({
+      track: currentTrack,
+      isPlaying,
+      position: progressRef.current,
+    });
     window.electron.mpris.updatePlaybackState(isPlaying ? 'playing' : 'paused').catch(() => {});
   }, [isPlaying, currentTrack]);
+
+  // MPRIS: re-anchor when real playback progress drifts from the MPRIS clock
+  // by >= 2s (e.g. after a buffer stall or an external Spotify Connect seek).
+  // Deferred to a 0ms macrotask so synchronous setProgress(0) calls right
+  // before React commits setTrackLoading(true) / setCurrentTrack(next) see
+  // the post-commit refs and never emit a stale re-anchor on the outgoing track.
+  useEffect(() => {
+    if (!window.electron?.mpris?.updatePosition) return undefined;
+    let timer = null;
+    const check = () => {
+      timer = null;
+      mprisPositionSyncRef.current.onProgressTick({
+        track: currentTrackRef.current,
+        position: progressRef.current,
+        isPlaying: isPlayingRef.current,
+        seeking: seekingRef.current,
+        loading: trackLoadingRef.current,
+        blocked: browserPlaybackActiveRef.current || isExternalPlaybackRef.current,
+      });
+    };
+    const unsubscribe = subscribeProgress(() => {
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(check, 0);
+    });
+    return () => {
+      unsubscribe();
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [subscribeProgress]);
 
   // MPRIS: push shuffle state on toggle
   useEffect(() => {
@@ -34955,7 +34996,7 @@ useEffect(() => {
   const handleSeek = useCallback(async (newPosition) => {
     const fromMpris = mprisSeekPendingRef.current;
     mprisSeekPendingRef.current = false;
-    if (browserPlaybackActive || !currentTrack) return;
+    if (browserPlaybackActive || isExternalPlayback || !currentTrack) return;
     const seekStartedAt = Date.now();
     // A track that isn't loaded yet (a restored queue's first track, or one a
     // failed play left in the playbar) has no engine to seek: the seek moves
@@ -35034,14 +35075,14 @@ useEffect(() => {
         if (seekEl && Number.isFinite(seekEl.currentTime)) {
           settledPos = seekEl.currentTime;
         } else if (isPlayingRef.current) {
-          const dur = trackDurationSeconds(currentTrack);
+          const dur = playbackDurationSeconds(null, currentTrack);
           const est = newPosition + Math.max(0, (Date.now() - seekStartedAt) / 1000);
           settledPos = dur > 0 ? Math.min(est, dur) : est;
         }
-        window.electron.mpris.updatePosition(settledPos).catch(() => {});
+        mprisPositionSyncRef.current.onExplicitSeek(settledPos);
       }
     }, 1000);
-  }, [currentTrack, browserPlaybackActive, discordPresenceEnabled]);
+  }, [currentTrack, browserPlaybackActive, isExternalPlayback, discordPresenceEnabled]);
   handleSeekRef.current = handleSeek;
 
   const formatTimeAgo = (timestamp) => {

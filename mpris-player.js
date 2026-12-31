@@ -298,15 +298,20 @@ function createMprisPlayer({
   };
 
   /**
-   * Push current position (seconds). Updates the position anchor and
-   * emits the MPRIS Seeked signal so DE widgets re-read the progress bar.
+   * Push current position (seconds). Updates the position anchor and, by
+   * default, emits the MPRIS Seeked signal so DE widgets re-read the progress
+   * bar. Pass `{ emitSeeked: false }` for anchor-only refreshes (play/pause,
+   * metadata churn) where playback position did not jump.
    */
-  const updatePosition = (positionSeconds) => {
+  const updatePosition = (positionSeconds, options) => {
     if (!currentTrackId) return;
     if (typeof positionSeconds !== 'number' || !Number.isFinite(positionSeconds)) return;
+    const emitSeeked = !options || options.emitSeeked !== false;
     positionAnchorMicros = clampPosition(secondsToMicros(positionSeconds));
     anchorTimestampMs = now();
-    try { player.seeked(positionAnchorMicros); } catch { /* ignore */ }
+    if (emitSeeked) {
+      try { player.seeked(positionAnchorMicros); } catch { /* ignore */ }
+    }
   };
 
   const updateShuffle = (shuffle) => {

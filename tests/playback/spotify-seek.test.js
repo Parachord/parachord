@@ -164,7 +164,7 @@ describe('the wiring', () => {
 
   test('the seek bar is enabled for Spotify', () => {
     expect(app).not.toMatch(/Seeking not available for Spotify tracks/);
-    expect(app).toMatch(/const isSeekDisabled = !currentTrack \|\| browserPlaybackActive;/);
+    expect(app).toMatch(/const isSeekDisabled = !currentTrack \|\| browserPlaybackActive \|\| isExternalPlayback;/);
   });
 
   test('seekSpotifyTo tells the main-process poller once Spotify accepted the seek', () => {

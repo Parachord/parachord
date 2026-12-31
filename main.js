@@ -2657,8 +2657,8 @@ ipcMain.handle('mpris:update-playback-state', (event, state) => {
   if (mprisPlayer) mprisPlayer.updatePlaybackState(state);
 });
 
-ipcMain.handle('mpris:update-position', (event, positionSeconds) => {
-  if (mprisPlayer) mprisPlayer.updatePosition(positionSeconds);
+ipcMain.handle('mpris:update-position', (event, positionSeconds, options) => {
+  if (mprisPlayer) mprisPlayer.updatePosition(positionSeconds, options);
 });
 
 ipcMain.handle('mpris:update-shuffle', (event, shuffle) => {
