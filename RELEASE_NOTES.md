@@ -11,6 +11,11 @@
 - **Playlists you haven't saved get cover art in Jump back in.** A Weekly Jams, or a service's playlist that came without a cover, now shows a mosaic of its songs' covers instead of a blank tile.
 - **Amazon Music no longer shows as connected before you've signed in.** Home's setup used to count it as set up while it was still checking your account, or if that check failed.
 
+## Backup and restore
+
+- **Back up all of Parachord to one encrypted file.** Settings › Backup saves your Collection, playlists, friends, sync settings, plug-in settings, downloaded plug-ins and sign-ins in one file, locked with a passphrase you choose. Restore it on this computer or another one and Parachord restarts with everything back, though Amazon Music asks you to sign in again. Thanks to @theli-ua.
+- **Fix one playlist from a backup.** Restore one playlist puts back just that playlist's songs as your own edit, so the next sync sends them to every service it's synced with. Use it when a sync has damaged a playlist: a full restore would bring the damage back.
+
 ## Shuffleupagus
 
 - **"Something like X" gets a real mix.** Ask Shuffleupagus for something like a song and it queues 10 tracks by different artists, with at most one by the artist you named. Before, it often played back the song you named, a remix of it and two of that artist's best-known songs, or listed tracks without queuing them.
@@ -19,7 +24,6 @@
 ## Playing music
 
 - **Playback Quality has clearer names.** The top tier is now Ultra (it was HD), and Data saver is now Low, the same as on Parachord for Android. Your setting doesn't change.
-- **A music server that stops answering no longer holds up a song.** If your own Subsonic server (such as Navidrome) is down or can't be reached, Parachord now gives up on it after a few seconds and looks to your other sources. Before, a song could sit loading for minutes while it waited.
 - **A song that can't start finds another way to play.** If a source fails, or your own music server doesn't answer, Parachord looks once more on your other services and plays from there. If none can play it, it tells you why, instead of asking you to try again.
 - **Songs show where they play from sooner.** A song that came from a Spotify or Apple Music playlist shows that service's icon right away, and the other services' icons slide in as they're found. Before, the row could show grey placeholders until the slowest service had answered.
 - **Apple Music plays the version from the album you picked.** When a song is on both a studio album and a live one, Parachord now uses the album to choose. Before, it could play the live recording because Apple listed it first. It comes with an update to the Apple Music plug-in, which installs itself.
@@ -40,11 +44,6 @@
 - **Syncing a playlist adds the right version of each song.** When Parachord sends a playlist to Spotify or Apple Music and has to look a song up there, it now uses the album to choose. Before, a live version could end up in your playlist in place of the studio one. Songs already in your playlists don't change.
 - **A service outage no longer marks your synced playlists as deleted.** Parachord now checks that the service is answering before it decides a synced copy is gone. Before, one wrong answer was enough, and that copy stopped getting updates. If a copy marked as deleted is in the service's list again, the mark clears on the next sync that reads your playlists there.
 
-## Backup and restore
-
-- **Back up all of Parachord to one encrypted file.** Settings › Backup saves your Collection, playlists, friends, sync settings, plug-in settings, downloaded plug-ins and sign-ins in one file, locked with a passphrase you choose. Restore it on this computer or another one and Parachord restarts with everything back, though Amazon Music asks you to sign in again. Thanks to @theli-ua.
-- **Fix one playlist from a backup.** Restore one playlist puts back just that playlist's songs as your own edit, so the next sync sends them to every service it's synced with. Use it when a sync has damaged a playlist: a full restore would bring the damage back.
-
 ## Recommendations
 
 - **Apple Music's picks say which artist they're based on.** Playlists and albums Apple suggests because of an artist you like now sit under "Because you like…" with that artist's name. They used to be mixed in with everything else. It comes with an update to the Apple Music plug-in, which installs itself.
@@ -53,6 +52,7 @@
 ## Your music server
 
 - **Subsonic signs in to servers that can't check its usual sign-in.** OpenCloud Music, and servers with LDAP accounts, refused the Subsonic plug-in because they can't check its hashed password. Turn on "Send the password itself" in the plug-in's settings and it sends the password instead. Use an app token or app password, over HTTPS, because the password can then end up in the server's logs. It comes with an update to the Subsonic plug-in, which installs itself. Thanks to @dschmidt.
+- **A music server that stops answering no longer holds up a song.** If your own Subsonic server (such as Navidrome) is down or can't be reached, Parachord now gives up on it after a few seconds and looks to your other sources. Before, a song could sit loading for minutes while it waited.
 - **Plex plays the version from the album you picked.** When your library has a song on both a studio album and a live one, Parachord now uses the album to choose. Before, it played whichever copy Plex listed first. It comes with an update to the Plex plug-in, which installs itself.
 - **A Plex server that's off no longer holds up every song.** Parachord waits for it once, then skips it for 45 seconds before trying again. Before, it waited up to 6 seconds on each track, and could remember your songs as not being on Plex. It comes with the same update.
 
