@@ -251,6 +251,12 @@ contextBridge.exposeInMainWorld('electron', {
     clear: () => ipcRenderer.invoke('discordrpc:clear')
   },
 
+  // System tray (Linux only). Main owns the tray icon and close_to_tray key.
+  tray: {
+    getSettings: () => ipcRenderer.invoke('tray:get-settings'),
+    setCloseToTray: (enabled) => ipcRenderer.invoke('tray:set-close-to-tray', enabled)
+  },
+
   // Local server port (parachord#958): Spotify/SoundCloud sign-in callbacks
   // and the parachord:// HTTP bridge. A saved port applies after a restart.
   authServer: {

@@ -36,6 +36,7 @@ const { registerSyncStartIpc } = require('../../main-process/ipc/sync-start');
 const { registerSyncPlaylistsIpc } = require('../../main-process/ipc/sync-playlists');
 const { registerDiscordPresenceIpc } = require('../../main-process/ipc/discord-presence');
 const { registerAuthServerIpc } = require('../../main-process/ipc/auth-server');
+const { registerTrayIpc } = require('../../main-process/ipc/tray');
 const { registerEmbeddedPlayerIpc } = require('../../main-process/ipc/embedded-player');
 const { createSyncLinks } = require('../../main-process/sync-links');
 const { registerWebSession, registerWebSessionBridgeIpc } = require('../../main-process/ipc/web-session-bridge');
@@ -247,6 +248,12 @@ describe('registration smoke — all IPC modules together', () => {
     getAuthServerState: () => ({ port: 8888, listening: true, error: null }),
   });
 
+  registerTrayIpc({
+    ipcMain, store: fakes.store,
+    platform: 'linux',
+    getTrayController: () => ({ isActive: () => true }),
+  });
+
   registerWebSession('smoke', fakes.webSessionHost);
   registerWebSessionBridgeIpc({
     ipcMain,
@@ -263,6 +270,7 @@ describe('registration smoke — all IPC modules together', () => {
     expect(handlers.size).toBeGreaterThanOrEqual(65);
     expect([...handlers.keys()].filter((c) => c.startsWith('discordrpc:')).length).toBe(7);
     expect([...handlers.keys()].filter((c) => c.startsWith('auth-server:')).length).toBe(2);
+    expect([...handlers.keys()].filter((c) => c.startsWith('tray:')).length).toBe(2);
     expect([...handlers.keys()].filter((c) => c.startsWith('sync:')).length).toBeGreaterThanOrEqual(20);
     expect([...handlers.keys()].filter((c) => c.startsWith('webSession:')).length).toBe(7); // the tick/settled events are sends, not handles
   });

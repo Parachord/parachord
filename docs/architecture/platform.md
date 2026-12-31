@@ -29,6 +29,14 @@ Settings › General › Appearance › Size, and View › Actual Size / Zoom In
 - **Not the built-in zoom roles.** The menu items are custom, because Electron's `zoomIn` / `zoomOut` / `resetZoom` roles neither persist nor move the minimum size.
 
 
+## System tray (Linux)
+
+Restricted to Linux (`process.platform === 'linux'`) until Windows can be verified directly (`main-process/tray.js`, `main-process/ipc/tray.js`). On macOS and Windows no tray is created and the setting is hidden.
+
+- **Always visible on Linux:** `createTrayController` creates the tray icon in `whenReady` using `assets/icons/icon48.png` (non-fatal if Tray init fails). Left-click toggles the main window (`hide()` when visible and not minimized; `revealWindow()` otherwise). Right-click shows the current track (with `&` escaped for GTK/SNI), Play/Pause, Next, Previous, Show/Hide Parachord (so desktop environments whose StatusNotifierItem opens the menu on left-click can still toggle the window), and Quit.
+- **Transport reuse:** tray playback controls emit on the existing `mpris-control` channel and receive track/play-state updates from `mpris:update-track` / `mpris:update-playback-state`, independent of the `media-key-handling` setting. Menu and tooltip writes are deduped against the last rendered state so track-object churn never flickers an open DBus menu.
+- **Close to tray:** Settings › General › System Tray › **Close to tray**, stored as `close_to_tray` (in `ALLOWED_STORE_KEYS`, default off, main process is the single writer via `tray:get-settings` / `tray:set-close-to-tray`; disabled in Settings when `!trayActive`). `mainWindow.on('close')` hides instead of closing only when `shouldHideOnClose` is true (`platform === 'linux'`, `!isQuitting`, `closeToTray`, and `trayController.isActive()`, so a failed tray never traps the window hidden). Explicit quits and restarts (`File › Quit`, Tray › `Quit`, `before-quit`, `window-all-closed`, `will-quit`, `updater-install`, and `relaunchApp`) disarm close-to-tray and destroy the tray before exit; `second-instance`, `parachord://` links, and playlist imports call `revealWindow` so a hidden window comes back.
+
 ## New windows from the main window
 
 A `window.open()` or a link that asks for a new window goes through `windowOpenDecision` (`main-process/window-open-policy.js`), the main window's `setWindowOpenHandler`:

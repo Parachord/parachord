@@ -4017,6 +4017,14 @@ const Parachord = () => {
   const [discordPresenceEnabled, setDiscordPresenceEnabled] = useState(false);
   const [discordPresenceState, setDiscordPresenceState] = useState(null);
 
+  // Linux system tray ("Close to tray"). Main owns the persisted key and reports
+  // whether the platform supports it and whether the tray icon is active so
+  // Settings › General hides the section on macOS/Windows and disables the
+  // toggle if Tray initialization failed in this Linux session.
+  const [traySupported, setTraySupported] = useState(false);
+  const [trayActive, setTrayActive] = useState(false);
+  const [closeToTray, setCloseToTray] = useState(false);
+
   // Local server port (parachord#958): the loopback server behind Spotify and
   // SoundCloud sign-in callbacks and the parachord:// HTTP bridge. Main binds
   // it once at startup; `authServerStatus.port` is the BOUND port (what every
@@ -11331,6 +11339,19 @@ const Parachord = () => {
       if (!status) return;
       setDiscordPresenceEnabled(Boolean(status.enabled));
       setDiscordPresenceState(status);
+    }).catch(() => {});
+  }, []);
+
+  // Linux system tray: read platform support and the stored close_to_tray toggle
+  // from main (single source of truth).
+  useEffect(() => {
+    const trayBridge = window.electron?.tray;
+    if (!trayBridge?.getSettings) return;
+    trayBridge.getSettings().then((settings) => {
+      if (!settings) return;
+      setTraySupported(Boolean(settings.supported));
+      setTrayActive(Boolean(settings.active));
+      setCloseToTray(Boolean(settings.closeToTray));
     }).catch(() => {});
   }, []);
 
@@ -36657,6 +36678,7 @@ useEffect(() => {
           authPortInput,
           authServerStatus,
           cleanupDuplicatesState,
+          closeToTray,
           currentTrack,
           discordPresenceEnabled,
           discordPresenceState,
@@ -36694,6 +36716,7 @@ useEffect(() => {
           scrobblingEnabled,
           setAuthPortInput,
           setAuthServerStatus,
+          setCloseToTray,
           setDiscordPresenceEnabled,
           setDiscordPresenceState,
           setExtensionInfoOpen,
@@ -36717,6 +36740,7 @@ useEffect(() => {
           setSkipExternalPrompt,
           setSkipUnplayablePrompt,
           setSkipUnsavedFriendWarning,
+          setTrayActive,
           setUiZoom,
           settingsTab,
           showDiscoveryBadges,
@@ -36726,6 +36750,8 @@ useEffect(() => {
           skipUnsavedFriendWarning,
           syncProviderConfig,
           themePref,
+          trayActive,
+          traySupported,
           uiZoom,
           ...settingsPageHandlers
         }) // Close wrapper (sidebar + content)
