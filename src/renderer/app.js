@@ -7621,8 +7621,21 @@ const Parachord = () => {
 
     window.addEventListener('beforeunload', handleBeforeUnload);
 
+    // When Linux close-to-tray (or left-clicking the tray) hides the window,
+    // beforeunload never runs and a later tray Quit exits via app.exit(0).
+    // Flush pending source writes when the window hides so nothing is lost.
+    const unsubscribeTrayHidden = window.electron?.tray?.onWindowHidden?.(() => {
+      if (flushCollectionSourcesRef.current) {
+        flushCollectionSourcesRef.current();
+      }
+      if (flushPlaylistSourcesRef.current) {
+        flushPlaylistSourcesRef.current();
+      }
+    });
+
     return () => {
       window.removeEventListener('beforeunload', handleBeforeUnload);
+      if (typeof unsubscribeTrayHidden === 'function') unsubscribeTrayHidden();
       // Flush any pending source updates on component unmount
       if (flushCollectionSourcesRef.current) {
         flushCollectionSourcesRef.current();
@@ -11342,17 +11355,31 @@ const Parachord = () => {
     }).catch(() => {});
   }, []);
 
-  // Linux system tray: read platform support and the stored close_to_tray toggle
-  // from main (single source of truth).
+  // Linux system tray: read platform support, StatusNotifierWatcher availability,
+  // and the stored close_to_tray toggle from main (single source of truth), and
+  // stay in sync if a tray host appears or disappears mid-session.
   useEffect(() => {
     const trayBridge = window.electron?.tray;
     if (!trayBridge?.getSettings) return;
+    let cancelled = false;
+    let sawStatusEvent = false;
+    const unsubscribe = trayBridge.onStatusChanged?.((status) => {
+      if (cancelled) return;
+      if (status && typeof status.active === 'boolean') {
+        sawStatusEvent = true;
+        setTrayActive(status.active);
+      }
+    });
     trayBridge.getSettings().then((settings) => {
-      if (!settings) return;
+      if (cancelled || !settings) return;
       setTraySupported(Boolean(settings.supported));
-      setTrayActive(Boolean(settings.active));
+      if (!sawStatusEvent) setTrayActive(Boolean(settings.active));
       setCloseToTray(Boolean(settings.closeToTray));
     }).catch(() => {});
+    return () => {
+      cancelled = true;
+      if (typeof unsubscribe === 'function') unsubscribe();
+    };
   }, []);
 
   // Local server port: read what main bound, and say so when it could not

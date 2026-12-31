@@ -835,12 +835,11 @@ const SettingsPage = React.memo(function SettingsPage(props) {
                   React.createElement(SettingRow, {
                     label: 'Close to tray',
                     hint: trayActive
-                      ? 'Keep Parachord running in the system tray when you close the window. Use Quit from the menu or tray icon to exit.'
-                      : 'System tray isn’t available in this desktop session.',
+                      ? 'Keep Parachord running in the system tray when you close the window. Only works when a system tray is available (on GNOME, the AppIndicator extension). Use Quit from the menu or tray icon to exit.'
+                      : 'No system tray detected in this session. Close to tray only works when a system tray is available (on GNOME, install the AppIndicator extension). Closing the window will quit Parachord until one is running.',
                   },
                     React.createElement(Switch, {
-                      checked: Boolean(trayActive && closeToTray),
-                      disabled: !trayActive,
+                      checked: Boolean(closeToTray),
                       onToggle: async () => {
                         const prev = closeToTray;
                         const next = !prev;

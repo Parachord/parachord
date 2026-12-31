@@ -32,6 +32,7 @@ const KEPT_KEYS = new Set([
   'spotify_breaker_state',
   'window_bounds',
   'oauth_callback_port',
+  'close_to_tray',
 ]);
 
 const KEPT_PREFIXES = [

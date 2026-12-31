@@ -147,7 +147,7 @@ const { createSplitStore } = require('./main-process/split-store');
 const { registerUiZoom, normalizeZoom, minSizeFor, STORE_KEY: UI_ZOOM_KEY } = require('./main-process/ui-zoom');
 const {
   createTrayController,
-  shouldHideOnClose,
+  createTrayLifecycle,
   revealWindow,
   CLOSE_TO_TRAY_STORE_KEY,
   TRAY_ICON_RELATIVE_PATH,
@@ -1235,19 +1235,16 @@ function createWindow() {
   mainWindow.on('close', (event) => {
     if (boundsSaveTimer) { clearTimeout(boundsSaveTimer); boundsSaveTimer = null; }
     persistWindowBounds();
-    if (shouldHideOnClose({
-      platform: process.platform,
-      isQuitting,
-      closeToTray: Boolean(store.get(CLOSE_TO_TRAY_STORE_KEY)),
-      trayActive: Boolean(trayController && trayController.isActive()),
-    })) {
-      event.preventDefault();
-      mainWindow.hide();
-    }
+    trayLifecycle.handleWindowClose(event, mainWindow);
   });
 
   mainWindow.on('show', () => { if (trayController) trayController.syncWindowVisibility(); });
-  mainWindow.on('hide', () => { if (trayController) trayController.syncWindowVisibility(); });
+  mainWindow.on('hide', () => {
+    if (trayController) {
+      trayController.syncWindowVisibility();
+      safeSendToRenderer('tray:window-hidden');
+    }
+  });
   mainWindow.on('minimize', () => { if (trayController) trayController.syncWindowVisibility(); });
   mainWindow.on('restore', () => { if (trayController) trayController.syncWindowVisibility(); });
 
@@ -2522,6 +2519,9 @@ app.whenReady().then(async () => {
       onCreateWindow: () => {
         if (BrowserWindow.getAllWindows().length === 0) createWindow();
       },
+      onActiveChange: (active) => {
+        safeSendToRenderer('tray:status-changed', { active });
+      },
     });
   }
 
@@ -2573,30 +2573,22 @@ const pauseSpotifyPlayback = async () => {
   else if (outcome !== 'no-token') console.log(`⚠️ Spotify pause on quit: ${outcome}`);
 };
 
-let isQuitting = false;
+const trayLifecycle = createTrayLifecycle({
+  platform: process.platform,
+  getCloseToTray: () => Boolean(store.get(CLOSE_TO_TRAY_STORE_KEY)),
+  getTrayController: () => trayController,
+  pauseSpotifyPlayback: () => pauseSpotifyPlayback(),
+  relaunch: () => app.relaunch(),
+  exit: (code) => app.exit(code),
+  getAutoUpdater: () => autoUpdater,
+});
 
 app.on('before-quit', async (event) => {
-  // Prevent multiple quit attempts and ensure we wait for cleanup
-  if (isQuitting) return;
-
-  // Prevent default quit to allow async cleanup
-  event.preventDefault();
-  isQuitting = true;
-
-  // Destroy the tray icon before app.exit(0) so no ghost icon lingers on Linux panels
-  if (trayController) trayController.destroy();
-
-  // Pause Spotify before quitting
-  await pauseSpotifyPlayback();
-
-  // Now actually quit
-  app.exit(0);
+  await trayLifecycle.handleBeforeQuit(event);
 });
 
 app.on('window-all-closed', async () => {
-  if (process.platform !== 'darwin' && trayController) {
-    trayController.destroy();
-  }
+  trayLifecycle.handleWindowAllClosed();
   globalShortcut.unregisterAll();
   if (authServer) {
     authServer.close();
@@ -3246,12 +3238,7 @@ ipcMain.handle('updater-download', async () => {
 });
 
 ipcMain.handle('updater-install', () => {
-  if (!autoUpdater) {
-    return;
-  }
-  isQuitting = true;
-  if (trayController) trayController.destroy();
-  autoUpdater.quitAndInstall(false, true);
+  trayLifecycle.handleUpdaterInstall();
 });
 
 ipcMain.handle('updater-get-version', () => {
@@ -3322,10 +3309,7 @@ registerBackupIpc({
   backupService,
   setWritesPaused: setRestoreWritesPaused,
   relaunchApp: () => {
-    isQuitting = true;
-    if (trayController) trayController.destroy();
-    app.relaunch();
-    app.exit(0);
+    trayLifecycle.handleRelaunch();
   },
 });
 

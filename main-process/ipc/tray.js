@@ -25,7 +25,24 @@ function registerTrayIpc({
     };
   };
 
-  ipcMain.handle('tray:get-settings', () => readState());
+  ipcMain.handle('tray:get-settings', async () => {
+    const controller = typeof getTrayController === 'function' ? getTrayController() : null;
+    if (controller && typeof controller.whenReady === 'function') {
+      let timer = null;
+      try {
+        await Promise.race([
+          controller.whenReady(),
+          new Promise((resolve) => {
+            timer = setTimeout(resolve, 500);
+            if (typeof timer.unref === 'function') timer.unref();
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+    return readState();
+  });
 
   ipcMain.handle('tray:set-close-to-tray', (_event, enabled) => {
     if (!isSupported()) {
