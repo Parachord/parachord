@@ -60,6 +60,7 @@
 
 - **Parachord has a system tray icon.** Click it to show or hide the window, or right-click it for the song that's playing, Play or Pause, Next, Previous and Quit. Thanks to @theli-ua.
 - **Close the window and keep listening.** Turn on Close to tray in Settings › General and closing the window leaves Parachord playing in the tray. It needs a desktop with a system tray: on GNOME, that's the AppIndicator extension. Without one, closing the window quits as before.
+- **Your desktop's media controls can skip around in a song.** Dragging the progress bar in KDE, GNOME, Waybar or another player widget, or using `playerctl position`, now moves the song, and they show where it really is. Before, they always showed the start of the song and couldn't seek. Thanks to @theli-ua.
 
 ---
 
