@@ -19,7 +19,7 @@ console.log('DISCORD_CLIENT_ID:', process.env.DISCORD_CLIENT_ID ? '✅ .env (ove
 console.log('=========================');
 
 
-const { app, BrowserWindow, ipcMain, globalShortcut, shell, protocol, Menu, nativeTheme, session, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, globalShortcut, shell, protocol, Menu, Tray, nativeImage, nativeTheme, session, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { createLocalAudioHandler } = require('./local-files/audio-protocol');
@@ -145,6 +145,14 @@ if (autoUpdater) {
 // compact: nobody reads a 9 MB cache by hand, and the tabs cost write time.
 const { createSplitStore } = require('./main-process/split-store');
 const { registerUiZoom, normalizeZoom, minSizeFor, STORE_KEY: UI_ZOOM_KEY } = require('./main-process/ui-zoom');
+const {
+  createTrayController,
+  createTrayLifecycle,
+  revealWindow,
+  CLOSE_TO_TRAY_STORE_KEY,
+  TRAY_ICON_RELATIVE_PATH,
+} = require('./main-process/tray');
+const { registerTrayIpc } = require('./main-process/ipc/tray');
 const splitStoreDir = path.join(app.getPath('userData'), 'store');
 const store = createSplitStore({
   main: new Store(),
@@ -1224,10 +1232,21 @@ function createWindow() {
   };
   mainWindow.on('resize', scheduleBoundsSave);
   mainWindow.on('move', scheduleBoundsSave);
-  mainWindow.on('close', () => {
+  mainWindow.on('close', (event) => {
     if (boundsSaveTimer) { clearTimeout(boundsSaveTimer); boundsSaveTimer = null; }
     persistWindowBounds();
+    trayLifecycle.handleWindowClose(event, mainWindow);
   });
+
+  mainWindow.on('show', () => { if (trayController) trayController.syncWindowVisibility(); });
+  mainWindow.on('hide', () => {
+    if (trayController) {
+      trayController.syncWindowVisibility();
+      safeSendToRenderer('tray:window-hidden');
+    }
+  });
+  mainWindow.on('minimize', () => { if (trayController) trayController.syncWindowVisibility(); });
+  mainWindow.on('restore', () => { if (trayController) trayController.syncWindowVisibility(); });
 
   mainWindow.on('closed', () => {
     amazonWebSession.setHost(null);
@@ -1354,8 +1373,7 @@ function startAuthServer() {
 
     // Focus the window and send to renderer
     if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
+      revealWindow(mainWindow);
       safeSendToRenderer('protocol-url', url);
       res.json({ success: true, url });
     } else {
@@ -1735,8 +1753,7 @@ async function handleEmbedMessage(ws, message) {
       // Import a playlist from embed/button data
       if (mainWindow && payload) {
         // Bring window to front so the user sees the confirmation dialog
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.focus();
+        revealWindow(mainWindow);
 
         if (payload.xspfUrl) {
           // XSPF URL — let the renderer fetch and parse it
@@ -1952,8 +1969,7 @@ function handleProtocolUrl(url) {
   console.log('[Protocol] Received URL:', redactSecrets(url));
   if (mainWindow) {
     // Focus the window
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
+    revealWindow(mainWindow);
     // Send to renderer
     safeSendToRenderer('protocol-url', url);
   } else {
@@ -1981,10 +1997,9 @@ if (!gotTheLock) {
     if (url) {
       handleProtocolUrl(url);
     }
-    // Focus the window
+    // Focus the window (also unhides from Linux tray)
     if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
+      revealWindow(mainWindow);
     }
   });
 }
@@ -2482,6 +2497,34 @@ app.whenReady().then(async () => {
     }
   }
 
+  // Linux system tray — always visible on Linux (restricted to Linux for now).
+  // Left-click toggles the main window; right-click exposes playback controls
+  // (Play/Pause, Next, Previous), Show/Hide, and Quit. Uses the same
+  // mpris-control channel as MPRIS so tray clicks hit the renderer's
+  // idempotent, deduped transport handler regardless of media-key-handling.
+  if (process.platform === 'linux') {
+    trayController = createTrayController({
+      platform: process.platform,
+      Tray,
+      Menu,
+      nativeImage,
+      iconPath: path.join(__dirname, TRAY_ICON_RELATIVE_PATH),
+      getWindow: () => mainWindow,
+      onControl: (event) => {
+        safeSendToRenderer('mpris-control', event);
+      },
+      onQuit: () => {
+        app.quit();
+      },
+      onCreateWindow: () => {
+        if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      },
+      onActiveChange: (active) => {
+        safeSendToRenderer('tray:status-changed', { active });
+      },
+    });
+  }
+
   // Discord Rich Presence — only start connecting when the user has opted in,
   // so a disabled feature costs no socket attempt and no reconnect timer.
   hydrateDiscordPresence(store);
@@ -2530,24 +2573,22 @@ const pauseSpotifyPlayback = async () => {
   else if (outcome !== 'no-token') console.log(`⚠️ Spotify pause on quit: ${outcome}`);
 };
 
-let isQuitting = false;
+const trayLifecycle = createTrayLifecycle({
+  platform: process.platform,
+  getCloseToTray: () => Boolean(store.get(CLOSE_TO_TRAY_STORE_KEY)),
+  getTrayController: () => trayController,
+  pauseSpotifyPlayback: () => pauseSpotifyPlayback(),
+  relaunch: () => app.relaunch(),
+  exit: (code) => app.exit(code),
+  getAutoUpdater: () => autoUpdater,
+});
 
 app.on('before-quit', async (event) => {
-  // Prevent multiple quit attempts and ensure we wait for cleanup
-  if (isQuitting) return;
-
-  // Prevent default quit to allow async cleanup
-  event.preventDefault();
-  isQuitting = true;
-
-  // Pause Spotify before quitting
-  await pauseSpotifyPlayback();
-
-  // Now actually quit
-  app.exit(0);
+  await trayLifecycle.handleBeforeQuit(event);
 });
 
 app.on('window-all-closed', async () => {
+  trayLifecycle.handleWindowAllClosed();
   globalShortcut.unregisterAll();
   if (authServer) {
     authServer.close();
@@ -2580,6 +2621,10 @@ let mediaKeysRegistered = true; // Track current state
 // MPRIS (Linux D-Bus media-key + DE widget integration, parachord#848).
 // Null on non-Linux or when init failed; methods are gated at call sites.
 let mprisPlayer = null;
+
+// Linux system tray controller (main-process/tray.js). Null on non-Linux or
+// when Tray creation failed; methods are gated at call sites.
+let trayController = null;
 
 // Now-playing mirror for embedded web players (Amazon's hidden views) — the
 // embedded view's session is the app's ACTIVE session during its playback,
@@ -2651,10 +2696,12 @@ ipcMain.handle('media-keys-update-playback-source', (event, source) => {
 // has media-key-handling set to 'never').
 ipcMain.handle('mpris:update-track', (event, track) => {
   if (mprisPlayer) mprisPlayer.updateTrack(track);
+  if (trayController) trayController.updateTrack(track);
 });
 
 ipcMain.handle('mpris:update-playback-state', (event, state) => {
   if (mprisPlayer) mprisPlayer.updatePlaybackState(state);
+  if (trayController) trayController.updatePlaybackState(state);
 });
 
 ipcMain.handle('mpris:update-position', (event, positionSeconds) => {
@@ -3191,10 +3238,7 @@ ipcMain.handle('updater-download', async () => {
 });
 
 ipcMain.handle('updater-install', () => {
-  if (!autoUpdater) {
-    return;
-  }
-  autoUpdater.quitAndInstall(false, true);
+  trayLifecycle.handleUpdaterInstall();
 });
 
 ipcMain.handle('updater-get-version', () => {
@@ -3265,9 +3309,16 @@ registerBackupIpc({
   backupService,
   setWritesPaused: setRestoreWritesPaused,
   relaunchApp: () => {
-    app.relaunch();
-    app.exit(0);
+    trayLifecycle.handleRelaunch();
   },
+});
+
+// System tray settings (Linux only): main-process/ipc/tray.js.
+registerTrayIpc({
+  ipcMain,
+  store,
+  platform: process.platform,
+  getTrayController: () => trayController,
 });
 
 // Local server port setting (parachord#958): main-process/ipc/auth-server.js.
@@ -7482,6 +7533,7 @@ ipcMain.handle('ollama:check', async () => {
 
 // Stop MusicKit helper and system volume monitor on app quit
 app.on('will-quit', () => {
+  if (trayController) trayController.destroy();
   systemVolumeMonitor.stop();
   // Clear the Discord activity and close the socket so a presence does not
   // outlive the process that set it.

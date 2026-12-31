@@ -251,6 +251,22 @@ contextBridge.exposeInMainWorld('electron', {
     clear: () => ipcRenderer.invoke('discordrpc:clear')
   },
 
+  // System tray (Linux only). Main owns the tray icon and close_to_tray key.
+  tray: {
+    getSettings: () => ipcRenderer.invoke('tray:get-settings'),
+    setCloseToTray: (enabled) => ipcRenderer.invoke('tray:set-close-to-tray', enabled),
+    onWindowHidden: (callback) => {
+      const handler = () => callback();
+      ipcRenderer.on('tray:window-hidden', handler);
+      return () => ipcRenderer.removeListener('tray:window-hidden', handler);
+    },
+    onStatusChanged: (callback) => {
+      const handler = (event, status) => callback(status);
+      ipcRenderer.on('tray:status-changed', handler);
+      return () => ipcRenderer.removeListener('tray:status-changed', handler);
+    }
+  },
+
   // Local server port (parachord#958): Spotify/SoundCloud sign-in callbacks
   // and the parachord:// HTTP bridge. A saved port applies after a restart.
   authServer: {

@@ -4017,6 +4017,14 @@ const Parachord = () => {
   const [discordPresenceEnabled, setDiscordPresenceEnabled] = useState(false);
   const [discordPresenceState, setDiscordPresenceState] = useState(null);
 
+  // Linux system tray ("Close to tray"). Main owns the persisted key and reports
+  // whether the platform supports it and whether the tray icon is active so
+  // Settings › General hides the section on macOS/Windows and disables the
+  // toggle if Tray initialization failed in this Linux session.
+  const [traySupported, setTraySupported] = useState(false);
+  const [trayActive, setTrayActive] = useState(false);
+  const [closeToTray, setCloseToTray] = useState(false);
+
   // Local server port (parachord#958): the loopback server behind Spotify and
   // SoundCloud sign-in callbacks and the parachord:// HTTP bridge. Main binds
   // it once at startup; `authServerStatus.port` is the BOUND port (what every
@@ -7613,8 +7621,21 @@ const Parachord = () => {
 
     window.addEventListener('beforeunload', handleBeforeUnload);
 
+    // When Linux close-to-tray (or left-clicking the tray) hides the window,
+    // beforeunload never runs and a later tray Quit exits via app.exit(0).
+    // Flush pending source writes when the window hides so nothing is lost.
+    const unsubscribeTrayHidden = window.electron?.tray?.onWindowHidden?.(() => {
+      if (flushCollectionSourcesRef.current) {
+        flushCollectionSourcesRef.current();
+      }
+      if (flushPlaylistSourcesRef.current) {
+        flushPlaylistSourcesRef.current();
+      }
+    });
+
     return () => {
       window.removeEventListener('beforeunload', handleBeforeUnload);
+      if (typeof unsubscribeTrayHidden === 'function') unsubscribeTrayHidden();
       // Flush any pending source updates on component unmount
       if (flushCollectionSourcesRef.current) {
         flushCollectionSourcesRef.current();
@@ -11332,6 +11353,33 @@ const Parachord = () => {
       setDiscordPresenceEnabled(Boolean(status.enabled));
       setDiscordPresenceState(status);
     }).catch(() => {});
+  }, []);
+
+  // Linux system tray: read platform support, StatusNotifierWatcher availability,
+  // and the stored close_to_tray toggle from main (single source of truth), and
+  // stay in sync if a tray host appears or disappears mid-session.
+  useEffect(() => {
+    const trayBridge = window.electron?.tray;
+    if (!trayBridge?.getSettings) return;
+    let cancelled = false;
+    let sawStatusEvent = false;
+    const unsubscribe = trayBridge.onStatusChanged?.((status) => {
+      if (cancelled) return;
+      if (status && typeof status.active === 'boolean') {
+        sawStatusEvent = true;
+        setTrayActive(status.active);
+      }
+    });
+    trayBridge.getSettings().then((settings) => {
+      if (cancelled || !settings) return;
+      setTraySupported(Boolean(settings.supported));
+      if (!sawStatusEvent) setTrayActive(Boolean(settings.active));
+      setCloseToTray(Boolean(settings.closeToTray));
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+      if (typeof unsubscribe === 'function') unsubscribe();
+    };
   }, []);
 
   // Local server port: read what main bound, and say so when it could not
@@ -36657,6 +36705,7 @@ useEffect(() => {
           authPortInput,
           authServerStatus,
           cleanupDuplicatesState,
+          closeToTray,
           currentTrack,
           discordPresenceEnabled,
           discordPresenceState,
@@ -36694,6 +36743,7 @@ useEffect(() => {
           scrobblingEnabled,
           setAuthPortInput,
           setAuthServerStatus,
+          setCloseToTray,
           setDiscordPresenceEnabled,
           setDiscordPresenceState,
           setExtensionInfoOpen,
@@ -36717,6 +36767,7 @@ useEffect(() => {
           setSkipExternalPrompt,
           setSkipUnplayablePrompt,
           setSkipUnsavedFriendWarning,
+          setTrayActive,
           setUiZoom,
           settingsTab,
           showDiscoveryBadges,
@@ -36726,6 +36777,8 @@ useEffect(() => {
           skipUnsavedFriendWarning,
           syncProviderConfig,
           themePref,
+          trayActive,
+          traySupported,
           uiZoom,
           ...settingsPageHandlers
         }) // Close wrapper (sidebar + content)

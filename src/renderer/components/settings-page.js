@@ -70,6 +70,7 @@ const SettingsPage = React.memo(function SettingsPage(props) {
     authPortInput,
     authServerStatus,
     cleanupDuplicatesState,
+    closeToTray,
     confirmAsync,
     copyParachordLink,
     currentTrack,
@@ -125,6 +126,7 @@ const SettingsPage = React.memo(function SettingsPage(props) {
     scrobblingEnabled,
     setAuthPortInput,
     setAuthServerStatus,
+    setCloseToTray,
     setDiscordPresenceEnabled,
     setDiscordPresenceState,
     setExtensionInfoOpen,
@@ -148,6 +150,7 @@ const SettingsPage = React.memo(function SettingsPage(props) {
     setSkipExternalPrompt,
     setSkipUnplayablePrompt,
     setSkipUnsavedFriendWarning,
+    setTrayActive,
     setUiZoom,
     settingsTab,
     showConfirmDialog,
@@ -159,6 +162,8 @@ const SettingsPage = React.memo(function SettingsPage(props) {
     startNwayMigration,
     syncProviderConfig,
     themePref,
+    trayActive,
+    traySupported,
     uiZoom,
   } = props;
   // Which plug-ins follow Playback Quality, in its section's words (#1608).
@@ -821,6 +826,34 @@ const SettingsPage = React.memo(function SettingsPage(props) {
                         { value: '1.25', label: 'Larger (125%)' },
                         { value: '1.5', label: 'Largest (150%)' }
                       ]
+                    }))),
+                // System Tray Section (Linux only)
+                traySupported && React.createElement(SettingsSection, {
+                  title: 'System Tray',
+                  description: 'Control how Parachord behaves in the system tray',
+                },
+                  React.createElement(SettingRow, {
+                    label: 'Close to tray',
+                    hint: trayActive
+                      ? 'Keep Parachord running in the system tray when you close the window. Only works when a system tray is available (on GNOME, the AppIndicator extension). Use Quit from the menu or tray icon to exit.'
+                      : 'No system tray detected in this session. Close to tray only works when a system tray is available (on GNOME, install the AppIndicator extension). Closing the window will quit Parachord until one is running.',
+                  },
+                    React.createElement(Switch, {
+                      checked: Boolean(closeToTray),
+                      onToggle: async () => {
+                        const prev = closeToTray;
+                        const next = !prev;
+                        const trayBridge = window.electron?.tray;
+                        if (!trayBridge?.setCloseToTray) return;
+                        setCloseToTray(next);
+                        const result = await trayBridge.setCloseToTray(next).catch(() => null);
+                        if (result && typeof result.closeToTray === 'boolean') {
+                          setCloseToTray(result.closeToTray);
+                          if (typeof result.active === 'boolean') setTrayActive(result.active);
+                        } else {
+                          setCloseToTray(prev);
+                        }
+                      },
                     }))),
                 // Cache Management Section - refined card
                 React.createElement(SettingsSection, { title: 'Cache Management', description: 'Clear cached data to free up space or fix display issues' },
