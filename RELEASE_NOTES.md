@@ -56,6 +56,11 @@
 - **Plex plays the version from the album you picked.** When your library has a song on both a studio album and a live one, Parachord now uses the album to choose. Before, it played whichever copy Plex listed first. It comes with an update to the Plex plug-in, which installs itself.
 - **A Plex server that's off no longer holds up every song.** Parachord waits for it once, then skips it for 45 seconds before trying again. Before, it waited up to 6 seconds on each track, and could remember your songs as not being on Plex. It comes with the same update.
 
+## On Linux
+
+- **Parachord has a system tray icon.** Click it to show or hide the window, or right-click it for the song that's playing, Play or Pause, Next, Previous and Quit. Thanks to @theli-ua.
+- **Close the window and keep listening.** Turn on Close to tray in Settings › General and closing the window leaves Parachord playing in the tray. It needs a desktop with a system tray: on GNOME, that's the AppIndicator extension. Without one, closing the window quits as before.
+
 ---
 
 # Parachord v0.9.16
