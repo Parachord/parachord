@@ -333,6 +333,45 @@ function nextRepeatMode(mode) {
 const repeatModeFromLoop = (loop) => (loop === 'track' ? 'one' : loop === 'playlist' ? 'all' : 'off');
 const loopFromRepeatMode = (mode) => (mode === 'one' ? 'track' : mode === 'all' ? 'playlist' : 'none');
 
+// Duration in seconds, matching playbar.js (track.duration in seconds, falling
+// back to track.length in milliseconds when duration is absent/0).
+function trackDurationSeconds(track) {
+  if (!track) return 0;
+  if (typeof track.duration === 'number' && Number.isFinite(track.duration) && track.duration > 0) return track.duration;
+  if (typeof track.length === 'number' && Number.isFinite(track.length) && track.length > 0) return Math.round(track.length / 1000);
+  return 0;
+}
+
+// Resolve an inbound MPRIS seek control ({ action: 'seek', position } from
+// SetPosition or { action: 'seek-relative', delta } from Seek) against the
+// current track's position and duration (both in seconds).
+// Follows MPRIS 2.2 semantics:
+//   - SetPosition: ignore < 0 or > duration (when duration > 0); tolerates up
+//     to 1µs rounding from mpris:length microsecond conversion by clamping to
+//     knownDuration so an exact-end SetPosition(trackId, mpris:length) succeeds.
+//   - Seek: clamp below 0 to 0; seeking strictly beyond duration (> 0) acts
+//     like Next.
+function resolveMprisSeek(event, { position = 0, duration = 0 } = {}) {
+  if (!event || typeof event !== 'object') return null;
+  const knownDuration = typeof duration === 'number' && Number.isFinite(duration) && duration > 0 ? duration : 0;
+  if (event.action === 'seek') {
+    if (typeof event.position !== 'number' || !Number.isFinite(event.position) || event.position < 0) return null;
+    if (knownDuration > 0 && event.position > knownDuration) {
+      if (event.position - knownDuration <= 1e-6) return { type: 'seek', position: knownDuration };
+      return null;
+    }
+    return { type: 'seek', position: event.position };
+  }
+  if (event.action === 'seek-relative') {
+    if (typeof event.delta !== 'number' || !Number.isFinite(event.delta)) return null;
+    const base = typeof position === 'number' && Number.isFinite(position) && position >= 0 ? position : 0;
+    const target = base + event.delta;
+    if (knownDuration > 0 && target > knownDuration) return { type: 'next' };
+    return { type: 'seek', position: Math.max(0, target) };
+  }
+  return null;
+}
+
 // What the queue does when it moves. trigger: 'ended' (the track finished),
 // 'next' (Next, from anywhere) or 'unplayable' (a track that couldn't play
 // was skipped). Returns:
@@ -479,6 +518,8 @@ module.exports = {
   nextRepeatMode,
   repeatModeFromLoop,
   loopFromRepeatMode,
+  trackDurationSeconds,
+  resolveMprisSeek,
   advanceAction,
   leaveSessionTrigger,
   markOffLap,
