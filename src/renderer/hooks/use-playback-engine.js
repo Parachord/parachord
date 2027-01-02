@@ -43,7 +43,7 @@ const { isPlayableSource } = require('../lib/playable-source');
 const { knownSources } = require('../lib/known-sources');
 const { sourceSwitchMarker, switchFailedMessage, replayTrackForSwitch, heldTrackForSwitch } = require('../lib/source-switch');
 const { fallbackAfter, trackToHoldAfterFailure, staleSourceAttemptKey, recoveredStreamSource, staleStreamSourceMessage, OFFLINE_PLAY_MESSAGE, isDeviceOffline, unsupportedAudioMessage, dropSubsonicSecrets, playbackDurationSeconds, compareCandidateSources, playableSourceIds, previousAction, RADIO_SEED_PROBE_COUNT, noPlayableSimilarTracksMessage, hasPlayableSource, advanceAction, leaveSessionTrigger, repeatLap, pushPlayHistory, historyForReplacedTrack, isSameTrack, pendingStartAt, trackPositionKey } = require('../lib/playback-helpers');
-const { PRE_PLAY_STALL_TIMEOUT_MS, PLAY_START_FAILED_MESSAGE, unreachableStreamServerMessage, terminalSourceFailure, failedPlaySkips, liveReResolveIds, startsWithin } = require('../lib/play-failure');
+const { PRE_PLAY_STALL_TIMEOUT_MS, PLAY_START_FAILED_MESSAGE, unreachableStreamServerMessage, terminalSourceFailure, failedPlaySkips, liveReResolveIds, startsWithin, awaitAudibleStart } = require('../lib/play-failure');
 const { reconcileEnginePlayState, musicKitStatePlaying, musicKitWebHoldsTrack, playStartPending, restartPositionForResume, PLAY_START_PATIENCE_MS, nativeAppleMusicPlaying, spotifyPlayingTrack, EXTERNAL_RESUME_POLL_MS } = require('../lib/play-state');
 // The shared Widevine player (Shaka on audioRef's element; manifest + license
 // via the main-process bridge). Registered on window for resolvers/cleanup;
@@ -2549,12 +2549,29 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
         console.log(`🔊 Applied ${streamLabel} volume: ${volumeToApply}% -> ${effectiveVolume.toFixed(1)}%${isMutedRef.current ? ' [MUTED]' : ''}`);
         audioRef.current.currentTime = 0;
         // audio.play() can sit pending while Shaka waits on a license that
-        // will never come (a 4xx arrives as an error event, not a rejection).
-        // untilAudible rejects on that critical error so the catch below
-        // fails this source instead of leaving the spinner up.
+        // will never come (a 4xx arrives as an error event, not a rejection),
+        // or reject with AbortError when Shaka resets its MediaSource mid-start
+        // (MediaSourceEngine.reload_() during a codec switch after a refused
+        // rendition group or append failure) before resuming playback itself.
+        // Deferring AbortError to untilAudible lets Shaka finish the switch
+        // while critical errors, supersession, and stalls still settle promptly.
         const audible = window.__parachordWidevine.untilAudible();
         const started = audioRef.current.play();
-        await Promise.race([started, audible]);
+        try {
+          await awaitAudibleStart(started, audible, {
+            abortTimeoutMs: PRE_PLAY_STALL_TIMEOUT_MS,
+            isSuperseded: () => playbackGenerationRef.current !== thisGeneration
+          });
+        } catch (startErr) {
+          // Tear down this play's Widevine session before propagating so a
+          // slow Shaka recovery (e.g. after an AbortError stall timeout)
+          // cannot resume audio behind a failed UI. Token-gated so a stale
+          // failure can never cancel a newer play.
+          if (window.__parachordWidevine && widevinePlayToken != null && (!startErr || startErr.reason !== 'superseded')) {
+            await window.__parachordWidevine.stop({ token: widevinePlayToken }).catch(() => {});
+          }
+          throw startErr;
+        }
       };
 
       try {

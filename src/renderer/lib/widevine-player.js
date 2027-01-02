@@ -108,6 +108,9 @@ function bindElementEvents(audio) {
   audio.addEventListener('seeking', () => emitPlayerEvent('seek', { positionMs: Math.round((audio.currentTime || 0) * 1000) }));
   audio.addEventListener('pause', () => {
     if (audio.ended) return; // 'ended' carries its own boundary
+    // Shaka's MediaSourceEngine.reload_() calls audio.load() during a pre-start
+    // codec switch, firing 'pause' before any frame has played.
+    if (!trackSession || !trackSession.started) return;
     emitPlayerEvent('pause', { positionMs: Math.round((audio.currentTime || 0) * 1000) });
   });
   audio.addEventListener('playing', () => {
@@ -254,11 +257,14 @@ let pendingDenialLatch = null; // { family, playToken } | null
 // untilAudible(): resolves once the element is actually playing, rejects on a
 // CRITICAL Shaka error before that (a license 4xx arrives as an error event
 // after load(), and audio.play() can sit pending on a key that never comes).
-let audibleWaiters = [];
+const audibleWaiters = [];
 let pendingFatal = null;
-function clearAudible() {
+function clearAudible(reasonErr = null) {
   pendingFatal = null;
-  audibleWaiters = [];
+  const waiters = audibleWaiters.splice(0);
+  if (reasonErr) {
+    for (const w of waiters) w.reject(reasonErr);
+  }
 }
 function failAudible(err) {
   pendingFatal = err;
@@ -606,7 +612,7 @@ function playableVariants(tracks) {
 function claimPlayToken() {
   const mine = ++playToken;
   lastError = null;
-  clearAudible();
+  clearAudible(supersededError());
   // A stale denial latch from a previous play never attributes this play's
   // errors (the playToken check covers it); drop it so a fresh play starts
   // clean.
@@ -1007,7 +1013,7 @@ async function playPlugin(audio, { resolverId, manifestResult, relayLicense, pla
   const mine = typeof token === 'number' ? token : claimPlayToken();
   if (playToken !== mine) throw supersededError();
   lastError = null;
-  clearAudible();
+  clearAudible(supersededError());
   pendingDenialLatch = null;
   // A plugin play supersedes whatever was live (plugin or provider): the
   // previous play's router record dies here; the new one is taken below, the
@@ -1083,6 +1089,7 @@ async function stop({ token } = {}) {
   // Amazon, or a stop that lands after the next source set src).
   const owned = !!(trackSession || activeResolverId);
   playToken += 1; // every stop invalidates all in-flight plays, owned or not
+  clearAudible(supersededError());
   if (!owned) return { stopped: false, reason: 'not-owner' };
   emitPlayerEvent('stopped', {
     positionMs: audioElement && Number.isFinite(audioElement.currentTime) ? Math.round(audioElement.currentTime * 1000) : 0
@@ -1097,7 +1104,6 @@ async function stop({ token } = {}) {
   // Nothing is playing — the criteria state is stale either way, and a
   // truthful getState() diagnostic is worth the reset.
   criteriaNarrowed = false;
-  clearAudible();
   if (player) {
     try { await player.unload(); } catch { /* already unloaded */ }
     // Drop Shaka's element reference so a later unload cannot reach whatever

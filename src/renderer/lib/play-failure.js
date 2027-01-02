@@ -72,6 +72,48 @@ function startsWithin(playPromise, ms) {
   return Promise.race([started, stalled]).finally(() => clearTimeout(timer));
 }
 
+// Wait for a Widevine-backed media element's play() to start.
+//
+// Normally audio.play() resolves once playback begins, while audiblePromise
+// (widevine-player.untilAudible) rejects if a critical Shaka error arrives
+// before the first frame. When Shaka resets its MediaSource mid-start
+// (MediaSourceEngine.reload_() / allowMediaSourceRecoveries — e.g. switching
+// codecs after a VMP/plan license refusal or append failure), Shaka calls
+// audio.load() and schedules its own audio.play() on recovery/canplaythrough.
+// That load() rejects the caller's playPromise with AbortError moments before
+// Shaka resumes. Deferring AbortError to audiblePromise (bounded so a silently
+// stalled reload cannot hang trackLoading) lets Shaka finish switching while
+// non-AbortError rejections (e.g. NotAllowedError) and real teardowns fail
+// immediately.
+function awaitAudibleStart(
+  playPromise,
+  audiblePromise,
+  { abortTimeoutMs = PRE_PLAY_STALL_TIMEOUT_MS, isSuperseded = null } = {}
+) {
+  const audible = Promise.resolve(audiblePromise);
+  audible.catch(() => {});
+
+  let settled = false;
+  let abortTimer = null;
+  const started = Promise.resolve(playPromise).catch((err) => {
+    if (!err || err.name !== 'AbortError') throw err;
+    if (settled) return;
+    if (typeof isSuperseded === 'function' && isSuperseded()) throw err;
+    return new Promise((_, reject) => {
+      abortTimer = setTimeout(() => reject(err), abortTimeoutMs);
+    });
+  });
+  started.catch(() => {});
+
+  return Promise.race([started, audible]).finally(() => {
+    settled = true;
+    if (abortTimer !== null) {
+      clearTimeout(abortTimer);
+      abortTimer = null;
+    }
+  });
+}
+
 module.exports = {
   PLAY_FAILURE,
   PRE_PLAY_STALL_TIMEOUT_MS,
@@ -82,4 +124,5 @@ module.exports = {
   failedPlaySkips,
   liveReResolveIds,
   startsWithin,
+  awaitAudibleStart,
 };
