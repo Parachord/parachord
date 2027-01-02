@@ -1710,21 +1710,14 @@ describe('the quality handover keeps the buffer the load-time pick downloaded', 
   });
 });
 
-// A rendition-group refusal (VMP_VALIDATION_FAILED — the Linux dev-VMP shape)
-// is never the ENGINE's to answer: with more than one key session open Shaka
-// raises no error at all, drops the refused session, and once the survivors
-// have loaded its key-status handler restricts the variant whose key never
-// arrived; a restricted ACTIVE variant re-chooses through chooseVariantAndSwitch,
-// whose clearBuffer defaults to true — the refused rung's chunk is flushed and
-// the play continues on the rung whose key arrived (amazon-music.md "Buffer
-// handover"). The licence scheme handler therefore records nothing, clears
-// nothing, and re-picks nothing: an engine-side clear would run the tier
-// selection over the still-unfiltered roster (the group label is the
-// provider's dialect) and re-pick the SAME refused rung, and on an SD refusal
-// during an LD play (both opus) it would flush the good LD buffer — the
-// start-of-track stutter, once per launch. The plugin's refusal cache shapes
-// the NEXT track's manifest.
-describe('a rendition-group refusal is the player\'s to handle, never the engine\'s', () => {
+// A rendition-group refusal (VMP_VALIDATION_FAILED / UNVERIFIED request — the
+// Linux dev-VMP shape — or a plugin-signalled groupRefused refusal) latches
+// non-baseline families (flac, ec-3, …) in blockedFamilies with matching
+// lifetime ('playback-failed' for build-scoped VMP/UNVERIFIED refusals so
+// sign-out never clears them; 'license-denied' for account-scoped refusals)
+// without flushing Shaka's buffer mid-play. Baseline families ('opus'/'aac')
+// remain unlatched so an SD refusal cannot block the working LD opus rung.
+describe('a rendition-group refusal latches blockedFamilies with matching lifetime', () => {
   const refusal = { success: false, reason: 'playback-failed', licenseDenied: false, denialReason: 'VMP_VALIDATION_FAILED', error: 'UNVERIFIED request not eligible for HD content' };
   function fireRefusal(sh) {
     const handler = sh.schemeHandlers.get('parachord-license');
@@ -1734,24 +1727,121 @@ describe('a rendition-group refusal is the player\'s to handle, never the engine
     for (let i = 0; i < 6; i += 1) await new Promise((r) => setImmediate(r));
   }
 
-  test('a per-group refusal records no block, clears no buffer, and re-picks no rung', async () => {
+  test('VMP_VALIDATION_FAILED latches blockedFamilies as playback-failed (survives clearPlanBlocks)', async () => {
     const { sh, el, player } = load({ electron: makeElectron({ storeValues: { playback_quality: 'max', playback_abr: false } }) });
     await player.play(makeAudio(), { resolverId: 'amazonmusic', entity: { asin: 'B1' } });
     const p = sh.playerInstances[0];
-    expect(p.selected.codecs).toBe('flac'); // the locked max pick — the refused HD group's family
-    const selects = [];
-    const real = p.selectVariantTrack.bind(p);
-    p.selectVariantTrack = (t, clearBuffer) => { selects.push({ codecs: t.codecs, clearBuffer }); real(t); };
+    expect(p.selected.codecs).toBe('flac');
     el.bridge.relayLicense.mockResolvedValueOnce(refusal);
-    // The refusal still propagates (the CDM's update rejects) — but the engine
-    // adds nothing on top: the buffer flush is the player's own
-    // restriction-and-switch on the variant whose key never arrives, and the
-    // play stays on its rung until that switch takes it off.
     await expect(fireRefusal(sh)).rejects.toBeTruthy();
     await settle();
-    expect(selects).toEqual([]); // no engine clear, no re-pick of the refused rung
+    expect(player.getState().blockedFamilies).toEqual({ flac: 'playback-failed' });
+    player.clearPlanBlocks();
+    expect(player.getState().blockedFamilies).toEqual({ flac: 'playback-failed' });
+  });
+
+  test('groupRefused latches license-denied for CUSTOMER_NOT_ELIGIBLE (cleared on sign-out) and playback-failed for UNVERIFIED request', async () => {
+    const { sh, el, player } = load({ electron: makeElectron({ storeValues: { playback_quality: 'max', playback_abr: false } }) });
+    await player.play(makeAudio(), { resolverId: 'amazonmusic', entity: { asin: 'B1' } });
+    el.bridge.relayLicense.mockResolvedValueOnce({
+      success: false,
+      reason: 'playback-failed',
+      licenseDenied: false,
+      denialReason: 'CUSTOMER_NOT_ELIGIBLE',
+      groupRefused: true,
+      error: 'Amazon refused the license for this content (CUSTOMER_NOT_ELIGIBLE): customer is not eligible for HD content'
+    });
+    await expect(fireRefusal(sh)).rejects.toBeTruthy();
+    await settle();
+    expect(player.getState().blockedFamilies).toEqual({ flac: 'license-denied' });
+    player.clearPlanBlocks();
+    expect(player.getState().blockedFamilies).toEqual({});
+
+    el.bridge.relayLicense.mockResolvedValueOnce({
+      success: false,
+      reason: 'playback-failed',
+      licenseDenied: false,
+      denialReason: 'SOME_RENAMED_REASON',
+      groupRefused: true,
+      error: 'Amazon refused the license for this content (SOME_RENAMED_REASON): UNVERIFIED request not eligible for HD content'
+    });
+    await expect(fireRefusal(sh)).rejects.toBeTruthy();
+    await settle();
+    expect(player.getState().blockedFamilies).toEqual({ flac: 'playback-failed' });
+    player.clearPlanBlocks();
+    expect(player.getState().blockedFamilies).toEqual({ flac: 'playback-failed' });
+  });
+
+  test('no-downgrade: playback-failed is not overwritten by a later license-denied refusal', async () => {
+    const { sh, el, player } = load({ electron: makeElectron({ storeValues: { playback_quality: 'max', playback_abr: false } }) });
+    await player.play(makeAudio(), { resolverId: 'amazonmusic', entity: { asin: 'B1' } });
+    el.bridge.relayLicense.mockResolvedValueOnce(refusal);
+    await expect(fireRefusal(sh)).rejects.toBeTruthy();
+    await settle();
+    expect(player.getState().blockedFamilies).toEqual({ flac: 'playback-failed' });
+
+    el.bridge.relayLicense.mockResolvedValueOnce({
+      success: false,
+      reason: 'playback-failed',
+      licenseDenied: false,
+      denialReason: 'CUSTOMER_NOT_ELIGIBLE',
+      groupRefused: true,
+      error: 'Amazon refused the license for this content (CUSTOMER_NOT_ELIGIBLE): customer is not eligible for HD content'
+    });
+    await expect(fireRefusal(sh)).rejects.toBeTruthy();
+    await settle();
+    expect(player.getState().blockedFamilies).toEqual({ flac: 'playback-failed' });
+    player.clearPlanBlocks();
+    expect(player.getState().blockedFamilies).toEqual({ flac: 'playback-failed' });
+  });
+
+  test('pendingDenialLatch.blockReason flows through fallbackToNextBestFamily without downgrading playback-failed', async () => {
+    const { sh, el, player } = load({ electron: makeElectron({ storeValues: { playback_quality: 'max', playback_abr: false } }) });
+    await player.play(makeAudio(), { resolverId: 'amazonmusic', entity: { asin: 'B1' } });
+    const p = sh.playerInstances[0];
     expect(p.selected.codecs).toBe('flac');
-    expect(player.getState().blockedFamilies).toEqual({}); // a group refusal is not the #1262 family table's to answer
+    el.bridge.relayLicense.mockResolvedValueOnce(refusal);
+    await expect(fireRefusal(sh)).rejects.toBeTruthy();
+    const errorCb = p.listeners.find(([ev]) => ev === 'error')[1];
+    errorCb({ detail: { severity: 2, code: 6002, message: 'Shaka Error 6002' } });
+    await settle();
+    expect(player.getState().blockedFamilies).toEqual({ flac: 'playback-failed' });
+    player.clearPlanBlocks();
+    expect(player.getState().blockedFamilies).toEqual({ flac: 'playback-failed' });
+    expect(p.selected.codecs).toBe('opus');
+  });
+
+  test('baseline opus is never latched on VMP_VALIDATION_FAILED or groupRefused (SD refusal must not block working LD)', async () => {
+    const { sh, el, player } = load({ electron: makeElectron({ storeValues: { playback_quality: 'high', playback_abr: false } }) });
+    await player.play(makeAudio(), { resolverId: 'amazonmusic', entity: { asin: 'B1' } });
+    const p = sh.playerInstances[0];
+    expect(p.selected.codecs).toBe('opus');
+
+    el.bridge.relayLicense.mockResolvedValueOnce({
+      success: false,
+      reason: 'playback-failed',
+      licenseDenied: false,
+      denialReason: 'VMP_VALIDATION_FAILED',
+      groupRefused: true,
+      error: 'UNVERIFIED request not eligible for SD content'
+    });
+    await expect(fireRefusal(sh)).rejects.toBeTruthy();
+    const errorCb = p.listeners.find(([ev]) => ev === 'error')[1];
+    errorCb({ detail: { severity: 2, code: 6002, message: 'Shaka Error 6002' } });
+    await settle();
+    expect(player.getState().blockedFamilies).toEqual({});
+
+    el.bridge.relayLicense.mockResolvedValueOnce({
+      success: false,
+      reason: 'playback-failed',
+      licenseDenied: false,
+      denialReason: 'CUSTOMER_NOT_ELIGIBLE',
+      groupRefused: true,
+      error: 'Amazon refused the license for this content (CUSTOMER_NOT_ELIGIBLE): customer is not eligible for SD content'
+    });
+    await expect(fireRefusal(sh)).rejects.toBeTruthy();
+    await settle();
+    expect(player.getState().blockedFamilies).toEqual({});
   });
 });
 

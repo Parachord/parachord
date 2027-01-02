@@ -655,3 +655,307 @@ describe('the generation drop', () => {
     expect(ws.clear).not.toHaveBeenCalled(); // the drop alone — clear() is signOut's
   });
 });
+
+// ── CSRF harvest + mint capture + home queue release ────────────────────────
+
+describe('cold-start CSRF harvest, mint capture, and home queue release', () => {
+  const LIVE_CSRF = {
+    'csrf-token': 'tok-live-12345678901234567890',
+    'csrf-rnd': '123456789',
+    'csrf-ts': '1700000000000',
+    'x-amzn-device-id': 'DEV123'
+  };
+  const EXPECTED_HARVEST = {
+    csrfToken: LIVE_CSRF['csrf-token'],
+    csrfRnd: LIVE_CSRF['csrf-rnd'],
+    csrfTs: LIVE_CSRF['csrf-ts'],
+    deviceId: LIVE_CSRF['x-amzn-device-id']
+  };
+
+  function captureBridge(loadImpl) {
+    const ws = {
+      state: jest.fn().mockResolvedValue({
+        success: true,
+        url: 'https://music.amazon.com/',
+        signInUrl: null,
+        cookieNames: ['at-main', 'sess-at-main'],
+        generation: 0
+      }),
+      load: jest.fn(loadImpl),
+      pageFetch: jest.fn(),
+      fetch: jest.fn(),
+      signIn: jest.fn(),
+      clear: jest.fn().mockResolvedValue({ success: true })
+    };
+    global.window = { electron: { webSession: ws } };
+    return ws;
+  }
+
+  test('mintCsrfPageFlow captures only gql host with returnOnTimeout: true', async () => {
+    const ws = captureBridge(async (_id, url) => ({
+      success: true,
+      finalUrl: url,
+      loadTimedOut: true,
+      captures: [{ url: 'https://gql.music.amazon.com/', method: 'POST', headers: LIVE_CSRF, body: '{}', echo: false }]
+    }));
+    const p = plugin();
+    const headers = await p.mintCsrfPageFlow('the');
+    expect(headers).toEqual(EXPECTED_HARVEST);
+    expect(ws.load).toHaveBeenCalledWith(
+      'amazon-music',
+      'https://music.amazon.com/search/the/songs',
+      expect.objectContaining({
+        capture: expect.objectContaining({
+          urlPrefixes: ['https://gql.music.amazon.com/*'],
+          returnOnTimeout: true
+        })
+      })
+    );
+  });
+
+  test('page flows harvest live CSRF headers so a following mint skips ws.load', async () => {
+    const cases = [
+      ['specSearchPageFlow', (p) => p.specSearchPageFlow({ url: 'https://music.amazon.com/search/test/songs', searchText: 'test', specType: 'songs', parse: () => [], noun: 'songs' })],
+      ['topSongsPageFlow', (p) => p.topSongsPageFlow('B000ARTIST')],
+      ['lookupAlbumPageFlow', (p) => p.lookupAlbumPageFlow('B000ALBUM1')],
+      ['lookupPlaylistPageFlow', (p) => p.lookupPlaylistPageFlow('https://music.amazon.com/playlists/PL1', 'PL1')],
+      ['captureHomeTemplate', (p) => p.captureHomeTemplate()],
+      ['seeMorePageFlow', (p) => p.seeMorePageFlow('uri:///recommendations/music-home/music-home_playlistStrategy')]
+    ];
+    for (const [name, run] of cases) {
+      const ws = captureBridge(async (_id, url) => ({
+        success: true,
+        finalUrl: url,
+        captures: [{ url: 'https://gql.music.amazon.com/', method: 'POST', headers: LIVE_CSRF, body: '{}', echo: false }]
+      }));
+      const p = plugin();
+      await run(p).catch(() => {}); // structural parse failures after harvest are irrelevant
+      expect({ name, kept: p.keptCsrfHeaders() }).toEqual({ name, kept: EXPECTED_HARVEST });
+      const loadsAfterFlow = ws.load.mock.calls.length;
+      expect(await p.mintCsrfPageFlow('the')).toEqual(EXPECTED_HARVEST);
+      expect(ws.load.mock.calls.length).toBe(loadsAfterFlow);
+    }
+  });
+
+  test('wall redirect and off-origin redirect prevent keepCsrfHeaders from harvesting CSRF headers', async () => {
+    const wallCases = [
+      ['specSearchPageFlow (wall)', (p) => p.specSearchPageFlow({ url: 'https://music.amazon.com/search/test/songs', searchText: 'test', specType: 'songs', parse: () => [], noun: 'songs' }), 'https://www.amazon.com/ap/signin'],
+      ['lookupAlbumPageFlow (wall)', (p) => p.lookupAlbumPageFlow('B000ALBUM1'), 'https://www.amazon.com/ap/signin'],
+      ['lookupAlbumPageFlow (off-origin)', (p) => p.lookupAlbumPageFlow('B000ALBUM1'), 'https://example.com/albums/B000ALBUM1'],
+      ['lookupPlaylistPageFlow (wall)', (p) => p.lookupPlaylistPageFlow('https://music.amazon.com/playlists/PL1', 'PL1'), 'https://www.amazon.com/ap/signin'],
+      ['lookupPlaylistPageFlow (off-origin)', (p) => p.lookupPlaylistPageFlow('https://music.amazon.com/playlists/PL1', 'PL1'), 'https://example.com/playlists/PL1'],
+      ['captureHomeTemplate (wall)', (p) => p.captureHomeTemplate(), 'https://www.amazon.com/ap/signin'],
+      ['seeMorePageFlow (wall)', (p) => p.seeMorePageFlow('uri:///recommendations/music-home/music-home_playlistStrategy'), 'https://www.amazon.com/ap/signin']
+    ];
+    for (const [name, run, finalUrl] of wallCases) {
+      captureBridge(async () => ({
+        success: true,
+        finalUrl,
+        captures: [{ url: 'https://gql.music.amazon.com/', method: 'POST', headers: LIVE_CSRF, body: '{}', echo: false }]
+      }));
+      const p = plugin();
+      await expect(run(p)).rejects.toThrow();
+      expect({ name, kept: p.keptCsrfHeaders() }).toEqual({ name, kept: null });
+    }
+  });
+
+  test('warm-template musicHomePageFlow does not hold _pageFlowQueue during walkMusicHomePages', async () => {
+    const order = [];
+    let releaseWalk;
+    const walkGate = new Promise((resolve) => { releaseWalk = resolve; });
+    const ws = captureBridge(async (_id, url) => ({
+      success: true,
+      finalUrl: url,
+      captures: []
+    }));
+    ws.state.mockResolvedValue({
+      success: true,
+      url: 'https://music.amazon.com/music',
+      signInUrl: null,
+      cookieNames: ['at-main', 'sess-at-main'],
+      generation: 0
+    });
+    const p = plugin();
+    p._musicHomeTemplate = p.requireLib().makeSpecSearchTemplate({
+      url: 'https://gql.music.amazon.com/',
+      headers: LIVE_CSRF,
+      body: {
+        operationName: 'MusicHomePage',
+        variables: { firstLimit: 5 },
+        extensions: { persistedQuery: { version: 1, sha256Hash: 'abc123' } }
+      },
+      capturedAt: Date.now()
+    });
+    p.walkMusicHomePages = jest.fn(async () => {
+      order.push('walk-start');
+      await walkGate;
+      order.push('walk-end');
+      return { sections: [{ id: 'w1', title: 'W1', items: [] }], pages: 1 };
+    });
+
+    const recPromise = p.musicHomePageFlow();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(order).toEqual(['walk-start']);
+    expect(ws.load).not.toHaveBeenCalled();
+
+    // Foreground work must not block behind a warm-template walk.
+    let queuedRan = false;
+    await p.enqueuePageFlow(async () => {
+      queuedRan = true;
+      order.push('foreground-ran');
+    }, { lane: 'foreground' });
+    expect(queuedRan).toBe(true);
+    expect(order).toContain('foreground-ran');
+
+    releaseWalk();
+    expect(await recPromise).toEqual([{ id: 'w1', title: 'W1', items: [] }]);
+    expect(ws.load).not.toHaveBeenCalled();
+  });
+
+  test('warm-template musicHomePageFlow re-captures once when the warm walk fails (non-294, non-busy)', async () => {
+    const homeCapture = {
+      url: 'https://gql.music.amazon.com/',
+      method: 'POST',
+      headers: LIVE_CSRF,
+      body: JSON.stringify({
+        operationName: 'MusicHomePage',
+        variables: { firstLimit: 5 },
+        extensions: { persistedQuery: { version: 1, sha256Hash: 'freshHash' } },
+        query: 'query MusicHomePage { browse { sections { edges { node { id } } } } }'
+      }),
+      echo: false
+    };
+    const ws = captureBridge(async (_id, url) => ({
+      success: true,
+      finalUrl: url,
+      captures: [homeCapture]
+    }));
+    ws.state.mockResolvedValue({
+      success: true,
+      url: 'https://music.amazon.com/music',
+      signInUrl: null,
+      cookieNames: ['at-main', 'sess-at-main'],
+      generation: 0
+    });
+    const p = plugin();
+    const staleWarm = p.requireLib().makeSpecSearchTemplate({
+      url: 'https://gql.music.amazon.com/',
+      headers: LIVE_CSRF,
+      body: {
+        operationName: 'MusicHomePage',
+        variables: { firstLimit: 5 },
+        extensions: { persistedQuery: { version: 1, sha256Hash: 'oldHash' } }
+      },
+      capturedAt: Date.now()
+    });
+    p._musicHomeTemplate = staleWarm;
+    let walkCalls = 0;
+    p.walkMusicHomePages = jest.fn(async (tpl) => {
+      walkCalls += 1;
+      if (walkCalls === 1) {
+        expect(tpl).toBe(staleWarm);
+        throw new Error('rotated hash');
+      }
+      expect(tpl.body.extensions.persistedQuery.sha256Hash).toBe('freshHash');
+      return { sections: [{ id: 'r1', title: 'R1', items: [] }], pages: 1 };
+    });
+
+    expect(await p.musicHomePageFlow()).toEqual([{ id: 'r1', title: 'R1', items: [] }]);
+    expect(walkCalls).toBe(2);
+    expect(ws.load).toHaveBeenCalledTimes(1);
+    expect(p._musicHomeTemplate).not.toBe(staleWarm);
+  });
+
+  test('musicHomePageFlow releases _pageFlowQueue before walkMusicHomePages', async () => {
+    const order = [];
+    let releaseWalk;
+    const walkGate = new Promise((resolve) => { releaseWalk = resolve; });
+    const homeCapture = {
+      url: 'https://gql.music.amazon.com/',
+      method: 'POST',
+      headers: LIVE_CSRF,
+      body: JSON.stringify({
+        operationName: 'MusicHomePage',
+        variables: { firstLimit: 5 },
+        extensions: { persistedQuery: { version: 1, sha256Hash: 'abc123' } },
+        query: 'query MusicHomePage { browse { sections { edges { node { id } } } } }'
+      }),
+      echo: false
+    };
+    const ws = captureBridge(async (_id, url) => {
+      order.push('load:' + url);
+      if (String(url).includes('/search/')) {
+        return { success: true, finalUrl: url, captures: [{ url: 'https://gql.music.amazon.com/', method: 'POST', headers: LIVE_CSRF, body: '{}', echo: false }] };
+      }
+      return { success: true, finalUrl: url, captures: [homeCapture] };
+    });
+    const p = plugin();
+    p.walkMusicHomePages = jest.fn(async () => {
+      order.push('walk-start');
+      await walkGate;
+      order.push('walk-end');
+      return { sections: [{ id: 's1', title: 'S1', items: [] }], pages: 1 };
+    });
+
+    const recPromise = p.musicHomePageFlow();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(order).toEqual(['load:https://music.amazon.com/music', 'walk-start']);
+
+    // While walkMusicHomePages is blocked, enqueuePageFlow must NOT wait for it.
+    let queuedRan = false;
+    await p.enqueuePageFlow(async () => {
+      queuedRan = true;
+      order.push('foreground-ran');
+    }, { lane: 'foreground' });
+    expect(queuedRan).toBe(true);
+    expect(order).toContain('foreground-ran');
+
+    releaseWalk();
+    const sections = await recPromise;
+    expect(sections).toEqual([{ id: 's1', title: 'S1', items: [] }]);
+    expect(order[order.length - 1]).toBe('walk-end');
+    expect(ws.load).toHaveBeenCalledTimes(1);
+  });
+
+  test('HTTP 294 browse fallback in musicHomePageFlow re-enters enqueuePageFlow', async () => {
+    const homeCapture = (opName) => ({
+      url: 'https://gql.music.amazon.com/',
+      method: 'POST',
+      headers: LIVE_CSRF,
+      body: JSON.stringify({
+        operationName: opName,
+        variables: { firstLimit: 5 },
+        extensions: { persistedQuery: { version: 1, sha256Hash: 'abc123' } },
+        query: 'query ' + opName + ' { browse { sections { edges { node { id } } } } }'
+      }),
+      echo: false
+    });
+    captureBridge(async (_id, url) => ({
+      success: true,
+      finalUrl: url,
+      captures: [homeCapture(/\/music$/.test(String(url)) ? 'MusicHomePage' : 'BrowseHomePage')]
+    }));
+    const p = plugin();
+    const origEnqueue = p.enqueuePageFlow.bind(p);
+    const enqueueCalls = [];
+    p.enqueuePageFlow = jest.fn((fn, opts) => {
+      enqueueCalls.push(p._musicHomeVariant || 'music');
+      return origEnqueue(fn, opts);
+    });
+    let walkCalls = 0;
+    p.walkMusicHomePages = jest.fn(async () => {
+      walkCalls += 1;
+      if (walkCalls === 1) {
+        const err = new Error('refused');
+        err.status = 294;
+        throw err;
+      }
+      return { sections: [{ id: 'b1', title: 'B1', items: [] }], pages: 1 };
+    });
+
+    const sections = await p.musicHomePageFlow();
+    expect(sections).toEqual([{ id: 'b1', title: 'B1', items: [] }]);
+    expect(enqueueCalls).toEqual(['music', 'browse']);
+    expect(p._musicHomeVariant).toBe('browse');
+  });
+});

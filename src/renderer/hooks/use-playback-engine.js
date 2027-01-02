@@ -2487,17 +2487,22 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
           // The budget above: a hung fetch fails the play instead of leaving
           // trackLoading up forever.
           let budgetTimer = null;
-          const manifestResult = await Promise.race([
-            resolver.getPlaybackManifest({ ...trackOrSource }, pluginConfig),
-            new Promise((_resolve, reject) => {
-              budgetTimer = setTimeout(() => {
-                const err = new Error(`${streamLabel}: getPlaybackManifest timed out`);
-                err.reason = 'playback-failed';
-                reject(err);
-              }, PLUGIN_MANIFEST_BUDGET_MS);
-            })
-          ]);
-          clearTimeout(budgetTimer);
+          let manifestResult;
+          try {
+            manifestResult = await Promise.race([
+              resolver.getPlaybackManifest({ ...trackOrSource }, pluginConfig),
+              new Promise((_resolve, reject) => {
+                budgetTimer = setTimeout(() => {
+                  const err = new Error(`${streamLabel}: getPlaybackManifest timed out`);
+                  err.reason = 'playback-failed';
+                  err.budgetExpired = true;
+                  reject(err);
+                }, PLUGIN_MANIFEST_BUDGET_MS);
+              })
+            ]);
+          } finally {
+            clearTimeout(budgetTimer);
+          }
           // The manifest fetch can outlive its play: a newer handlePlay may
           // have started while it was in flight. The token claimed above is
           // this play's OWN, so an older play reaching playPlugin is refused
@@ -2641,20 +2646,27 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
             return;
           }
         } else {
-          // The DRM stream didn't start (a licence refused, a manifest past
-          // its budget, a load that failed). A plug-in with a plain stream
-          // for this track plays that instead (#1612); past the plan
-          // refusal and the sign-in prompt above, so never for a track the
-          // account can't play.
+          // The DRM stream didn't start (a licence refused, a load that
+          // failed). A plug-in with a plain stream for this track plays that
+          // instead (#1612); past the plan refusal and the sign-in prompt
+          // above, so never for a track the account can't play. Skip when the
+          // manifest budget expired (a timed-out manifest usually means
+          // WebSession is still busy, so calling getStreamUrl() would queue
+          // /my/purchases behind it and add 15+ s of dead air before falling
+          // back to another service).
           if (typeof resolver.getStreamUrl === 'function') {
-            console.warn(`🔐 ${streamLabel}: the DRM stream didn't start (${error && error.message}); trying its plain stream`);
-            await stopWidevineIfActive();
-            if (playbackGenerationRef.current !== thisGeneration) {
-              setTrackLoading(false);
-              return;
+            if (error && error.budgetExpired === true) {
+              console.warn(`🔐 ${streamLabel}: manifest timed out; skipping plain stream fallback`);
+            } else {
+              console.warn(`🔐 ${streamLabel}: the DRM stream didn't start (${error && error.message}); trying its plain stream`);
+              await stopWidevineIfActive();
+              if (playbackGenerationRef.current !== thisGeneration) {
+                setTrackLoading(false);
+                return;
+              }
+              drmFallback = true;
+              break widevinePath;
             }
-            drmFallback = true;
-            break widevinePath;
           }
           if (playFallbackSource(resolverId, streamLabel, error && error.message)) return;
           console.error(`❌ ${streamLabel} playback error:`, error);

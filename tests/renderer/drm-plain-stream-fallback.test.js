@@ -361,6 +361,69 @@ describe('handlePlay: failed Widevine play falls back to another playable source
     stoppedWithCouldntStart(e);
   });
 
+  test('budgetExpired skips plain stream fallback (getStreamUrl) and falls back to another source', async () => {
+    const timeoutErr = refusal('playback-failed', 'Amazon Music: getPlaybackManifest timed out');
+    timeoutErr.budgetExpired = true;
+    const plugin = drmPlugin({
+      manifest: async () => { throw timeoutErr; },
+      streamUrl: async () => STREAM,
+    });
+    const alt = altPlugin('spotify');
+    const e = engineWith({
+      resolvers: [plugin, alt], widevineIds: ['drmplug'],
+      current: null, position: 0, wasPlaying: false,
+    });
+    await e.handlePlay({ ...track, sources: { ...track.sources, spotify: altSource } });
+    await settle();
+    expect(plugin.getStreamUrl).not.toHaveBeenCalled();
+    expect(alt.play).toHaveBeenCalledTimes(1);
+    expect(e.showConfirmDialog).not.toHaveBeenCalled();
+    expect(committed(e.setCurrentTrack).pop()).toMatchObject({ id: 'bought', _activeResolver: 'spotify' });
+  });
+
+  test('PLUGIN_MANIFEST_BUDGET_MS timeout sets budgetExpired, skips getStreamUrl, and clears budgetTimer in finally', async () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    const clearTimeoutSpy = jest.spyOn(global, 'clearTimeout');
+    try {
+      const plugin = drmPlugin({
+        manifest: () => new Promise(() => {}),
+        streamUrl: async () => STREAM,
+      });
+      const alt = altPlugin('spotify');
+      const e = engineWith({
+        resolvers: [plugin, alt], widevineIds: ['drmplug'],
+        current: null, position: 0, wasPlaying: false,
+      });
+      const playPromise = e.handlePlay({ ...track, sources: { ...track.sources, spotify: altSource } });
+      await settle(2);
+      await jest.advanceTimersByTimeAsync(10000);
+      await playPromise;
+      await settle();
+      expect(plugin.getStreamUrl).not.toHaveBeenCalled();
+      expect(alt.play).toHaveBeenCalledTimes(1);
+      expect(committed(e.setCurrentTrack).pop()).toMatchObject({ id: 'bought', _activeResolver: 'spotify' });
+      expect(clearTimeoutSpy).toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('non-timeout playback-failed still tries plain stream fallback (getStreamUrl)', async () => {
+    const plugin = drmPlugin({
+      manifest: async () => { throw refusal('playback-failed', 'widevine failed'); },
+      streamUrl: async () => STREAM,
+    });
+    const alt = altPlugin('spotify');
+    const e = engineWith({
+      resolvers: [plugin, alt], widevineIds: ['drmplug'],
+      current: null, position: 0, wasPlaying: false,
+    });
+    await e.handlePlay({ ...track, sources: { ...track.sources, spotify: altSource } });
+    await settle();
+    expect(plugin.getStreamUrl).toHaveBeenCalledTimes(1);
+    expect(alt.play).not.toHaveBeenCalled();
+  });
+
   test('trackToHoldAfterFailure strips _fallbackExcluded so a manual retry asks all sources again', () => {
     const held = trackToHoldAfterFailure({
       ...track,

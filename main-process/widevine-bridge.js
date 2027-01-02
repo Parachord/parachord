@@ -330,6 +330,7 @@ function registerWidevineBridgeIpc({ ipcMain, isAllowedSender }) {
         reason: (error && error.reason) || 'playback-failed',
         licenseDenied: !!(error && error.licenseDenied),
         denialReason: (error && typeof error.denialReason === 'string') ? error.denialReason : null,
+        groupRefused: !!(error && error.groupRefused === true),
         error: String((error && error.message) || error)
       };
     }
@@ -337,10 +338,10 @@ function registerWidevineBridgeIpc({ ipcMain, isAllowedSender }) {
 
   // The paired answer to a widevine:plugin-license forward. The plugin's
   // thrown fields cross exactly as a provider relayLicense rejection's do:
-  // reason/licenseDenied/denialReason are load-bearing contract (the engine's
-  // refusal handlers and the #1262 family-failure latch key on them), and
-  // the license reply below carries them into the same Shaka error path the
-  // provider relays feed.
+  // reason/licenseDenied/denialReason/groupRefused are load-bearing contract
+  // (the engine's refusal handlers and the #1262 family-failure latch key on
+  // them), and the license reply below carries them into the same Shaka error
+  // path the provider relays feed.
   ipcMain.handle('widevine:plugin-license-answer', async (event, { requestId, ok, license, error } = {}) => {
     if (!senderOk(event)) return { success: false };
     const waiter = requestId != null ? pluginRelayWaiters.get(requestId) : null;
@@ -361,6 +362,7 @@ function registerWidevineBridgeIpc({ ipcMain, isAllowedSender }) {
       reason: err.reason || 'playback-failed',
       licenseDenied: !!err.licenseDenied,
       denialReason: typeof err.denialReason === 'string' ? err.denialReason : null,
+      groupRefused: !!err.groupRefused,
       error: String((err && err.message) || 'plugin license relay failed')
     });
     return { success: true };

@@ -189,15 +189,20 @@ function ensureLicenseScheme() {
       // the challenge bytes are opaque.
       const requestFamily = factsAtRequest && factsAtRequest.codec
         ? widevineCodecFamily(String(factsAtRequest.codec).split('.')[0]) : null;
-      // Eligibility refusals (CUSTOMER_NOT_ELIGIBLE — live-verified on a
-      // Prime plan for the HD KID group) are account-level facts: stop asking
-      // for the refused family. Family-keyed and codec-free (#1262): whatever
-      // family's KID was asked for is out, and the error this refusal causes
-      // is handed to the family-failure fallback (next-best re-selection)
-      // when it lands.
-      if (result && HD_CONTENT_DENIAL_STATUSES.has(result.denialReason) && requestFamily) {
-        blockedFamilies.set(requestFamily, 'license-denied');
-        pendingDenialLatch = { family: requestFamily, playToken };
+      // Per-group / eligibility refusals (CUSTOMER_NOT_ELIGIBLE on a Prime
+      // plan, VMP_VALIDATION_FAILED / UNVERIFIED request on a dev VMP build,
+      // or any plugin-flagged groupRefused) stop asking for the refused family.
+      // Build-scoped refusals latch as 'playback-failed' so sign-out does not
+      // clear them; account-scoped refusals latch as 'license-denied'.
+      // Baseline families ('opus', 'aac') are never latched — on Amazon
+      // manifests SD and LD share 'opus', so an SD refusal must never block
+      // the working LD tier for the whole process.
+      if (result && (result.groupRefused === true || HD_CONTENT_DENIAL_STATUSES.has(result.denialReason)) && requestFamily && !NEVER_BLOCKED_ON_APPEND_FAILURE.has(requestFamily)) {
+        const blockReason = licenseRefusalBlockReason(result);
+        if (blockedFamilies.get(requestFamily) !== 'playback-failed') {
+          blockedFamilies.set(requestFamily, blockReason);
+        }
+        pendingDenialLatch = { family: requestFamily, playToken, blockReason };
       }
       throw err;
     }
@@ -229,13 +234,18 @@ function ensureLicenseScheme() {
 // Whatever family fails, playableVariants drops it and the tier logic picks
 // the best remaining rung — the next-best thing, family-agnostic.
 const blockedFamilies = new Map(); // family -> 'license-denied' | 'playback-failed'
-const HD_CONTENT_DENIAL_STATUSES = new Set(['CUSTOMER_NOT_ELIGIBLE']);
+const HD_CONTENT_DENIAL_STATUSES = new Set(['CUSTOMER_NOT_ELIGIBLE', 'VMP_VALIDATION_FAILED']);
+function licenseRefusalBlockReason(result) {
+  if (result && result.denialReason === 'VMP_VALIDATION_FAILED') return 'playback-failed';
+  if (/(?:^|:\s*)UNVERIFIED request/i.test(String((result && result.error) || ''))) return 'playback-failed';
+  return 'license-denied';
+}
 // A license refusal latched moments ago (the family + the play it happened
-// in): the critical error the refusal causes is attributed to this family so
-// the family-failure fallback can re-select instead of failing the play.
-// Consumed by the error path; a stale one (the error never surfaced) is
-// simply overwritten by the next denial.
-let pendingDenialLatch = null; // { family, playToken } | null
+// in + its lifetime reason): the critical error the refusal causes is
+// attributed to this family so the family-failure fallback can re-select
+// instead of failing the play. Consumed by the error path; a stale one (the
+// error never surfaced) is simply overwritten by the next denial.
+let pendingDenialLatch = null; // { family, playToken, blockReason } | null
 
 // A refused rendition group's buffer is NOT the engine's to flush: Shaka
 // handles it itself (the vendored bundle's licence path, #1446 review). With
@@ -346,10 +356,11 @@ function fallbackToNextBestFamily(err) {
     const critical = (err && err.severity === 2) || (typeof code === 'number' && code >= 6000 && code < 7000);
     if (critical && pendingDenialLatch.playToken === playToken) {
       family = pendingDenialLatch.family;
-      reason = 'license-denied';
+      reason = pendingDenialLatch.blockReason || 'license-denied';
     }
     pendingDenialLatch = null;
   }
+  if (family && NEVER_BLOCKED_ON_APPEND_FAILURE.has(family)) return false;
   if (!family && APPEND_FAILURE_CODES.has(code)) {
     family = failingFamilyForError();
     if (NEVER_BLOCKED_ON_APPEND_FAILURE.has(family)) return false;
@@ -357,7 +368,9 @@ function fallbackToNextBestFamily(err) {
     reason = 'playback-failed';
   }
   if (!family || !reason) return false;
-  blockedFamilies.set(family, reason);
+  if (blockedFamilies.get(family) !== 'playback-failed') {
+    blockedFamilies.set(family, reason);
+  }
   // Is there a next best thing to switch to? Nothing left → the error must
   // propagate and the play fail honestly.
   const roster = player ? playableVariants(player.getVariantTracks()) : [];
