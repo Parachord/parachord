@@ -617,6 +617,55 @@ describe('stale teardowns (review round 2)', () => {
     await expect(pending).rejects.toMatchObject({ reason: 'playback-failed' });
   });
 
+  test('stop() and claimPlayToken() reject pending untilAudible waiters as superseded', async () => {
+    const { player } = load();
+    await player.play(makeAudio(), { resolverId: 'amazonmusic', entity: { asin: 'A' } });
+    const waitStop = player.untilAudible();
+    await player.stop();
+    await expect(waitStop).rejects.toMatchObject({ reason: 'superseded' });
+
+    await player.play(makeAudio(), { resolverId: 'amazonmusic', entity: { asin: 'B' } });
+    const waitClaim = player.untilAudible();
+    player.claimPlayToken();
+    await expect(waitClaim).rejects.toMatchObject({ reason: 'superseded' });
+  });
+
+  test('stale-token stop() and stale-token playPlugin() leave a live play\'s untilAudible intact', async () => {
+    const { player } = load();
+    const audio = makeAudio();
+    const first = await player.play(audio, { resolverId: 'amazonmusic', entity: { asin: 'A' } });
+    await player.play(audio, { resolverId: 'amazonmusic', entity: { asin: 'B' } });
+
+    const waitLive = player.untilAudible();
+    let settled = false;
+    waitLive.then(() => { settled = true; }, () => { settled = true; });
+
+    await expect(player.stop({ token: first.token })).resolves.toMatchObject({ stopped: false, reason: 'stale-teardown' });
+    await expect(player.playPlugin(audio, {
+      resolverId: 'amazonmusic',
+      manifestResult: { manifest: '<MPD/>', type: 'dash', drm: 'widevine' },
+      relayLicense: async () => 'TElDRU5TRQ==',
+      token: first.token
+    })).rejects.toMatchObject({ reason: 'superseded' });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    audio.fire('playing');
+    await expect(waitLive).resolves.toBeUndefined();
+  });
+
+  test('a pre-start pause event (Shaka MediaSource reload) does not emit pause telemetry', async () => {
+    const { player, el } = load();
+    const audio = makeAudio();
+    await player.play(audio, { resolverId: 'amazonmusic', entity: { asin: 'A' } });
+    el.playerEvents.length = 0;
+    audio.fire('pause');
+    expect(el.playerEvents.map(([, e]) => e.type)).toEqual([]);
+    audio.fire('playing');
+    audio.fire('pause');
+    expect(el.playerEvents.map(([, e]) => e.type)).toEqual(['play-started', 'pause']);
+  });
+
   test('clearPlanBlocks lets the next max-tier play select FLAC again', async () => {
     const { sh, el, player } = load({
       electron: makeElectron({ storeValues: { playback_quality: 'max', playback_abr: false } })

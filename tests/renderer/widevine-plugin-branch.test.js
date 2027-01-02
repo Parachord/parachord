@@ -406,4 +406,119 @@ describe('handlePlay on the real hook: the plugin branch, behaviourally', () => 
     expect(widevine.playPlugin).not.toHaveBeenCalled();
     expect(committedTrack(setCurrentTrack)).toMatchObject({ id: 't3' });
   });
+
+  test('an AbortError on audio.play() (Shaka MediaSource reload) defers to untilAudible and plays on recovery', async () => {
+    let resolveAudible;
+    const resolver = {
+      id: PLUGIN_RESOLVER_ID,
+      name: 'Plug',
+      capabilities: { resolve: true, widevine: true },
+      getPlaybackManifest: jest.fn(async () => ({ manifest: '<MPD/>', type: 'dash', drm: 'widevine' })),
+      relayLicense: jest.fn(async () => 'TElDRU5TRQ=='),
+      getStreamUrl: jest.fn(async () => null)
+    };
+    const { handlePlay, widevine, setCurrentTrack, audioEl, showToast } = widevineEngineWith(resolver);
+    widevine.untilAudible = () => new Promise((r) => { resolveAudible = r; });
+    audioEl.play.mockImplementationOnce(() => Promise.reject(
+      new DOMException('The play() request was interrupted by a new load request.', 'AbortError')
+    ));
+
+    const playing = handlePlay(track('t-abort-recover'));
+    // Let audio.play()'s AbortError settle into the deferred wait on untilAudible.
+    await flush();
+    expect(typeof resolveAudible).toBe('function');
+    expect(resolver.getStreamUrl).not.toHaveBeenCalled();
+    expect(widevine.stop).not.toHaveBeenCalled();
+
+    // Shaka's MediaSourceEngine.reload_() finishes and fires 'playing'.
+    resolveAudible();
+    await playing;
+
+    expect(committedTrack(setCurrentTrack)).toMatchObject({ id: 't-abort-recover' });
+    expect(resolver.getStreamUrl).not.toHaveBeenCalled();
+    expect(widevine.stop).not.toHaveBeenCalled();
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  test('a non-AbortError on audio.play() (e.g. NotAllowedError) still fails immediately without waiting on untilAudible', async () => {
+    const resolver = {
+      id: PLUGIN_RESOLVER_ID,
+      name: 'Plug',
+      capabilities: { resolve: true, widevine: true },
+      getPlaybackManifest: jest.fn(async () => ({ manifest: '<MPD/>', type: 'dash', drm: 'widevine' })),
+      relayLicense: jest.fn(async () => 'TElDRU5TRQ=='),
+      getStreamUrl: jest.fn(async () => null)
+    };
+    const { handlePlay, audioEl, showToast } = widevineEngineWith(resolver);
+    audioEl.play.mockImplementationOnce(() => Promise.reject(
+      new DOMException('play() blocked by autoplay policy', 'NotAllowedError')
+    ));
+
+    // untilAudible never resolves in the default stub; handlePlay returning
+    // proves NotAllowedError rejected immediately without deferring to it.
+    await handlePlay(track('t-not-allowed'));
+
+    expect(resolver.getStreamUrl).toHaveBeenCalledTimes(1);
+    expect(showToast).toHaveBeenCalledWith(
+      "Couldn't start playing. Check your connection and try again.", 'error', null, expect.anything(),
+    );
+  });
+
+  test('a stalled AbortError reload times out and tears down Widevine with its play token even without getStreamUrl', async () => {
+    jest.useFakeTimers();
+    try {
+      const resolver = {
+        id: PLUGIN_RESOLVER_ID,
+        name: 'Plug',
+        capabilities: { resolve: true, widevine: true },
+        getPlaybackManifest: jest.fn(async () => ({ manifest: '<MPD/>', type: 'dash', drm: 'widevine' })),
+        relayLicense: jest.fn(async () => 'TElDRU5TRQ==')
+      };
+      const { handlePlay, widevine, audioEl, showToast } = widevineEngineWith(resolver);
+      audioEl.play.mockImplementationOnce(() => Promise.reject(
+        new DOMException('The play() request was interrupted by a new load request.', 'AbortError')
+      ));
+
+      const playing = handlePlay(track('t-abort-stall'));
+      await jest.advanceTimersByTimeAsync(8000);
+      await playing;
+
+      expect(widevine.stop).toHaveBeenCalledWith({ token: 202 });
+      expect(showToast).toHaveBeenCalledWith(
+        "Couldn't start playing. Check your connection and try again.", 'error', null, expect.anything(),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('untilAudible rejecting as superseded while AbortError is deferred exits quietly without fallback or toast', async () => {
+    let rejectAudible;
+    const resolver = {
+      id: PLUGIN_RESOLVER_ID,
+      name: 'Plug',
+      capabilities: { resolve: true, widevine: true },
+      getPlaybackManifest: jest.fn(async () => ({ manifest: '<MPD/>', type: 'dash', drm: 'widevine' })),
+      relayLicense: jest.fn(async () => 'TElDRU5TRQ=='),
+      getStreamUrl: jest.fn(async () => null)
+    };
+    const { handlePlay, widevine, audioEl, showToast } = widevineEngineWith(resolver);
+    widevine.untilAudible = () => new Promise((_, rej) => { rejectAudible = rej; });
+    audioEl.play.mockImplementationOnce(() => Promise.reject(
+      new DOMException('The play() request was interrupted by a new load request.', 'AbortError')
+    ));
+
+    const playing = handlePlay(track('t-abort-superseded'));
+    await flush();
+    expect(typeof rejectAudible).toBe('function');
+
+    const sup = new Error('widevine: play superseded');
+    sup.reason = 'superseded';
+    rejectAudible(sup);
+    await playing;
+
+    expect(resolver.getStreamUrl).not.toHaveBeenCalled();
+    expect(widevine.stop).not.toHaveBeenCalled();
+    expect(showToast).not.toHaveBeenCalled();
+  });
 });
