@@ -369,6 +369,34 @@ describe('getRecommendations (the music-home walk)', () => {
     expect(resolver._musicHomeTemplate).toBeFalsy();
   });
 
+  test('a walk staying busy past 12s aborts backoff, preserves the template, and defers to the page flow', async () => {
+    const ws = amazonRecommendationsMock({
+      homePage: () => { throw new Error('should use replay mock'); }
+    });
+    ws.pageFetch.mockResolvedValue({ success: false, error: 'busy' });
+    const resolver = instantiateAmazonPlugin(axe);
+    const tpl = resolver.lib.makeSpecSearchTemplate({
+      url: 'https://gql.music.amazon.com/',
+      headers: { 'csrf-token': 't', 'csrf-ts': '1' },
+      body: JSON.parse(amazonMusicHomeCapture().body),
+      capturedAt: Date.now()
+    });
+    resolver._musicHomeTemplate = tpl;
+    jest.useFakeTimers();
+    try {
+      const pending = resolver.tryMusicHomeWalk();
+      const expectation = expect(pending).resolves.toBeNull();
+      await jest.advanceTimersByTimeAsync(12000);
+      await expectation;
+      const callsAtAbort = ws.pageFetch.mock.calls.length;
+      await jest.advanceTimersByTimeAsync(5000);
+      expect(ws.pageFetch.mock.calls.length).toBe(callsAtAbort);
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(resolver._musicHomeTemplate).toBe(tpl);
+  });
+
   test('a wall on the warm view is a fast-path MISS (never a throw): the page flow runs and its after-load re-check throws not-signed-in', async () => {
     // The M5 rule (the spec-search fast path's lesson): the view keeps
     // whatever URL its last navigation left behind, so a token-refresh

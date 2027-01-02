@@ -111,7 +111,7 @@ describe('widevine bridge relay gating', () => {
       getManifest: async () => ({ manifest: '<MPD/>' }),
       relayLicense: async () => {
         const e = new Error('Amazon refused the license for this content (CUSTOMER_NOT_ELIGIBLE): not eligible');
-        e.reason = 'playback-failed'; e.licenseDenied = false; e.denialReason = 'CUSTOMER_NOT_ELIGIBLE';
+        e.reason = 'playback-failed'; e.licenseDenied = false; e.denialReason = 'CUSTOMER_NOT_ELIGIBLE'; e.groupRefused = true;
         throw e;
       }
     });
@@ -120,6 +120,7 @@ describe('widevine bridge relay gating', () => {
     expect(reply.success).toBe(false);
     expect(reply.licenseDenied).toBe(false);
     expect(reply.denialReason).toBe('CUSTOMER_NOT_ELIGIBLE');
+    expect(reply.groupRefused).toBe(true);
   });
 });
 

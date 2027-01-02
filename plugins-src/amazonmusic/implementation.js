@@ -2145,9 +2145,10 @@ module.exports = {
     // provider's did.
     const MUSIC_AGENT_SDK = 'Vinyl/2.0';
     const MUSIC_AGENT_CLIENT = 'GreenHornet_Web/1.0.1458';
-    // The mint page flow's capture lens (the old host mint's): the gql host
-    // always carries the csrf triplet, the api hosts carry it too.
-    const MINT_CAPTURE_URL_PREFIXES = ['https://gql.music.amazon.com/*', 'https://music.amazon.com/api/*', 'https://music.amazon.com/*/api/*'];
+    // The mint page flow's capture lens: only the gql host (it always carries
+    // the csrf triplet, and capturing /api/* adds dozens of noisy responses
+    // that repeatedly reset quietMs).
+    const MINT_CAPTURE_URL_PREFIXES = [GQL_URL + '*'];
     // The benign mint query before the plugin has seen a search of its own
     // (the old host mint's default).
     const MINT_BENIGN_QUERY = 'the';
@@ -3477,6 +3478,7 @@ module.exports = {
       console.warn('[Amazon] search blocked: ' + load.finalUrl);
       throw lib.notReady('not-signed-in', 'Choose an Amazon Music profile');
     }
+    this.keepCsrfHeaders(load.captures);
     // The entries must have their headers — the host pairs bodies with
     // headers by request id (onBeforeSendHeaders fires milliseconds after
     // onBeforeRequest), and ALL header-complete bodies go to the matcher:
@@ -4888,6 +4890,7 @@ module.exports = {
       // the redacted tail cannot trip it, and the summary's " - " cut can drop
       // the very sentence that says build.
       const groupLabel = lib.amazonGroupLabelFromDenial(message);
+      let groupRefused = false;
       if (groupLabel) {
         // The scope decides WHETHER the label is recorded at all: an
         // unrecognized reason (amazonGroupRefusalScope → null) records
@@ -4900,6 +4903,7 @@ module.exports = {
         // overwriting would quietly hand the entry back to sign-out and let
         // the refused group walk into every later manifest again.
         if (scope) {
+          groupRefused = true;
           if (!this._refusedGroups) this._refusedGroups = new Map();
           if (this._refusedGroups.get(groupLabel) !== 'build-refused') {
             this._refusedGroups.set(groupLabel, scope);
@@ -4912,9 +4916,10 @@ module.exports = {
       err.reason = 'playback-failed';
       err.licenseDenied = false;
       err.denialReason = denialReason;
+      err.groupRefused = groupRefused;
       // Provider-local diagnostics (the test ring reads it). The bridge
-      // forwards only reason/licenseDenied/denialReason/message — the engine
-      // never reads provider dialect, so do not widen the bridge for this.
+      // forwards reason/licenseDenied/denialReason/groupRefused/message —
+      // never the provider-dialect groupLabel.
       err.groupLabel = groupLabel;
       console.warn('[Amazon dmls] license denied (' + (denialReason || 'unknown') + ')' + (message ? ': ' + message : '')
         + (groupLabel ? ' — rendition group ' + groupLabel + ' is out of this session\'s manifests' : ''));
@@ -5116,7 +5121,8 @@ module.exports = {
       capture: {
         urlPrefixes: lib.MINT_CAPTURE_URL_PREFIXES,
         quietMs: lib.PAGE_CAPTURE_QUIET_MS,
-        budgetMs: lib.PAGE_CAPTURE_BUDGET_MS
+        budgetMs: lib.PAGE_CAPTURE_BUDGET_MS,
+        returnOnTimeout: true
       }
     });
     if (!load || !load.success) {
@@ -6129,6 +6135,7 @@ module.exports = {
       console.warn('[Amazon] top tracks blocked: ' + load.finalUrl);
       throw lib.notReady('not-signed-in', 'Choose an Amazon Music profile');
     }
+    this.keepCsrfHeaders(load.captures);
     const captured = (load.captures || []).filter(r => r.headers && !r.echo);
     let entry = null;
     let request = null;
@@ -6247,6 +6254,7 @@ module.exports = {
     if (!lib.isAmazonMusicPage(load.finalUrl)) {
       throw lib.notReady('not-ready', 'Amazon album page left music.amazon.com before replay');
     }
+    this.keepCsrfHeaders(load.captures);
     // The entries must have their headers — the host pairs bodies with headers
     // by request id — and every candidate is deduped by operationName +
     // variables (a same-burst sibling like AlbumSeo fires alongside the
@@ -6619,6 +6627,7 @@ module.exports = {
     if (!lib.isAmazonMusicPage(load.finalUrl)) {
       throw lib.notReady('not-ready', 'Amazon playlist page left music.amazon.com before replay');
     }
+    this.keepCsrfHeaders(load.captures);
     const captured = (load.captures || []).filter(r => r.headers);
     const isOurs = (r) => !!lib.amazonPlaylistDetailRequest([r.body], playlistId);
     const entry = captured.find(r => !r.echo && isOurs(r)) || captured.find(isOurs);
@@ -6922,25 +6931,11 @@ module.exports = {
       if (fast) {
         sections = fast.sections;
       } else {
-        // The queued page flow (the M5 pattern): the load and the walk's
-        // replays after the mint run inside the same queued job — a whole
-        // multi-page walk must never interleave another flow's navigation.
-        // The BACKGROUND lane of the per-instance two-lane page-flow queue
-        // (#1423's semantics, the playlist layer's lane split): the home
-        // refresh is speculative work the Recommendations page asked for,
-        // while a playlist the user opened from it (lookupPlaylistFlow, the
-        // foreground lane) goes ahead of this whole job — the exact case
-        // #1423 fixed on the host: an opened playlist waited behind a
-        // two-page home refresh.
-        const run = this.enqueuePageFlow(async () => {
-          // The page flow that ran while this one waited may have
-          // refreshed the template — one refresh heals every walk queued
-          // behind it.
-          const warmed = await this.tryMusicHomeWalk();
-          if (warmed) return warmed.sections;
-          return this.musicHomePageFlow();
-        });
-        sections = await run;
+        // musicHomePageFlow enqueues only the ws.load + template capture on
+        // the background lane and runs the multi-page GQL walk outside the
+        // queue so foreground flows (mintCsrfPageFlow, lookupPlaylistPageFlow)
+        // never wait behind pagination.
+        sections = await this.musicHomePageFlow();
       }
       // Outside the queue (the job above has completed): the home page
       // rotates its sections per load and often does not render the
@@ -7077,25 +7072,36 @@ module.exports = {
       console.warn('[Amazon] home recommendations replay blocked: ' + href + '; the page flow will navigate it off');
       return null;
     }
+    const aborted = { value: false, waitingOnBusy: false };
     let timer = null;
     try {
       // The whole walk is bounded by RECOMMENDATIONS_WALK_TIMEOUT_MS (the
       // same 12s as one replay — the host's pageFetch timeout): one slow
       // page must not stretch a walk of four into a minute. A late rejection
-      // after the race lost must not be unhandled (the walk keeps running in
-      // the background until its own page answers).
-      const walking = this.walkMusicHomePages(template);
+      // after the race lost must not be unhandled; setting aborted.value
+      // stops any further busy-backoff sleeps immediately.
+      const walking = this.walkMusicHomePages(template, {
+        maxBusyMs: lib.RECOMMENDATIONS_WALK_TIMEOUT_MS,
+        aborted
+      });
       walking.catch(() => {});
       const walked = await Promise.race([
         walking,
         new Promise((resolve) => {
-          timer = setTimeout(() => resolve({ timeout: true }), lib.RECOMMENDATIONS_WALK_TIMEOUT_MS);
+          timer = setTimeout(() => {
+            aborted.value = true;
+            resolve({ timeout: true });
+          }, lib.RECOMMENDATIONS_WALK_TIMEOUT_MS);
           if (typeof timer.unref === 'function') timer.unref();
         })
       ]);
       if (walked && walked.timeout) {
-        console.warn('[Amazon] home recommendations walk exceeded ' + lib.RECOMMENDATIONS_WALK_TIMEOUT_MS + 'ms; the page flow will re-capture');
-        if (this._musicHomeTemplate === template) this._musicHomeTemplate = null;
+        if (aborted.waitingOnBusy) {
+          console.warn('[Amazon] home recommendations walk stayed busy past ' + lib.RECOMMENDATIONS_WALK_TIMEOUT_MS + 'ms; keeping template and deferring to the page flow');
+        } else {
+          console.warn('[Amazon] home recommendations walk exceeded ' + lib.RECOMMENDATIONS_WALK_TIMEOUT_MS + 'ms; the page flow will re-capture');
+          if (this._musicHomeTemplate === template) this._musicHomeTemplate = null;
+        }
         return null;
       }
       console.log('[Amazon] home recommendations walk returning ' + walked.sections.length + ' sections over ' + walked.pages + ' page(s)');
@@ -7124,8 +7130,14 @@ module.exports = {
   // plain Errors for a replay failure and for a non-envelope response — the
   // callers decide which of those is a drop-the-template miss and which is
   // structural.
-  walkMusicHomePages: async function (template) {
+  walkMusicHomePages: async function (template, { maxBusyMs, aborted = null } = {}) {
     const lib = this.requireLib();
+    const busyBudgetMs = typeof maxBusyMs === 'number' ? maxBusyMs : lib.PLAYLIST_BUSY_BACKOFF_MAX_MS;
+    const makeBusyError = () => {
+      const err = new Error('busy');
+      err.busy = true;
+      return err;
+    };
     const pages = [];
     let cursor = null;
     for (let i = 0; i < lib.MUSIC_HOME_MAX_PAGES; i++) {
@@ -7139,6 +7151,7 @@ module.exports = {
       // transient, not a failed walk: the same bounded backoff the other
       // replay flows carry rides it out (the M7 pattern).
       for (let attempt = 0; ; attempt++) {
+        if (aborted && aborted.value) throw makeBusyError();
         try {
           outcome = await this.replayGql(template, body);
         } catch (error) {
@@ -7146,9 +7159,15 @@ module.exports = {
           // mid-replay — is the same as an error envelope.
           outcome = { error: (error && error.message) || String(error) };
         }
-        if (outcome.error !== 'busy') break;
+        if (outcome.error !== 'busy') {
+          if (aborted) aborted.waitingOnBusy = false;
+          break;
+        }
+        if (aborted) aborted.waitingOnBusy = true;
+        if (aborted && aborted.value) throw makeBusyError();
         const wait = attempt < 3 ? 400 : 1000;
-        if (attempt >= 3 && (attempt - 3 + 1) * 1000 > 12000) break;
+        const waited = attempt < 3 ? (attempt + 1) * 400 : 1200 + (attempt - 2) * 1000;
+        if (waited > busyBudgetMs) break;
         await new Promise((resolve) => setTimeout(resolve, wait));
       }
       if (outcome.error) {
@@ -7167,41 +7186,85 @@ module.exports = {
   },
 
   // The page flow over the session's home (AMAZON_HOMES): the music tab, or
-  // the full home once the music tab was refused this session. A refusal
-  // (HTTP 294 — a Prime account's music tab is refused while its full home
-  // answers 200 in the same envelope, #1328) switches and runs the flow once
-  // more on the full home. The switch lasts the session (the session
-  // generation change forgets it); a failure that isn't a 294 never switches.
-  // The cost is one refused music-tab load per session for such an account.
+  // the full home once the music tab was refused this session. Only the
+  // ws.load + template capture runs inside enqueuePageFlow so foreground flows
+  // (mintCsrfPageFlow, lookupPlaylistPageFlow) do not wait behind multi-page
+  // GQL pagination. A refusal (HTTP 294 — a Prime account's music tab is
+  // refused while its full home answers 200 in the same envelope, #1328)
+  // switches to browse, clears the template, re-enters enqueuePageFlow for the
+  // browse ws.load, and walks the browse template outside the queue. The
+  // switch lasts the session (the session generation change forgets it); a
+  // failure that isn't a 294 never switches.
   musicHomePageFlow: async function () {
     const lib = this.requireLib();
-    try {
-      return await this.homePageFlow();
-    } catch (error) {
-      if (error && error.homeRefused && this._musicHomeVariant !== 'browse') {
-        console.log('[Amazon] music home refused (HTTP ' + lib.HOME_REFUSED_STATUS + '); reading the full home for this session');
-        this._musicHomeVariant = 'browse';
-        this._musicHomeTemplate = null;
-        return this.homePageFlow();
+    const expectedOpName = () => lib.AMAZON_HOMES[this._musicHomeVariant === 'browse' ? 'browse' : 'music'].operationName;
+    const walkOutsideQueue = async (template, fromWarm) => {
+      try {
+        const walked = await this.walkMusicHomePages(template);
+        console.log('[Amazon] home recommendations page flow returning ' + walked.sections.length + ' sections over ' + walked.pages + ' page(s)');
+        return walked.sections;
+      } catch (error) {
+        console.warn('[Amazon] home recommendations walk failed after ' + (fromWarm ? 'a warm template' : 'a fresh capture') + ': ' + ((error && error.message) || error));
+        const err = lib.notReady('not-ready', 'Amazon home recommendations response was not the expected shape');
+        if (error && error.status === lib.HOME_REFUSED_STATUS) err.homeRefused = true;
+        if (error && error.busy) err.busy = true;
+        throw err;
       }
-      throw error;
-    }
+    };
+    const warmCanReplay = async (template) => {
+      const state = await this.sessionState();
+      if (!state) return false;
+      if (this._musicHomeTemplate !== template) return false;
+      const href = state.url;
+      if (!href || !lib.isAmazonMusicPage(href)) return false;
+      if (lib.pageBlocksPlayback(href)) return false;
+      return true;
+    };
+    const walkWithFallback = async (template, fromWarm) => {
+      if (fromWarm && !(await warmCanReplay(template))) {
+        const freshTemplate = await this.enqueuePageFlow(() => this.captureHomeTemplate());
+        return walkWithFallback(freshTemplate, false);
+      }
+      try {
+        return await walkOutsideQueue(template, fromWarm);
+      } catch (error) {
+        if (error && error.homeRefused && this._musicHomeVariant !== 'browse') {
+          console.log('[Amazon] music home refused (HTTP ' + lib.HOME_REFUSED_STATUS + '); reading the full home for this session');
+          this._musicHomeVariant = 'browse';
+          this._musicHomeTemplate = null;
+          const browseTemplate = await this.enqueuePageFlow(() => this.captureHomeTemplate());
+          return walkOutsideQueue(browseTemplate, false);
+        }
+        if (fromWarm && !(error && error.busy)) {
+          if (this._musicHomeTemplate === template) this._musicHomeTemplate = null;
+          const freshTemplate = await this.enqueuePageFlow(() => this.captureHomeTemplate());
+          return walkWithFallback(freshTemplate, false);
+        }
+        throw error;
+      }
+    };
+    const first = await this.enqueuePageFlow(async () => {
+      // Only check whether a fresh template for the active variant already
+      // exists, or capture one via ws.load — never walk inside the queue so
+      // foreground flows (mintCsrfPageFlow, lookupPlaylistPageFlow) do not
+      // wait behind multi-page GQL pagination or busy backoff.
+      const existing = this._musicHomeTemplate;
+      const matchesVariant = existing && existing.body && existing.body.operationName === expectedOpName();
+      if (matchesVariant && lib.specTemplateIsFresh(existing, Date.now())) {
+        return { template: existing, fromWarm: true };
+      }
+      return { template: await this.captureHomeTemplate(), fromWarm: false };
+    });
+    return walkWithFallback(first.template, first.fromWarm);
   },
 
-  // The queued page flow behind getRecommendations (the BACKGROUND lane of
-  // the plugin's two-lane page-flow queue — see getRecommendations): load the
-  // home page through the bridge with the capture window inside the load,
-  // capture its own MusicHomePage (or BrowseHomePage) request, mint the
-  // template, replay verbatim, parse pure. The mint prefers the capture with
-  // the FRESHEST
-  // csrf-ts among the page's OWN requests: the home request's variables are
-  // constant, so our own concurrent template replay echoes into the capture
-  // byte-identical to a fresh request (unlike the spec search, where
-  // variables.searchText distinguishes them) and its session-aged headers
-  // must not be re-certified as fresh — an echo never mints (the M5/M6 echo
-  // rule), and among the page's own captures a re-render's newest headers
-  // ride the freshest csrf-ts.
-  homePageFlow: async function () {
+  // The queued capture step behind getRecommendations (the BACKGROUND lane of
+  // the plugin's two-lane page-flow queue): load the home page through the
+  // bridge with the capture window inside the load, harvest live CSRF headers,
+  // capture its own MusicHomePage (or BrowseHomePage) request, and mint the
+  // template. The mint prefers the capture with the FRESHEST csrf-ts among
+  // the page's OWN requests — an echo is our replay traffic and never mints.
+  captureHomeTemplate: async function () {
     const lib = this.requireLib();
     const ws = this.hostBridge('webSession');
     if (!ws) throw lib.notReady('not-ready', 'Amazon webSession bridge not available');
@@ -7226,6 +7289,7 @@ module.exports = {
       console.warn('[Amazon] home recommendations blocked: ' + load.finalUrl);
       throw lib.notReady('not-signed-in', 'Choose an Amazon Music profile');
     }
+    this.keepCsrfHeaders(load.captures);
     // The entries must have their headers (the host pairs bodies with headers
     // by request id) and must be the page's OWN — an echo is our replay
     // traffic and never mints.
@@ -7252,18 +7316,7 @@ module.exports = {
     const template = lib.makeSpecSearchTemplate({ url: entry.url, headers: entry.headers, body: request, capturedAt: Date.now() });
     if (!template) throw lib.notReady('not-ready', 'Amazon home page capture could not build a template');
     this._musicHomeTemplate = template;
-    // The minted template carries the page's own firstLimit-5 variables — the
-    // walk replays it with the bumped firstLimit and the cursor pages.
-    try {
-      const walked = await this.walkMusicHomePages(template);
-      console.log('[Amazon] home recommendations page flow returning ' + walked.sections.length + ' sections over ' + walked.pages + ' page(s)');
-      return walked.sections;
-    } catch (error) {
-      console.warn('[Amazon] home recommendations walk failed after a fresh capture: ' + ((error && error.message) || error));
-      const err = lib.notReady('not-ready', 'Amazon home recommendations response was not the expected shape');
-      if (error && error.status === lib.HOME_REFUSED_STATUS) err.homeRefused = true;
-      throw err;
-    }
+    return template;
   },
 
   // The home page rotates its sections per load (live-observed 2026-11: four
@@ -7509,6 +7562,7 @@ module.exports = {
       console.warn('[Amazon] see-more blocked: ' + load.finalUrl);
       throw lib.notReady('not-signed-in', 'Choose an Amazon Music profile');
     }
+    this.keepCsrfHeaders(load.captures);
     // The page's OWN requests only (an echo never mints), and only this
     // section's, preferring the freshest csrf-ts (a re-render fires the op
     // again with fresher headers). The id guard is stricter than the host's

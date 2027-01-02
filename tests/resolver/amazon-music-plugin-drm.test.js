@@ -570,8 +570,10 @@ describe('the session-context mint', () => {
     const resolver = instantiateAmazonPlugin(axe);
     // The search's own page flow runs first (it fails structurally on this
     // mock's mint-shaped captures — irrelevant here: the query is recorded
-    // before the runner). The MINT is the load after it.
+    // before the runner). Drop the harvested CSRF headers so the mint has to
+    // load its own page and we can inspect its benign query URL.
     await resolver.search({ title: 'Around the World', artist: 'Daft Punk' }, {}).catch(() => {});
+    resolver._csrfHarvest = null;
     await resolver.getPlaybackManifest(drmTrack(), {});
     // The songs query the search built — already in the user's Amazon history.
     expect(warm.loads.length).toBeGreaterThan(1);
@@ -598,6 +600,9 @@ describe('the session-context mint', () => {
       if (!seenFirst) {
         seenFirst = true; // the RUNNING job: never interrupted
         await firstLoad;
+        // Return no captures from the running album load so it does not
+        // harvest CSRF headers — the queued mint must still load its own page.
+        return { success: true, finalUrl: url, captures: [] };
       }
       // Mint-shaped captures answer every load — enough for the mint; the
       // album flows fail structurally on them (irrelevant here: the load
@@ -1714,12 +1719,12 @@ describe('the rendition-group refusal cache (the per-track re-request and the st
     const first = await resolver.getPlaybackManifest(drmTrack(), {});
     expect(first.protectionSets.map((s) => s.groupLabel)).toEqual(['SD', 'LD', 'HD']);
 
-    // The live Linux dev-VMP shape: two refusals per play, ~1.4s in, for the
+    // Live Linux dev-VMP shape: two refusals per play, ~1.4s in, for the
     // SD and HD groups, while LD keys fine and is what plays.
     drmMock({ dmls: [licenseDenial('VMP_VALIDATION_FAILED', 'UNVERIFIED request not eligible for SD content (EligibilityException VMP_VALIDATION_FAILED)')] });
-    await expect(resolver.relayLicense('CAQ=', {})).rejects.toMatchObject({ groupLabel: 'SD', licenseDenied: false });
+    await expect(resolver.relayLicense('CAQ=', {})).rejects.toMatchObject({ groupLabel: 'SD', licenseDenied: false, groupRefused: true });
     drmMock({ dmls: [licenseDenial('VMP_VALIDATION_FAILED', 'UNVERIFIED request not eligible for HD content (EligibilityException VMP_VALIDATION_FAILED)')] });
-    await expect(resolver.relayLicense('CAQ=', {})).rejects.toMatchObject({ groupLabel: 'HD' });
+    await expect(resolver.relayLicense('CAQ=', {})).rejects.toMatchObject({ groupLabel: 'HD', groupRefused: true });
     expect(Object.fromEntries(resolver._refusedGroups)).toEqual({ SD: 'build-refused', HD: 'build-refused' });
 
     // Track 2: the refused groups never reach the player, so no init segment,
@@ -1759,13 +1764,23 @@ describe('the rendition-group refusal cache (the per-track re-request and the st
   test('a refusal without a group phrase changes nothing (no filtering, no crash)', async () => {
     const resolver = instantiateAmazonPlugin(axe);
     drmMock({ dmls: [licenseDenial('REGION_NOT_SUPPORTED', 'content is not available here')] });
-    await expect(resolver.relayLicense('CAQ=', {})).rejects.toMatchObject({ groupLabel: null });
+    await expect(resolver.relayLicense('CAQ=', {})).rejects.toMatchObject({ groupLabel: null, groupRefused: false });
     expect(resolver._refusedGroups).toBeUndefined();
     drmMock({ dmls: [
       { status: 200, text: JSON.stringify({ contentResponseList: [groupEntry()] }) }
     ] });
     const reply = await resolver.getPlaybackManifest(drmTrack('B3'), {});
     expect(reply.protectionSets.map((s) => s.groupLabel)).toEqual(['SD', 'LD', 'HD']);
+  });
+
+  test('groupRefused is true only when a groupLabel and recognized refusal scope are recorded', async () => {
+    const resolver = instantiateAmazonPlugin(axe);
+    drmMock({ dmls: [licenseDenial('CUSTOMER_NOT_ELIGIBLE', 'customer is not eligible for HD content')] });
+    await expect(resolver.relayLicense('CAQ=', {})).rejects.toMatchObject({ groupLabel: 'HD', groupRefused: true });
+    drmMock({ dmls: [licenseDenial('SOME_RENAMED_REASON', 'UNVERIFIED request not eligible for SD content')] });
+    await expect(resolver.relayLicense('CAQ=', {})).rejects.toMatchObject({ groupLabel: 'SD', groupRefused: true });
+    drmMock({ dmls: [licenseDenial('SOME_FUTURE_REASON', 'this title is not eligible for HD content')] });
+    await expect(resolver.relayLicense('CAQ=', {})).rejects.toMatchObject({ groupLabel: 'HD', groupRefused: false });
   });
 
   test('every group refused: the manifest is served unfiltered rather than unplayable', async () => {

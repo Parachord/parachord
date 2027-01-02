@@ -743,7 +743,8 @@ contextBridge.exposeInMainWorld('electron', {
               message: String((error && (error.message || error)) || 'plugin license relay failed'),
               reason: (error && error.reason) || undefined,
               licenseDenied: !!(error && error.licenseDenied),
-              denialReason: (error && typeof error.denialReason === 'string') ? error.denialReason : null
+              denialReason: (error && typeof error.denialReason === 'string') ? error.denialReason : null,
+              groupRefused: !!(error && error.groupRefused === true)
             }
           }))
           .catch(() => { /* the answer is best-effort; main's timeout is the net */ });

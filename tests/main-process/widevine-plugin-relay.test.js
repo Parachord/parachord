@@ -181,18 +181,20 @@ describe('the plugin-mediated licence relay (widevine:license → forward → an
         message: 'Amazon refused the license for this content (CUSTOMER_NOT_ELIGIBLE): not eligible',
         reason: 'playback-failed',
         licenseDenied: false,
-        denialReason: 'CUSTOMER_NOT_ELIGIBLE'
+        denialReason: 'CUSTOMER_NOT_ELIGIBLE',
+        groupRefused: true
       }
     });
     expect(reply).toMatchObject({
       success: false,
       reason: 'playback-failed',
       licenseDenied: false,
-      denialReason: 'CUSTOMER_NOT_ELIGIBLE'
+      denialReason: 'CUSTOMER_NOT_ELIGIBLE',
+      groupRefused: true
     });
-    // licenseDenied/denialReason are exactly the fields the renderer's #1262
-    // family-failure latch keys on — the same assertion the provider path's
-    // denial test makes over the same channel.
+    // licenseDenied/denialReason/groupRefused are exactly the fields the
+    // renderer's #1262 family-failure latch keys on — the same assertion the
+    // provider path's denial test makes over the same channel.
   });
 
   test('a cert-class refusal (licenseDenied) crosses the same way', async () => {
@@ -443,6 +445,7 @@ describe('the preload wrapper against the bridge (plugin-mediated relay, end to 
       err.reason = 'playback-failed';
       err.licenseDenied = false;
       err.denialReason = 'CUSTOMER_NOT_ELIGIBLE';
+      err.groupRefused = true;
       throw err;
     });
     const open = await mockWorld.electron.widevine.openSession('plugsvc', 4096, 'dash', 'widevine');
@@ -451,7 +454,8 @@ describe('the preload wrapper against the bridge (plugin-mediated relay, end to 
       success: false,
       reason: 'playback-failed',
       licenseDenied: false,
-      denialReason: 'CUSTOMER_NOT_ELIGIBLE'
+      denialReason: 'CUSTOMER_NOT_ELIGIBLE',
+      groupRefused: true
     });
     unsubscribe();
   });

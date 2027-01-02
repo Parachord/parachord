@@ -43,7 +43,7 @@ const { isPlayableSource } = require('../lib/playable-source');
 const { knownSources } = require('../lib/known-sources');
 const { sourceSwitchMarker, switchFailedMessage, replayTrackForSwitch, heldTrackForSwitch } = require('../lib/source-switch');
 const { fallbackAfter, trackToHoldAfterFailure, staleSourceAttemptKey, recoveredStreamSource, staleStreamSourceMessage, OFFLINE_PLAY_MESSAGE, isDeviceOffline, unsupportedAudioMessage, dropSubsonicSecrets, playbackDurationSeconds, compareCandidateSources, playableSourceIds, previousAction, RADIO_SEED_PROBE_COUNT, noPlayableSimilarTracksMessage, hasPlayableSource, advanceAction, leaveSessionTrigger, repeatLap, pushPlayHistory, historyForReplacedTrack, isSameTrack, pendingStartAt, trackPositionKey } = require('../lib/playback-helpers');
-const { PRE_PLAY_STALL_TIMEOUT_MS, PLAY_START_FAILED_MESSAGE, unreachableStreamServerMessage, terminalSourceFailure, failedPlaySkips, liveReResolveIds, startsWithin } = require('../lib/play-failure');
+const { PRE_PLAY_STALL_TIMEOUT_MS, PLAY_START_FAILED_MESSAGE, unreachableStreamServerMessage, terminalSourceFailure, failedPlaySkips, liveReResolveIds, startsWithin, awaitAudibleStart } = require('../lib/play-failure');
 const { reconcileEnginePlayState, musicKitStatePlaying, musicKitWebHoldsTrack, playStartPending, restartPositionForResume, PLAY_START_PATIENCE_MS, nativeAppleMusicPlaying, spotifyPlayingTrack, EXTERNAL_RESUME_POLL_MS } = require('../lib/play-state');
 // The shared Widevine player (Shaka on audioRef's element; manifest + license
 // via the main-process bridge). Registered on window for resolvers/cleanup;
@@ -2487,17 +2487,22 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
           // The budget above: a hung fetch fails the play instead of leaving
           // trackLoading up forever.
           let budgetTimer = null;
-          const manifestResult = await Promise.race([
-            resolver.getPlaybackManifest({ ...trackOrSource }, pluginConfig),
-            new Promise((_resolve, reject) => {
-              budgetTimer = setTimeout(() => {
-                const err = new Error(`${streamLabel}: getPlaybackManifest timed out`);
-                err.reason = 'playback-failed';
-                reject(err);
-              }, PLUGIN_MANIFEST_BUDGET_MS);
-            })
-          ]);
-          clearTimeout(budgetTimer);
+          let manifestResult;
+          try {
+            manifestResult = await Promise.race([
+              resolver.getPlaybackManifest({ ...trackOrSource }, pluginConfig),
+              new Promise((_resolve, reject) => {
+                budgetTimer = setTimeout(() => {
+                  const err = new Error(`${streamLabel}: getPlaybackManifest timed out`);
+                  err.reason = 'playback-failed';
+                  err.budgetExpired = true;
+                  reject(err);
+                }, PLUGIN_MANIFEST_BUDGET_MS);
+              })
+            ]);
+          } finally {
+            clearTimeout(budgetTimer);
+          }
           // The manifest fetch can outlive its play: a newer handlePlay may
           // have started while it was in flight. The token claimed above is
           // this play's OWN, so an older play reaching playPlugin is refused
@@ -2549,12 +2554,29 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
         console.log(`🔊 Applied ${streamLabel} volume: ${volumeToApply}% -> ${effectiveVolume.toFixed(1)}%${isMutedRef.current ? ' [MUTED]' : ''}`);
         audioRef.current.currentTime = 0;
         // audio.play() can sit pending while Shaka waits on a license that
-        // will never come (a 4xx arrives as an error event, not a rejection).
-        // untilAudible rejects on that critical error so the catch below
-        // fails this source instead of leaving the spinner up.
+        // will never come (a 4xx arrives as an error event, not a rejection),
+        // or reject with AbortError when Shaka resets its MediaSource mid-start
+        // (MediaSourceEngine.reload_() during a codec switch after a refused
+        // rendition group or append failure) before resuming playback itself.
+        // Deferring AbortError to untilAudible lets Shaka finish the switch
+        // while critical errors, supersession, and stalls still settle promptly.
         const audible = window.__parachordWidevine.untilAudible();
         const started = audioRef.current.play();
-        await Promise.race([started, audible]);
+        try {
+          await awaitAudibleStart(started, audible, {
+            abortTimeoutMs: PRE_PLAY_STALL_TIMEOUT_MS,
+            isSuperseded: () => playbackGenerationRef.current !== thisGeneration
+          });
+        } catch (startErr) {
+          // Tear down this play's Widevine session before propagating so a
+          // slow Shaka recovery (e.g. after an AbortError stall timeout)
+          // cannot resume audio behind a failed UI. Token-gated so a stale
+          // failure can never cancel a newer play.
+          if (window.__parachordWidevine && widevinePlayToken != null && (!startErr || startErr.reason !== 'superseded')) {
+            await window.__parachordWidevine.stop({ token: widevinePlayToken }).catch(() => {});
+          }
+          throw startErr;
+        }
       };
 
       try {
@@ -2624,20 +2646,27 @@ function usePlaybackEngine({// --- Hook objects (slice 1 & 2 composables) ---
             return;
           }
         } else {
-          // The DRM stream didn't start (a licence refused, a manifest past
-          // its budget, a load that failed). A plug-in with a plain stream
-          // for this track plays that instead (#1612); past the plan
-          // refusal and the sign-in prompt above, so never for a track the
-          // account can't play.
+          // The DRM stream didn't start (a licence refused, a load that
+          // failed). A plug-in with a plain stream for this track plays that
+          // instead (#1612); past the plan refusal and the sign-in prompt
+          // above, so never for a track the account can't play. Skip when the
+          // manifest budget expired (a timed-out manifest usually means
+          // WebSession is still busy, so calling getStreamUrl() would queue
+          // /my/purchases behind it and add 15+ s of dead air before falling
+          // back to another service).
           if (typeof resolver.getStreamUrl === 'function') {
-            console.warn(`🔐 ${streamLabel}: the DRM stream didn't start (${error && error.message}); trying its plain stream`);
-            await stopWidevineIfActive();
-            if (playbackGenerationRef.current !== thisGeneration) {
-              setTrackLoading(false);
-              return;
+            if (error && error.budgetExpired === true) {
+              console.warn(`🔐 ${streamLabel}: manifest timed out; skipping plain stream fallback`);
+            } else {
+              console.warn(`🔐 ${streamLabel}: the DRM stream didn't start (${error && error.message}); trying its plain stream`);
+              await stopWidevineIfActive();
+              if (playbackGenerationRef.current !== thisGeneration) {
+                setTrackLoading(false);
+                return;
+              }
+              drmFallback = true;
+              break widevinePath;
             }
-            drmFallback = true;
-            break widevinePath;
           }
           if (playFallbackSource(resolverId, streamLabel, error && error.message)) return;
           console.error(`❌ ${streamLabel} playback error:`, error);

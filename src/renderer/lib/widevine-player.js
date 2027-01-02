@@ -108,6 +108,9 @@ function bindElementEvents(audio) {
   audio.addEventListener('seeking', () => emitPlayerEvent('seek', { positionMs: Math.round((audio.currentTime || 0) * 1000) }));
   audio.addEventListener('pause', () => {
     if (audio.ended) return; // 'ended' carries its own boundary
+    // Shaka's MediaSourceEngine.reload_() calls audio.load() during a pre-start
+    // codec switch, firing 'pause' before any frame has played.
+    if (!trackSession || !trackSession.started) return;
     emitPlayerEvent('pause', { positionMs: Math.round((audio.currentTime || 0) * 1000) });
   });
   audio.addEventListener('playing', () => {
@@ -186,15 +189,20 @@ function ensureLicenseScheme() {
       // the challenge bytes are opaque.
       const requestFamily = factsAtRequest && factsAtRequest.codec
         ? widevineCodecFamily(String(factsAtRequest.codec).split('.')[0]) : null;
-      // Eligibility refusals (CUSTOMER_NOT_ELIGIBLE — live-verified on a
-      // Prime plan for the HD KID group) are account-level facts: stop asking
-      // for the refused family. Family-keyed and codec-free (#1262): whatever
-      // family's KID was asked for is out, and the error this refusal causes
-      // is handed to the family-failure fallback (next-best re-selection)
-      // when it lands.
-      if (result && HD_CONTENT_DENIAL_STATUSES.has(result.denialReason) && requestFamily) {
-        blockedFamilies.set(requestFamily, 'license-denied');
-        pendingDenialLatch = { family: requestFamily, playToken };
+      // Per-group / eligibility refusals (CUSTOMER_NOT_ELIGIBLE on a Prime
+      // plan, VMP_VALIDATION_FAILED / UNVERIFIED request on a dev VMP build,
+      // or any plugin-flagged groupRefused) stop asking for the refused family.
+      // Build-scoped refusals latch as 'playback-failed' so sign-out does not
+      // clear them; account-scoped refusals latch as 'license-denied'.
+      // Baseline families ('opus', 'aac') are never latched — on Amazon
+      // manifests SD and LD share 'opus', so an SD refusal must never block
+      // the working LD tier for the whole process.
+      if (result && (result.groupRefused === true || HD_CONTENT_DENIAL_STATUSES.has(result.denialReason)) && requestFamily && !NEVER_BLOCKED_ON_APPEND_FAILURE.has(requestFamily)) {
+        const blockReason = licenseRefusalBlockReason(result);
+        if (blockedFamilies.get(requestFamily) !== 'playback-failed') {
+          blockedFamilies.set(requestFamily, blockReason);
+        }
+        pendingDenialLatch = { family: requestFamily, playToken, blockReason };
       }
       throw err;
     }
@@ -226,13 +234,18 @@ function ensureLicenseScheme() {
 // Whatever family fails, playableVariants drops it and the tier logic picks
 // the best remaining rung — the next-best thing, family-agnostic.
 const blockedFamilies = new Map(); // family -> 'license-denied' | 'playback-failed'
-const HD_CONTENT_DENIAL_STATUSES = new Set(['CUSTOMER_NOT_ELIGIBLE']);
+const HD_CONTENT_DENIAL_STATUSES = new Set(['CUSTOMER_NOT_ELIGIBLE', 'VMP_VALIDATION_FAILED']);
+function licenseRefusalBlockReason(result) {
+  if (result && result.denialReason === 'VMP_VALIDATION_FAILED') return 'playback-failed';
+  if (/(?:^|:\s*)UNVERIFIED request/i.test(String((result && result.error) || ''))) return 'playback-failed';
+  return 'license-denied';
+}
 // A license refusal latched moments ago (the family + the play it happened
-// in): the critical error the refusal causes is attributed to this family so
-// the family-failure fallback can re-select instead of failing the play.
-// Consumed by the error path; a stale one (the error never surfaced) is
-// simply overwritten by the next denial.
-let pendingDenialLatch = null; // { family, playToken } | null
+// in + its lifetime reason): the critical error the refusal causes is
+// attributed to this family so the family-failure fallback can re-select
+// instead of failing the play. Consumed by the error path; a stale one (the
+// error never surfaced) is simply overwritten by the next denial.
+let pendingDenialLatch = null; // { family, playToken, blockReason } | null
 
 // A refused rendition group's buffer is NOT the engine's to flush: Shaka
 // handles it itself (the vendored bundle's licence path, #1446 review). With
@@ -254,11 +267,14 @@ let pendingDenialLatch = null; // { family, playToken } | null
 // untilAudible(): resolves once the element is actually playing, rejects on a
 // CRITICAL Shaka error before that (a license 4xx arrives as an error event
 // after load(), and audio.play() can sit pending on a key that never comes).
-let audibleWaiters = [];
+const audibleWaiters = [];
 let pendingFatal = null;
-function clearAudible() {
+function clearAudible(reasonErr = null) {
   pendingFatal = null;
-  audibleWaiters = [];
+  const waiters = audibleWaiters.splice(0);
+  if (reasonErr) {
+    for (const w of waiters) w.reject(reasonErr);
+  }
 }
 function failAudible(err) {
   pendingFatal = err;
@@ -340,10 +356,11 @@ function fallbackToNextBestFamily(err) {
     const critical = (err && err.severity === 2) || (typeof code === 'number' && code >= 6000 && code < 7000);
     if (critical && pendingDenialLatch.playToken === playToken) {
       family = pendingDenialLatch.family;
-      reason = 'license-denied';
+      reason = pendingDenialLatch.blockReason || 'license-denied';
     }
     pendingDenialLatch = null;
   }
+  if (family && NEVER_BLOCKED_ON_APPEND_FAILURE.has(family)) return false;
   if (!family && APPEND_FAILURE_CODES.has(code)) {
     family = failingFamilyForError();
     if (NEVER_BLOCKED_ON_APPEND_FAILURE.has(family)) return false;
@@ -351,7 +368,9 @@ function fallbackToNextBestFamily(err) {
     reason = 'playback-failed';
   }
   if (!family || !reason) return false;
-  blockedFamilies.set(family, reason);
+  if (blockedFamilies.get(family) !== 'playback-failed') {
+    blockedFamilies.set(family, reason);
+  }
   // Is there a next best thing to switch to? Nothing left → the error must
   // propagate and the play fail honestly.
   const roster = player ? playableVariants(player.getVariantTracks()) : [];
@@ -606,7 +625,7 @@ function playableVariants(tracks) {
 function claimPlayToken() {
   const mine = ++playToken;
   lastError = null;
-  clearAudible();
+  clearAudible(supersededError());
   // A stale denial latch from a previous play never attributes this play's
   // errors (the playToken check covers it); drop it so a fresh play starts
   // clean.
@@ -1007,7 +1026,7 @@ async function playPlugin(audio, { resolverId, manifestResult, relayLicense, pla
   const mine = typeof token === 'number' ? token : claimPlayToken();
   if (playToken !== mine) throw supersededError();
   lastError = null;
-  clearAudible();
+  clearAudible(supersededError());
   pendingDenialLatch = null;
   // A plugin play supersedes whatever was live (plugin or provider): the
   // previous play's router record dies here; the new one is taken below, the
@@ -1083,6 +1102,7 @@ async function stop({ token } = {}) {
   // Amazon, or a stop that lands after the next source set src).
   const owned = !!(trackSession || activeResolverId);
   playToken += 1; // every stop invalidates all in-flight plays, owned or not
+  clearAudible(supersededError());
   if (!owned) return { stopped: false, reason: 'not-owner' };
   emitPlayerEvent('stopped', {
     positionMs: audioElement && Number.isFinite(audioElement.currentTime) ? Math.round(audioElement.currentTime * 1000) : 0
@@ -1097,7 +1117,6 @@ async function stop({ token } = {}) {
   // Nothing is playing — the criteria state is stale either way, and a
   // truthful getState() diagnostic is worth the reset.
   criteriaNarrowed = false;
-  clearAudible();
   if (player) {
     try { await player.unload(); } catch { /* already unloaded */ }
     // Drop Shaka's element reference so a later unload cannot reach whatever

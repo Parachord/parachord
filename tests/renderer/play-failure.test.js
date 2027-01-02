@@ -14,6 +14,7 @@ const {
   unreachableStreamServerMessage,
   liveReResolveIds,
   startsWithin,
+  awaitAudibleStart,
 } = require('../../src/renderer/lib/play-failure');
 const { OFFLINE_PLAY_MESSAGE } = require('../../src/renderer/lib/playback-helpers');
 
@@ -102,5 +103,87 @@ describe('startsWithin', () => {
     // The engine aborts the element, which rejects the pending play().
     reject(new DOMException('The play() request was interrupted', 'AbortError'));
     await Promise.resolve();
+  });
+});
+
+describe('awaitAudibleStart', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  const abortErr = () => new DOMException(
+    'The play() request was interrupted by a new load request.',
+    'AbortError'
+  );
+
+  test('resolves immediately when play() resolves, with no timer and safe late audible rejection', async () => {
+    let rejectAudible;
+    const audible = new Promise((_, r) => { rejectAudible = r; });
+    await expect(awaitAudibleStart(Promise.resolve(), audible)).resolves.toBeUndefined();
+    expect(jest.getTimerCount()).toBe(0);
+    // A subsequent stop() rejecting the already-lost audible waiter must not be unhandled.
+    rejectAudible(Object.assign(new Error('superseded'), { reason: 'superseded' }));
+    await Promise.resolve();
+  });
+
+  test('defers AbortError from Shaka MediaSource reload to untilAudible and resolves once playing fires', async () => {
+    let resolveAudible;
+    const audible = new Promise((r) => { resolveAudible = r; });
+    const pending = awaitAudibleStart(Promise.reject(abortErr()), audible, { abortTimeoutMs: 8000 });
+    await Promise.resolve();
+    expect(jest.getTimerCount()).toBe(1);
+    resolveAudible();
+    await expect(pending).resolves.toBeUndefined();
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  test('defers AbortError and propagates a fatal error or supersession from untilAudible promptly', async () => {
+    let rejectAudible;
+    const audible = new Promise((_, r) => { rejectAudible = r; });
+    const pending = awaitAudibleStart(Promise.reject(abortErr()), audible, { abortTimeoutMs: 8000 });
+    await Promise.resolve();
+    const fatal = Object.assign(new Error('shaka 6007'), { reason: 'playback-failed' });
+    rejectAudible(fatal);
+    await expect(pending).rejects.toBe(fatal);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  test('rejects with AbortError after abortTimeoutMs if a reload stalls silently', async () => {
+    const err = abortErr();
+    const pending = awaitAudibleStart(Promise.reject(err), new Promise(() => {}), { abortTimeoutMs: 8000 });
+    // Attach expectation handler before advancing timers so rejection is never unhandled.
+    const assertion = expect(pending).rejects.toBe(err);
+    await jest.advanceTimersByTimeAsync(8000);
+    await assertion;
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  test('rejects immediately on AbortError when the play is already superseded', async () => {
+    const err = abortErr();
+    await expect(
+      awaitAudibleStart(Promise.reject(err), new Promise(() => {}), {
+        abortTimeoutMs: 8000,
+        isSuperseded: () => true,
+      })
+    ).rejects.toBe(err);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  test('rejects immediately on non-AbortError (e.g. NotAllowedError) without waiting on untilAudible', async () => {
+    const err = new DOMException('play() failed because the user did not interact', 'NotAllowedError');
+    await expect(
+      awaitAudibleStart(Promise.reject(err), new Promise(() => {}), { abortTimeoutMs: 8000 })
+    ).rejects.toBe(err);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  test('a late AbortError after untilAudible already rejected schedules no dangling timer', async () => {
+    let rejectPlay;
+    const play = new Promise((_, r) => { rejectPlay = r; });
+    const fatal = Object.assign(new Error('shaka 6007'), { reason: 'playback-failed' });
+    await expect(awaitAudibleStart(play, Promise.reject(fatal), { abortTimeoutMs: 8000 })).rejects.toBe(fatal);
+    // stopWidevineIfActive() unloads the element after the fatal catch, aborting play().
+    rejectPlay(abortErr());
+    await Promise.resolve();
+    expect(jest.getTimerCount()).toBe(0);
   });
 });
